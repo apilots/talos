@@ -1,8 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import type { TalosWebClient } from "./client";
-import { sessionComputer, type SessionDetail } from "./computer-queries";
-import { sessionRouteComputer } from "./session-route";
+import { productComputer, type SessionDetail } from "./computer-queries";
 import { productComputerRecord } from "./computer-target";
 
 export type ProductTarget = {
@@ -56,23 +55,21 @@ export function desktopProductOwner(
   localComputer: () => Promise<string | null> = () => Promise.resolve("local"),
   selectedComputer?: string,
 ) {
-  const forNode = async (nodeId?: string | null): Promise<TalosWebClient> => {
-    const computer = nodeId ?? selectedComputer;
+  const forNode = async (computer?: string): Promise<TalosWebClient> => {
     if (!computer || computer === "local") return local;
     if (computer === await localComputer()) return local;
     if (!signedIn) throw new TalosApiError({ code: AppProtocol.ErrorCode.Unauthenticated, message: "Sign in to access another Computer.", localization: null });
     return cloud.forComputer?.(computer) ?? cloud;
   };
-  const resolve = async (target: ProductTarget): Promise<TalosWebClient> => {
-    const computer = (target.sessionId ? sessionRouteComputer(target.sessionId) : undefined)
-      ?? target.nodeId ?? (target.sessionId ? sessionComputer(queries, scope, target.sessionId) : undefined);
-    return forNode(computer);
+  const resolve = async (target: ProductTarget) => {
+    const computer = productComputer(queries, scope, target, selectedComputer);
+    return { computer, client: await forNode(computer) };
   };
   const readSession = async (sessionId: string, passive = false): Promise<SessionDetail> => {
-    const client = await resolve({ sessionId });
+    const { client, computer } = await resolve({ sessionId });
     const response = await client.sessions.get({ sessionId, ...(passive && { passive }) });
     return { ...response,
-      session: productComputerRecord(response.session, sessionComputer(queries, scope, sessionId) ?? selectedComputer),
+      session: productComputerRecord(response.session, computer),
       owner: client === local ? "desktop" : "server" };
   };
   return { readSession, resolve };

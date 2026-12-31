@@ -41,4 +41,8 @@ pub struct ToolPromptCatalog {
 
 pub trait ToolPromptProvider: Send + Sync {
     fn prompt_tools(&self, request: &ToolSelectionRequest) -> ToolPromptCatalog;
+
+    fn tool_selection_input(&self, input: &str) -> String {
+        input.to_owned()
+    }
 }

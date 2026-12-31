@@ -29,7 +29,7 @@ final class LiveConnectionsTests: XCTestCase {
             throw XCTSkip("Requires an isolated Simulator and a full login code lifetime")
         }
         let vault = KeychainVault(origin: try XCTUnwrap(URL(string: "https://\(UUID()).invalid")))
-        let client = ConnectionClient(profile: .init(clientName: "Talos iOS", host: "cloud.talos.love"))
+        let client = TalosClient(profile: TalosApp.loginProfile)
         let account = AccountCoordinator(service: client, vault: vault, clearDrafts: { _ in })
         account.signIn { _ in true }
         for _ in 0..<120 where account.phase == .connecting { try await Task.sleep(for: .milliseconds(250)) }
@@ -65,7 +65,7 @@ final class LiveConnectionsTests: XCTestCase {
         let proof = KeychainVault(origin: try XCTUnwrap(URL(string: "https://\(run).invalid")))
         guard let issued = try proof.read() else { return }
         if try appVault.read() == issued { try appVault.clear() }
-        let client = ConnectionClient(profile: .init(clientName: "Talos iOS", host: "cloud.talos.love"))
+        let client = TalosClient(profile: TalosApp.loginProfile)
         do { try await client.logout(issued) } catch ServiceError.unauthorized {}
         try proof.clear()
     }
@@ -94,7 +94,7 @@ final class LiveConnectionsTests: XCTestCase {
         defer { defaults.set(prior, forKey: "talos.language") }
         let handoff = URL.cachesDirectory.appending(path: run)
         let vault = KeychainVault(origin: try XCTUnwrap(URL(string: "https://\(run).invalid")))
-        let client = ConnectionClient(profile: .init(clientName: "Talos iOS", host: "cloud.talos.love"))
+        let client = TalosClient(profile: TalosApp.loginProfile)
         let account = AccountCoordinator(service: client, vault: vault, clearDrafts: { _ in })
         defer {
             if FileManager.default.fileExists(atPath: handoff.path) { try? FileManager.default.removeItem(at: handoff) }

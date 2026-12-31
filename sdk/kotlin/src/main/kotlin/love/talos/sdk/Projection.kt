@@ -180,6 +180,7 @@ internal class Projection private constructor(
             compacting = live.values.compacting(),
             primaryCompletion = completion,
             lastEventSeq = sequence,
+            lastEventId = cursor,
             pendingUserAction = !cancelling && active?.pendingInput?.string("type") == "userAction",
             pendingAction = if (waiting) active?.pendingInput?.let {
                 pendingAction(sessionId, active.identity.turnId, it)

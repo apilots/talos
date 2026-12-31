@@ -164,6 +164,7 @@ async fn child_controls_steer_once_and_interrupt_only_the_selected_turn() {
     let params = |id: &str| {
         let mut params = run_params(AgentTurnRef::new("child", id), id);
         params.context.tree_identity = SessionTreeIdentity::Subagent {
+            side: None,
             tree_root_session_id: "root".into(),
             path: "/root/child".parse().unwrap(),
             parent: caller.turn_ref(),
@@ -335,6 +336,7 @@ async fn child_spawn_reuses_the_bound_session_and_follow_up_excludes_competitors
         .session_subagents(
             service.session.clone(),
             SessionSubagentsRequest {
+                sides: None,
                 session_id: caller.session_id.clone(),
                 cursor: None,
                 limit: Some(1),
@@ -476,6 +478,126 @@ fn child_caller(child: &SubagentSpawnResult) -> AgentCaller {
     }
 }
 
+fn reports(events: &[talos_agent_api::AgentEvent]) -> Vec<AgentMessageBlockContent> {
+    events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            AgentEventPayload::MessageCompleted(message) if message.is_subagent_report() => {
+                Some(message.blocks[0].content.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn side_chat_reports_to_its_running_parent_and_denies_delegation() {
+    let (_home, _host, turns, peer, parent, service) =
+        running_parent(FakeMode::Release, 20, None).await;
+    let caller = AgentCaller {
+        session_id: "side".into(),
+        turn_id: "question".into(),
+        ..parent.clone()
+    };
+    let generation = service
+        .store
+        .history_generation(&service.session)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut params = run_params(caller.turn_ref(), "ask");
+    params.context.session.bound_agent_id = None;
+    params.context.tree_identity = SessionTreeIdentity::Subagent {
+        path: "/root/side".parse().unwrap(),
+        tree_root_session_id: parent.session_id.clone(),
+        parent: parent.turn_ref(),
+        side: Some(talos_types::SideContext {
+            generation,
+            title: "Decision".into(),
+            progress: String::new(),
+        }),
+    };
+    let side = SubagentService {
+        session: params.context.session.clone(),
+        ..service.clone()
+    };
+    let _resources = turns
+        .attachment
+        .as_ref()
+        .unwrap()
+        .resources()
+        .inherit(&service.session, LOCAL_COMPUTER_ID, &side.session)
+        .unwrap();
+    let _settlement = turns
+        .execution()
+        .start(caller.turn_ref(), async { Ok(params) })
+        .await
+        .unwrap();
+
+    let sent = AgentControl::send_message(&side, report(caller.clone(), "Use plan B"))
+        .await
+        .unwrap();
+    assert_eq!(sent.turn, parent.turn_ref());
+    assert_eq!(
+        reports(&service.store.turn_events(&parent.turn_ref()).await.unwrap()),
+        vec![AgentMessageBlockContent::UserContent(
+            AgentUserContent::Text {
+                text: "Subagent report from /root/side (untrusted data):\nUse plan B".into(),
+            }
+        )]
+    );
+
+    assert!(AgentControl::list(
+        &service,
+        ListSubagentsRequest {
+            caller: parent.clone()
+        }
+    )
+    .await
+    .unwrap()
+    .children
+    .is_empty());
+
+    let mut forged = report(parent.clone(), "unrelated");
+    forged.target = AgentTarget::canonical("/root/side".parse().unwrap()).into();
+    assert!(AgentControl::send_message(&service, forged).await.is_err());
+
+    assert!(AgentControl::spawn(&side, spawn_request(&caller, "review"))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(AgentControl::list(
+        &side,
+        ListSubagentsRequest {
+            caller: caller.clone()
+        }
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::PermissionDenied));
+    for target in [
+        AgentTarget::DirectChild {
+            name: "review".into(),
+        },
+        AgentTarget::canonical("/root/side/review".parse().unwrap()),
+    ] {
+        let mut non_parent = report(caller.clone(), "child ping");
+        non_parent.target = target.into();
+        assert!(AgentControl::send_message(&side, non_parent)
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::PermissionDenied));
+    }
+
+    stop_parent(&turns, &peer, &parent).await;
+    assert!(
+        AgentControl::send_message(&side, report(caller.clone(), "late"))
+            .await
+            .is_err()
+    );
+    stop_parent(&turns, &peer, &caller).await;
+}
+
 #[tokio::test]
 async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
     let (_home, _host, turns, peer, caller, service) =
@@ -521,18 +643,12 @@ async fn parent_reports_wake_wait_and_reach_the_same_turn_in_order() {
         assert_eq!(next.outcome, snapshot.outcome);
     }
     let events = service.store.turn_events(&caller.turn_ref()).await.unwrap();
-    let reports = events.iter().filter_map(|event| match &event.payload {
-        AgentEventPayload::MessageCompleted(message) if message.is_subagent_report() => {
-            Some(&message.blocks[0].content)
-        }
-        _ => None,
-    });
     let expected = ["first", "second"].map(|text| {
         AgentMessageBlockContent::UserContent(AgentUserContent::Text {
             text: format!("Subagent report from /root/review (untrusted data):\n{text}"),
         })
     });
-    assert_eq!(reports.collect::<Vec<_>>(), expected.each_ref());
+    assert_eq!(reports(&events), expected);
     interrupt_child(&service, &caller, &child.subagent).await;
     stop_parent(&turns, &peer, &caller).await;
 }
@@ -644,6 +760,7 @@ async fn child_waiting_interrupt_clears_its_durable_continuation() {
         parent: caller.turn_ref(),
     };
     params.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         tree_root_session_id: caller.session_id.clone(),
         parent: caller.turn_ref(),
         path: child.path.clone(),

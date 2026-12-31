@@ -83,6 +83,8 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
             success(#"{"success":true}"#)
         case ("GET", "/v1/sessions/a%2Fb/events") where authorized && target == "c1":
             respond("event: change\r\ndata: ready\r\n\r\n", type: "text/event-stream")
+        case ("POST", "/v1/sessions/root%2F1/side-chat") where authorized && target == "c1":
+            success(#"{"sessionId":"side-1","turnId":"turn-1"}"#)
         case ("GET", "/stale") where authorized:
             respond(#"{"status":"error","error":{"code":"eventCursorExpired"}}"#, status: 410)
         case ("GET", "/expired") where authorized:
@@ -129,6 +131,41 @@ struct ConnectionTests {
         try await client.logout(credential)
     }
 
+    @Test func talosClientForComputerPreservesGatewayRoleAndIsolation() async throws {
+        let client = TalosClient(http: http())
+        let computers = try await client.computers(credential)
+        let first = try #require(computers.first)
+        let byID = try client.forComputer(first.id, credential: credential)
+        let byComputer = try client.forComputer(first, credential: credential)
+        let legacy = client.gateway(for: first, credential: credential)
+
+        for gateway in [byID, byComputer, legacy] {
+            let reply = try await gateway.api.sessionSideChat(.init(
+                clientRequestId: "side-req-1",
+                input: .init(content: [.text(text: "Check section two")]),
+                sessionId: "root/1"
+            ))
+            #expect(reply.sessionId == "side-1")
+            #expect(reply.turnId == "turn-1")
+            await #expect(throws: ServiceError.invalidRequest) {
+                try await gateway.api.agentRead(.init(agentRef: .init(agentId: "a", nodeId: "c2")))
+            }
+        }
+
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("", credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("bad id", credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer(String(repeating: "a", count: 129), credential: credential)
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try client.forComputer("c1", credential: Credential(account: Account(id: "", username: "Mina"), token: "example"))
+        }
+    }
+
     @Test func rejectUnverifiedSourcesAndInvalidDirectory() async throws {
         await #expect(throws: ServiceError.invalidResponse) {
             try await ConnectionClient(http: http("rogue.test")).startLogin()
@@ -162,6 +199,13 @@ struct ConnectionTests {
         let scoped = http().scoped(token: credential.token, userID: credential.account.id, nodeID: "c1")
         await #expect(throws: ServiceError.invalidRequest) {
             try await scoped.request("GET", "//unexpected.test/path")
+        }
+        let plainHTTP = HTTPClient(origin: URL(string: "http://127.0.0.1:8080")!)
+        await #expect(throws: ServiceError.invalidRequest) {
+            try await plainHTTP.request("GET", "/v1/capabilities")
+        }
+        #expect(throws: ServiceError.invalidRequest) {
+            _ = try HTTPClient(loopbackHTTPOrigin: URL(string: "http://example.com:8080")!)
         }
         await #expect(throws: ServiceError.invalidRequest) {
             try await scoped.request("GET", "/v1/sessions", query: [.init(name: "nodeId", value: "c2")])

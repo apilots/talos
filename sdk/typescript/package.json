@@ -1,0 +1,9 @@
+{
+  "name": "talos-ts-sdk",
+  "version": "0.1.25-SNAPSHOT",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "pnpm --dir ../../talos-app --filter @talos/sdk-core --filter @talos/sdk-app-server --filter @talos/sdk-browser test"
+  }
+}

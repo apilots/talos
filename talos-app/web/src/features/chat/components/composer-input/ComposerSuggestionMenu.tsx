@@ -1,6 +1,6 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import { Fragment, useLayoutEffect, useRef } from "react";
-import { Box, ChartNoAxesColumn, Eraser, Gauge, Package, type LucideIcon } from "lucide-react";
+import { MessageCirclePlus, Box, ChartNoAxesColumn, Eraser, Gauge, Package, type LucideIcon } from "lucide-react";
 import { AutomationModeIcon } from "@/shared/ui/AutomationModeIcon";
 import { useTranslation } from "react-i18next";
 
@@ -20,6 +20,7 @@ interface ComposerSuggestionMenuProps {
 }
 
 const COMMAND_ICONS: Record<Exclude<ComposerCommandId, "goal" | "loop">, LucideIcon> = {
+  side: MessageCirclePlus,
   compact: Box,
   clear: Eraser,
   status: Gauge,

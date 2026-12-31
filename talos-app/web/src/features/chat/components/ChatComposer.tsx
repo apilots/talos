@@ -27,7 +27,7 @@ import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
   placeholder, draft, initialMode, initialFileIds, onInputChange,
-  nodeId, automationCommands, nativeSlashPassthrough, onSwarm, checkingSwarm,
+  nodeId, automationCommands, nativeSlashPassthrough, onSwarm, checkingSwarm, onSide, checkingSide, inputLabel,
   onDraftChange, onSend, onCommand,
   commandResponse, commandStatus, onDismissCommandResponse,
   onCancel, inputHistory,
@@ -63,8 +63,8 @@ export function ChatComposer({
     () => [...availableComposerCommands({
       hasModels: !isBusy && (models.length > 0 && Boolean(onModelChange)),
       hasSessionCommands: Boolean(onCommand) && !isBusy,
-    }), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
-    [isBusy, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
+    }), ...(onSide ? ["side" as const] : []), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
+    [onSide, isBusy, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
   );
   const composerSuggestions = useComposerSuggestions({
     commands: commandIds,
@@ -94,17 +94,15 @@ export function ChatComposer({
     onDraftChange,
     value: draft,
   });
-  const { pendingMode, editMode, canSubmit, submitting, sendError, handleSend, swarmCommand, commandDialog } =
+  const { pendingMode, editMode, canSubmit, submitting, sendError, handleSend, swarmCommand, sideCommand, commandDialog } =
     useComposerSubmission({
-      draft, initialMode, onInputChange, onSend, onSwarm, checkingSwarm, nativeSlashPassthrough,
+      draft, initialMode, onInputChange, onSend, onSwarm, checkingSwarm, onSide, checkingSide, nativeSlashPassthrough,
       disabled, modelSetupRequired, submitDisabled, attachmentDraft, inputHistoryNavigation,
       cancelTrigger: composerSuggestions.cancelCurrentTrigger,
     });
   const suggestionActions = useComposerSuggestionActions({
-    draft, nativeSlashPassthrough,
-    modelTriggerRef,
-    moveCursorToPosition,
-    onCommand,
+    draft, nativeSlashPassthrough, modelTriggerRef, moveCursorToPosition, onCommand,
+    onSide: () => { void onSide?.("").catch(() => undefined); },
     onAutomationMode: editMode,
     onDraftChange,
     onResetHistory: inputHistoryNavigation.reset,
@@ -128,6 +126,7 @@ export function ChatComposer({
       {worktreeRecovery ? <WorktreeWarning key={worktreeRecovery.path} {...worktreeRecovery} /> : null}
       <Panel className={cn("overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none", worktreeRecovery && "rounded-t-none")}>
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} hideAutomationRows={hideAutomationRows} /> : null}
+        {sideCommand && checkingSide && <p role="status" className="px-5 pt-3 text-xs text-muted">{t("chat:sideChat.unavailable")}</p>}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
         {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 
@@ -139,7 +138,7 @@ export function ChatComposer({
         />
         <div>
           <textarea
-            aria-label={t("chat:askTalos")}
+            aria-label={inputLabel ?? t("chat:askTalos")}
             className={cn(
               "[field-sizing:content] max-h-40 w-full resize-none overflow-y-auto border-0 bg-transparent px-4 sm:px-5 text-[14px] leading-[1.6] text-ink outline-none placeholder:text-muted",
               compact ? "min-h-10 py-3" : "min-h-12 py-4",
@@ -158,8 +157,8 @@ export function ChatComposer({
             onClick={(event) => setCursorIndex(event.currentTarget.selectionStart)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (isComposing || event.nativeEvent.isComposing)) return;
-              const explicitSwarm = swarmCommand && event.key === "Enter" && !composerSuggestions.explicitSelection;
-              if (!explicitSwarm && suggestionActions.handleKeyDown(event)) return;
+              const explicitLocal = (swarmCommand || sideCommand) && event.key === "Enter" && !composerSuggestions.explicitSelection;
+              if (!explicitLocal && suggestionActions.handleKeyDown(event)) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 if (!commandRunning) void handleSend();
@@ -213,11 +212,11 @@ export function ChatComposer({
             )}
             automationMode={pendingMode && <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} />}
             {...{
-              agentProviderPicker, canSubmit, compact, contextUsage, disabled, isBusy, isCancelling,
+              agentProviderPicker, canSubmit, compact, contextUsage, disabled, isBusy: isBusy && !(sideCommand && onSide), isCancelling,
               modelTriggerRef, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,
               selectedModel, sessionTotalTokens,
             }}
-            models={modelSetupRequired ? undefined : models}
+            models={modelSetupRequired || (compact && showProjectSelector) ? undefined : models}
             onModelPickerOpenChange={setModelPickerOpen}
             onSend={handleSend}
           />

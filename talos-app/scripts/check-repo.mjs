@@ -27,9 +27,9 @@ function collectPackageJsonPaths() {
     join(appRoot, "package.json"),
     join(appRoot, "desktop", "package.json"),
     join(appRoot, "web", "package.json"),
-    join(appRoot, "ts-sdk", "package.json"),
+    join(appRoot, "..", "sdk", "typescript", "package.json"),
   ];
-  const sdkPackagesRoot = join(appRoot, "ts-sdk", "packages");
+  const sdkPackagesRoot = join(appRoot, "..", "sdk", "typescript", "packages");
   for (const entry of readdirSync(sdkPackagesRoot, { withFileTypes: true })) {
     const packagePath = join(sdkPackagesRoot, entry.name, "package.json");
     if (entry.isDirectory() && existsSync(packagePath)) {

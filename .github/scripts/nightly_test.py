@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-from nightly import SUFFIXES, eligible_version, manifest, plan, stamp
+from nightly import SUFFIXES, cleanup, eligible_version, manifest, plan, release_notes, stamp
 
 
 class NightlyTest(unittest.TestCase):
@@ -81,6 +81,10 @@ class NightlyTest(unittest.TestCase):
 
     def test_retry_downloads_all_platforms_from_the_same_run(self):
         workflow = Path(".github/workflows/nightly.yml").read_text()
+        workflow, cleanup_job = workflow.split("\n  cleanup:")
+        self.assertIn("needs: publish", cleanup_job)
+        self.assertIn("nightly.py cleanup", cleanup_job)
+        self.assertIn("--notes-file nightly-notes.md", workflow)
         build, publish = workflow.split("\n  publish:")
         self.assertIn("fail-fast: false", build)
         self.assertIn("name: nightly-${{ matrix.runner }}", build)
@@ -90,6 +94,40 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("merge-multiple: true", publish)
         self.assertIn('nightly.py verify-publish "$VERSION"', publish)
         self.assertIn('--target "$GITHUB_SHA"', publish)
+        self.assertIn("fetch-depth: 0", publish)
+
+    @patch("nightly.subprocess.check_output")
+    def test_notes_use_shared_generator_with_previous_nightly_and_pinned_sha(self, generate):
+        old = dict(tag_name="0.1.9-nightly.20261219", draft=False, prerelease=True)
+        latest = dict(old, tag_name="0.1.10-nightly.20261220")
+        ignored = [dict(latest, tag_name="0.1.11-nightly.20261221", draft=True),
+                   dict(old, tag_name="v0.1.11", prerelease=False)]
+        version = "0.1.11-nightly.20261222"
+        self.assertIn("First Desktop Nightly", release_notes(ignored, version, "head"))
+        generate.assert_not_called()
+        generate.return_value = "shared notes\n"
+        self.assertEqual(release_notes([latest, old, *ignored], version, "head"), "shared notes\n")
+        generate.assert_called_once_with([
+            "bash", "scripts/generate-release-notes.sh", version,
+            "--from", latest["tag_name"], "--to", "head",
+        ], text=True)
+
+    @patch("nightly.subprocess.run")
+    def test_cleanup_keeps_ten_newest_nightlies_only(self, run):
+        def release(tag, **kwargs):
+            return dict(tag_name=tag, draft=kwargs.get("draft", False),
+                        prerelease=kwargs.get("prerelease", True))
+
+        published = [release(f"0.1.10-nightly.202612{day:02}") for day in range(1, 11)]
+        published.extend([release("v0.1.9", prerelease=False), release("v0.1.9-1"),
+                          release("0.1.9-nightly.20261130", draft=True),
+                          release("0.1.9-nightly.20261129", prerelease=False),
+                          release("0.1.9-beta.20261128")])
+        cleanup(published)
+        run.assert_not_called()
+        cleanup([*published, release("0.1.9-nightly.20261127")])
+        run.assert_called_once_with(["gh", "release", "delete", "0.1.9-nightly.20261127",
+                                     "--cleanup-tag", "--yes"], check=True)
 
     def test_manifest_requires_every_desktop_asset(self):
         version = "0.1.25-nightly.20261229"

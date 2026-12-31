@@ -119,6 +119,7 @@ import Testing
     try await probe.check("session/patch", GatewayAPI.sessionPatch)
     try await probe.check("session/rebuildView", GatewayAPI.sessionRebuildView)
     try await probe.check("session/send", GatewayAPI.sessionSend)
+    try await probe.check("session/sideChat", GatewayAPI.sessionSideChat)
     try await probe.check("session/subagents", GatewayAPI.sessionSubagents)
     try await probe.check("skills/list", GatewayAPI.skillsList)
     try await probe.check("skills/read", GatewayAPI.skillsRead)

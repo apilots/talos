@@ -185,7 +185,7 @@ cover multitasking, signed-in tablet workflows or physical device installation.
 - The shared Session view uses an independent child identity, event cursor and retry lifecycle. Only the parent exposes its composer and decision controls. Team conversations and Session children use separate entry points.
 - For release, verify touch navigation, background and lock recovery, denial and cross-owner behavior on hardware. Record OS, locale, appearance and evidence per ID. Confirm the mobile push and login contracts (S07, Q04).  The live C10 run verified image-only and mixed messages and restored history on a compatible model.
 
-Desktop-owned administration such as enrollment, destructive project removal, provider keys, marketplace installation, workspace document editing and advanced schedules stays outside this checklist. See the [delivery gates](../../spec/feat-074-talos-mobile/design.md).
+Desktop-owned administration such as enrollment, destructive project removal, provider keys, marketplace installation, workspace document editing and advanced schedules stays outside this checklist. See the [delivery gates](../../spec/feat-075-talos-mobile/design.md).
 
 ## Profile and settings
 

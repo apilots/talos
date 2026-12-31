@@ -355,7 +355,14 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
         && typeof id === "string" && id.trim().length > 0);
   },
   "session/history": sessionParams,
-  "session/subagents": sessionParams,
+  "session/sideChat": value => isRecord(value)
+    && onlyKeys(value, "sessionId", "sideId", "clientRequestId", "input", "modelSelection", "userPermissionMode")
+    && nonBlank(value.sessionId) && nonBlank(value.clientRequestId)
+    && (value.sideId === null || nonBlank(value.sideId)) && agentUserInput(value.input)
+    && (value.userPermissionMode === undefined || (typeof value.userPermissionMode === "string" && ["askForApproval", "approveForMe", "fullAccess"].includes(value.userPermissionMode)))
+    && (value.modelSelection === undefined || isRecord(value.modelSelection)),
+  "session/subagents": (value) => isRecord(value) && sessionParams(value) && listPageParams(value) &&
+    (value.sides === undefined || typeof value.sides === "boolean"),
   "swarm/list": sessionParams,
   "swarm/get": (value) => sessionParams(value) && hasString(value, "taskId"),
   "swarm/start": (value) => sessionParams(value) && hasString(value, "objective") && hasString(value, "clientRequestId"),

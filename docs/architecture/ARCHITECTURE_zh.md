@@ -15,6 +15,6 @@ Timeline 并通过 History 恢复视图。本地与中继访问共用同一执�
 
 - [领域模型](DOMAIN_MODEL.md)定义身份、绑定和会话状态。
 - [运行时架构](RUNTIME_ARCHITECTURE_zh.md)说明准入、执行和结算。
-- [客户端架构](CLIENT_ARCHITECTURE_zh.md)说明 SDK、传输和界面职责。
+- [SDK 架构](../../sdk/README.md)说明 SDK、传输和界面职责。
 - [记忆架构](MEMORY_ARCHITECTURE.md)说明设定、记忆与上下文来源。
 - [部署指南](../../deploy/README_zh.md)说明节点归属与连接方式。

@@ -3,7 +3,7 @@
     "case": "project-first-turn",
     "type": "StartTurnRequest",
     "value": {
-      "nodeId": "demo-mac",
+      "nodeId": "computer-a",
       "providerKind": "kernel",
       "sessionId": "demo-session",
       "projectId": "demo-project",
@@ -18,6 +18,16 @@
         {"type": "text", "text": "Summarize the attached report."},
         {"type": "file", "fileId": "demo-file"}
       ]}
+    }
+  },
+  {
+    "case": "retry-user-message",
+    "type": "RetryTurnRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "clientMessageId": "retry-2",
+      "retryOfMessageId": "message-1",
+      "input": {"content": [{"type": "text", "text": "Continue."}]}
     }
   },
   {
@@ -152,6 +162,88 @@
     "value": {
       "identity": {"sessionId": "demo-session", "turnId": "demo-turn"},
       "input": {"type": "userActionResponse", "actionId": "demo-action", "response": {"type": "sandboxApproval", "response": "deny"}}
+    }
+  },
+  {
+    "case": "start-side-chat",
+    "type": "SessionSideChatRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "sideId": null,
+      "clientRequestId": "demo-side-1",
+      "input": {"content": [{"type": "text", "text": "Check the formatting of section two."}]},
+      "userPermissionMode": "askForApproval",
+      "modelSelection": {
+        "modelRef": {"provider": "demo", "id": "example"},
+        "reasoningEffort": "medium"
+      }
+    }
+  },
+  {
+    "case": "continue-side-chat",
+    "type": "SessionSideChatRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "sideId": "demo-side-session",
+      "clientRequestId": "demo-side-2",
+      "input": {"content": [{"type": "text", "text": "Apply that change."}]}
+    }
+  },
+  {
+    "case": "side-chat-accepted",
+    "type": "AgentTurnRef",
+    "value": {
+      "sessionId": "demo-side-session",
+      "turnId": "demo-side-turn"
+    }
+  },
+  {
+    "case": "list-side-chats",
+    "type": "SessionSubagentsRequest",
+    "value": {
+      "sessionId": "demo-session",
+      "sides": true,
+      "cursor": null,
+      "limit": 20
+    }
+  },
+  {
+    "case": "side-chat-subagents",
+    "type": "SessionSubagentsResponse",
+    "value": {
+      "data": [
+        {
+          "subagent": {
+            "sessionId": "demo-side-session",
+            "path": "/root/side-1",
+            "parent": {"sessionId": "demo-session", "turnId": "demo-turn"}
+          },
+          "modelSelection": {
+            "modelRef": {"provider": "demo", "id": "example"},
+            "reasoningEffort": "medium"
+          },
+          "status": "running",
+          "statusAt": 1735560000,
+          "side": {
+            "title": "Formatting check",
+            "effectiveMode": "askForApproval"
+          }
+        },
+        {
+          "subagent": {
+            "sessionId": "demo-worker-session",
+            "path": "/root/worker-1",
+            "parent": {"sessionId": "demo-session", "turnId": "demo-turn"}
+          },
+          "modelSelection": {
+            "modelRef": {"provider": "demo", "id": "example"},
+            "reasoningEffort": null
+          },
+          "status": "completed",
+          "statusAt": 1735560060
+        }
+      ],
+      "nextCursor": null
     }
   }
 ]

@@ -131,6 +131,26 @@ it("records hidden-session redirects in the owning snapshot", () => {
   expect(useAppStore.getState().workspaceWindows[0]).toMatchObject({ url: "https://example.test/redirected", title: "Redirected" });
 });
 
+it("binds a delayed Side admission to the original workspace and restores only saved children", () => {
+  const store = useAppStore.getState();
+  const session = { scope: "actor", context: { kind: "session" as const, sessionId: "main" } };
+  const tab = { kind: "sideChat" as const, id: "draft", draft: true, nodeId: "node", sessionId: "main" };
+  const sessionKey = workspaceOwnerKey(session);
+  store.setWorkspaceContext(session, true);
+  store.openWorkspaceWindow({ ...tab, id: "other" });
+  store.openWorkspaceWindow(tab);
+  store.setWorkspaceContext(owner, true);
+  store.bindSideChat(sessionKey, tab.id, "saved", "Progress?");
+  expect(useAppStore.getState().workspaceWindows).toEqual([]);
+  const restored = restoreWorkspaces(useAppStore.getState().workspaceSnapshots)[sessionKey];
+  expect(restored.workspaceWindows).toEqual([{ kind: "sideChat", id: "saved", nodeId: "node", sessionId: "main" }]);
+  expect(restored.workspaceActiveKey).toBe(workspaceWindowKey(restored.workspaceWindows[0]));
+  store.closeSideChats(sessionKey, "node");
+  store.setWorkspaceContext(session, true);
+  expect(useAppStore.getState().workspaceWindows).toEqual([]);
+  expect(useAppStore.getState().workspaceOpen).toBe(false);
+});
+
 it("persists active reading progress and redirects before a reload or context switch", () => {
   const store = useAppStore.getState();
   const file = { kind: "file" as const, fileId: "pdf" };

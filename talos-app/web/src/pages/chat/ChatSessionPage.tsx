@@ -2,7 +2,7 @@ import type { AppProtocol } from "@talos/sdk-browser";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { SessionTracingPanel, TraceTabs } from "@/features/tracing";
-import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { SessionUserActionDock } from "./SessionUserActionDock";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -10,7 +10,7 @@ import {
   ChatComposer, SessionClearConfirmationDialog, UserActionDock,
   sessionReadErrorMessage,
   useChatSession, useConversationBlocks, useModelsQuery, useProjectsView,
-  useSessionQuery, useSubmitUserActionMutation,
+  useSessionQuery,
 } from "@/features/chat";
 import { agentPath } from "@/features/agents";
 import { useComputer, useLocalComputer, useProductScope } from "@/features/computers";
@@ -24,6 +24,7 @@ import { composerColumn, conversationInsets } from "./conversation-layout";
 import { ForkTurnAction } from "./ForkTurnAction";
 import { ChatSessionErrorPanel } from "./ChatSessionStatusPanels";
 import { ChatSessionTimeline } from "./ChatSessionTimeline";
+import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
 import { useChatSessionComposer } from "./useChatSessionComposer";
@@ -117,7 +118,6 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
   } = chat;
   const isAgentConversation = Boolean(agentRef || session?.sessionKind === "primary");
   const blocks = useConversationBlocks(sessionId, allBlocks, Boolean(session && !isAgentConversation));
-  const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =
     blocks.length > 0 || (sessionHistoryQuery.isSuccess && !sessionHistoryError);
@@ -218,6 +218,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
           streamError={streamError}
           viewportRef={autoScroll.viewportRef}
         />
+        {autoScroll.readingHistory && <ScrollToBottomButton onClick={autoScroll.followLatest} />}
         <ChatTurnNavigation blocks={blocks} viewportRef={autoScroll.viewportRef} />
       </div>
       <div
@@ -245,25 +246,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
           {confirmation && !pendingUserAction ? (
             <UserActionDock key={confirmation.action.actionId} permissionBadge="Git" {...confirmation} />
           ) : null}
-          <UserActionDock
-            action={pendingUserAction}
-            disabled={submitUserAction.isPending || pendingUserAction?.state !== "pending"}
-            error={
-              submitUserAction.error
-                ? userVisibleErrorMessage(submitUserAction.error, "Failed to submit the response.")
-                : undefined
-            }
-            onSubmit={(response) => {
-              if (!pendingUserAction || !activeTurnId) {
-                return;
-              }
-              submitUserAction.mutate({
-                turnId: activeTurnId,
-                actionId: pendingUserAction.actionId,
-                response,
-              });
-            }}
-          />
+          <SessionUserActionDock sessionId={sessionId} action={pendingUserAction} turnId={activeTurnId} />
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}

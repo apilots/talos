@@ -82,6 +82,7 @@ impl Execution {
         mut params: AgentRunParams,
         bind: LocalResourceBinder,
         before_commit: Option<super::TurnBeforeCommit>,
+        initial_progress: Option<String>,
     ) -> TalosResult<Completion> {
         if params.context.session.session_id != binding.context.session.session_id
             || params.context.turn_id.is_empty()
@@ -102,6 +103,28 @@ impl Execution {
             ),
             ..binding.context.clone()
         };
+        // Progress belongs to one invocation, never to a reusable queue binding.
+        if let talos_types::SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            side: Some(side),
+            ..
+        } = &mut params.context.tree_identity
+        {
+            side.progress = match initial_progress {
+                Some(snapshot) => snapshot,
+                None => {
+                    let read = self
+                        .side_progress
+                        .as_ref()
+                        .ok_or_else(TalosError::authorization_denied)?;
+                    let root = AgentSessionContext {
+                        session_id: tree_root_session_id.clone(),
+                        ..params.context.session.clone()
+                    };
+                    read(root, side.generation).await?
+                }
+            };
+        }
         params.validate()?;
         let identity = params.context.identity();
         self.start_turn_run(

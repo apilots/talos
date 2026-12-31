@@ -1,7 +1,13 @@
 package love.talos.sdk
 
 import kotlinx.coroutines.flow.Flow
+import love.talos.sdk.generated.CloudLoginStartRequest
+import love.talos.sdk.generated.GatewayHttpBindings
 import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.serialization.json.JsonObject
+import love.talos.sdk.generated.TypedGateway
+import love.talos.sdk.generated.GatewayPaths
 
 interface Talos {
     suspend fun checkService()
@@ -16,6 +22,44 @@ interface Talos {
     companion object {
         fun production(): Talos = Connections()
     }
+}
+
+interface TalosClient : Talos {
+    suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt
+    suspend fun health(): JsonObject
+    suspend fun capabilities(): JsonObject
+    suspend fun mcpOauthCallback(state: String, code: String? = null, error: String? = null,
+                                 issuer: String? = null): String
+    override fun gateway(credential: Credential, nodeId: String): GatewayClient
+    fun forComputer(credential: Credential, nodeId: String): GatewayClient = gateway(credential, nodeId)
+    fun withCredential(credential: Credential): BoundTalosClient = BoundTalosClient(this, credential)
+
+    companion object {
+        fun production(): TalosClient = Connections()
+        fun forOrigin(origin: String): TalosClient = Connections(gatewayOrigin(origin))
+
+        /** Browser destination only. Does not issue a request or attach credentials. */
+        fun mcpOauthCallbackUrl(origin: String, state: String, code: String? = null,
+                                error: String? = null, issuer: String? = null): String =
+            gatewayOrigin(origin).route(GatewayPaths.AUTH_MCP_OAUTH_CALLBACK,
+                mcpCallbackQuery(state, code, error, issuer)).build().toString()
+
+        private fun gatewayOrigin(origin: String): okhttp3.HttpUrl {
+            val url = origin.toHttpUrlOrNull() ?: fail(TalosException.Reason.INVALID_REQUEST)
+            url.requireGatewayOrigin()
+            return url
+        }
+    }
+}
+
+class BoundTalosClient internal constructor(
+    private val client: TalosClient,
+    private val credential: Credential,
+) {
+    suspend fun verify(): Credential = client.verify(credential)
+    suspend fun computers(): List<Computer> = client.computers(credential)
+    suspend fun logout() = client.logout(credential)
+    fun forComputer(nodeId: String): GatewayClient = client.forComputer(credential, nodeId)
 }
 
 class Credential(val userId: String, val username: String, val token: String)
@@ -60,6 +104,10 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     suspend fun stop(sessionId: String, turnId: String): StopOutcome
 }
 
+interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway {
+    val typed: TypedGateway get() = TypedGateway(this)
+}
+
 data class SessionPage(val sessions: List<SessionSummary>, val nextCursor: String?)
 data class SessionSummary(
     val id: String,
@@ -90,7 +138,46 @@ data class Snapshot(
     val primaryCompletion: PrimaryCompletion? = null,
     val lastEventSeq: Long? = null,
     val pendingUserAction: Boolean = false,
-)
+    val lastEventId: String? = null,
+) {
+    /** Binary- and positional-compatible 16-argument constructor for pre-lastEventId callers. */
+    constructor(
+        messages: List<Message>,
+        activeTurnId: String?,
+        waitingForInput: Boolean,
+        cancelling: Boolean,
+        lastTurnFailed: Boolean,
+        completedTurnIds: Set<String> = emptySet(),
+        interrupted: Boolean = false,
+        pendingAction: PendingAction? = null,
+        historyGeneration: Long? = null,
+        olderCursor: String? = null,
+        teamReceipts: List<TeamReceipt> = emptyList(),
+        compacting: Boolean = false,
+        reconnecting: Boolean = false,
+        primaryCompletion: PrimaryCompletion? = null,
+        lastEventSeq: Long? = null,
+        pendingUserAction: Boolean = false,
+    ) : this(
+        messages = messages,
+        activeTurnId = activeTurnId,
+        waitingForInput = waitingForInput,
+        cancelling = cancelling,
+        lastTurnFailed = lastTurnFailed,
+        completedTurnIds = completedTurnIds,
+        interrupted = interrupted,
+        pendingAction = pendingAction,
+        historyGeneration = historyGeneration,
+        olderCursor = olderCursor,
+        teamReceipts = teamReceipts,
+        compacting = compacting,
+        reconnecting = reconnecting,
+        primaryCompletion = primaryCompletion,
+        lastEventSeq = lastEventSeq,
+        pendingUserAction = pendingUserAction,
+        lastEventId = null,
+    )
+}
 
 enum class TurnPreview { IDLE, RUNNING, TOOL, WAITING, CANCELLING }
 

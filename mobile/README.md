@@ -17,7 +17,7 @@ for pending features and live acceptance requirements.
 | Product behavior and review scenarios | [Mobile standard](STANDARD.md) and [interactive prototype](../docs/prototypes/talos-mobile/index.html) |
 | Routing, authorization, commands, streaming and recovery | [Client contract](contracts/README.md) |
 | Shared examples for SDK tests | [Wire cases](../sdk/contracts/cases.json) |
-| First delivery and architecture decisions | [feat-074](../spec/feat-074-talos-mobile/design.md) |
+| First delivery and architecture decisions | [feat-075](../spec/feat-075-talos-mobile/design.md) |
 | iOS architecture and dependencies | [Module guide](ios/ARCHITECTURE.md) |
 | Platform conventions | [iOS](ios/README.md) · [Android](android/README.md) · [HarmonyOS](harmony/README.md) |
 
@@ -38,7 +38,7 @@ phones are independent and never connect to a Computer.
   native presentation, storage and platform tests. Use the independent
   [Swift SDK](../sdk/swift/README.md) or equivalent language package for transport.
   Use **Talos** for the visible app name on all platforms.
-- The [Web SDK](../talos-app/ts-sdk/packages/core/src/client.ts) and
+- The [Web SDK](../sdk/typescript/packages/core/src/client.ts) and
   [Web chat](../talos-app/web/src/features/chat) provide parity references.
   Resolve contract gaps with their owners before enabling the affected feature.
 

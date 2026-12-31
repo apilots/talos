@@ -895,6 +895,22 @@ extension GatewaySchema {
             self.turn = turn
         }
     }
+    public struct SessionSideChatRequest: Codable, Sendable {
+        public var clientRequestId: String
+        public var input: AgentUserInput
+        public var modelSelection: GatewayField<ModelSelection>
+        public var sessionId: String
+        public var sideId: GatewayField<String>
+        public var userPermissionMode: GatewayField<UserPermissionMode>
+        public init(clientRequestId: String, input: AgentUserInput, modelSelection: GatewayField<ModelSelection> = .absent, sessionId: String, sideId: GatewayField<String> = .absent, userPermissionMode: GatewayField<UserPermissionMode> = .absent) {
+            self.clientRequestId = clientRequestId
+            self.input = input
+            self.modelSelection = modelSelection
+            self.sessionId = sessionId
+            self.sideId = sideId
+            self.userPermissionMode = userPermissionMode
+        }
+    }
     public struct SessionSubagentsResponse: Codable, Sendable {
         public var data: [SessionSubagent]
         public var nextCursor: GatewayField<String>

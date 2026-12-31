@@ -217,10 +217,16 @@ impl<'a> PromptBuilder<'a> {
     }
 
     pub(crate) fn tool_selection_request(&self) -> ToolSelectionRequest {
+        let user_input = self.user_input.as_deref().map(|input| {
+            self.tool_registry.map_or_else(
+                || input.to_owned(),
+                |tools| tools.tool_selection_input(input),
+            )
+        });
         ToolSelectionRequest {
             phase: self.phase,
             planner_mode: Some(self.planner_mode.as_str().to_string()),
-            user_input: self.user_input.clone(),
+            user_input,
             session_id: self.session_id.map(str::to_string),
         }
     }

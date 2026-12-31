@@ -21,6 +21,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     let mut denied = root.clone();
     denied.context.session.session_id = "primary-child".into();
     denied.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: root.context.identity(),
         tree_root_session_id: root.context.session.session_id.clone(),
         path: AgentPath::root().join("child").unwrap(),
@@ -70,6 +71,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     child.context.session.session_id = "child-session".into();
     child.context.session.workspace.root = home.path().join("untrusted-root");
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: root.context.identity(),
         tree_root_session_id: root_id.clone(),
         path: AgentPath::root().join("child").unwrap(),
@@ -99,6 +101,7 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     let mut nested = child.clone();
     nested.context.session.session_id = "nested-session".into();
     nested.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: child.context.identity(),
         tree_root_session_id: root_id,
         path: AgentPath::root()
@@ -141,6 +144,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .unwrap()
         .is_code(ErrorCode::InvalidRequest));
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: AgentTurnRef::new("missing-parent", "turn-1"),
         tree_root_session_id: root.context.session.session_id.clone(),
         path: AgentPath::root().join("child").unwrap(),
@@ -152,6 +156,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .unwrap()
         .is_code(ErrorCode::PermissionDenied));
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: root.context.identity(),
         tree_root_session_id: "another-root".into(),
         path: AgentPath::root().join("child").unwrap(),
@@ -163,6 +168,7 @@ async fn personal_subagent_admission_keeps_the_fixed_root_and_owner_boundary() {
         .unwrap()
         .is_code(ErrorCode::PermissionDenied));
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: root.context.identity(),
         tree_root_session_id: root.context.session.session_id.clone(),
         path: AgentPath::root().join("child").unwrap(),
@@ -196,6 +202,7 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
     let mut child = run(&execution, None, "ordinary-child");
     child.context.working_directory = None;
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent: AgentTurnRef::new("ordinary-root", "turn-parent"),
         tree_root_session_id: "ordinary-root".into(),
         path: AgentPath::root().join("child").unwrap(),
@@ -260,6 +267,7 @@ async fn personal_subagent_fix_preserves_ordinary_admission_without_a_saved_pare
         .unwrap()
         .is_none());
     child.context.tree_identity = SessionTreeIdentity::Subagent {
+        side: None,
         parent,
         tree_root_session_id: root.context.session.session_id,
         path: child_path,

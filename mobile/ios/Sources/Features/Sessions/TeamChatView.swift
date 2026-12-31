@@ -346,11 +346,10 @@ struct TeamMemberLabel: View {
     let member: AgentMember
     var live: TeamActivity?
     var team: TeamActivity?
-    var historical = false
 
     var body: some View {
         HStack(spacing: 7) {
-            TeamAvatar(member: member, size: 30, live: live, team: team, historical: historical)
+            TeamAvatar(member: member, size: 30, live: live, team: team)
             Text(verbatim: member.name).font(.headline).foregroundStyle(TalosPalette.ink).lineLimit(1)
         }
     }

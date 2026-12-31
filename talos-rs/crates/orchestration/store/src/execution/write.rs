@@ -127,14 +127,10 @@ impl SqliteExecutionStore {
             }
             Self::register_tree_admission(&mut tx, session, &params.context, first.occurred_at)
                 .await?;
-            if let (
-                Some(limit),
-                talos_types::SessionTreeIdentity::Subagent {
-                    tree_root_session_id,
-                    ..
-                },
-            ) = (params.subagent_limit, &params.context.tree_identity)
-            {
+            if let (Some(limit), Some(tree_root_session_id)) = (
+                params.subagent_limit,
+                params.context.tree_identity.tree_root_session_id(),
+            ) {
                 let completed:i64=sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id=? AND generation=? AND json_extract(settlement_json,'$.type')='finished'").bind(&session.session_id).bind(generation as i64).fetch_one(&mut *tx).await.map_err(database_error)?;
                 if completed == 0 {
                     let active:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT s.session_key) FROM sessions s JOIN turn_admissions a ON a.session_id=s.session_key AND a.generation=s.generation AND a.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND json_extract(a.request_json,'$.params.context.tree_identity.tree_root_session_id')=?").bind(tree_root_session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
@@ -443,10 +439,10 @@ impl SqliteExecutionStore {
                 ))
             };
         }
-        if active.is_some() {
+        if active.is_some() || Self::has_active_side(&mut tx, &session.session_id).await? {
             return Err(TalosError::new(
                 ErrorCode::ActiveTurnRunning,
-                "Execution Session must be idle before clearing execution history.",
+                "The Session and its Side chats must be idle before clearing history.",
             ));
         }
         super::usage::ensure_settled(&mut tx, &session.session_id, generation).await?;

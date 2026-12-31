@@ -23,7 +23,9 @@ pub fn local_session_resources(
             Ok(SessionResources {
                 attachment_reader: files.clone(),
                 tool_image_store: files,
-                session_owner: (record.id == context.session_id).then_some(record.user_id),
+                session_owner: (record.id == context.session_id
+                    && record.tree_root_session_id.is_none())
+                .then_some(record.user_id),
             })
         })
     }

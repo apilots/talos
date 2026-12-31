@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use ts_rs::TS;
 
 /// Generated HTTP REST binding metadata derived from `gateway_api_manifest!`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GatewayHttpRouteSpec {
     pub wire: &'static str,
     pub verb: &'static str,
@@ -99,7 +99,9 @@ fn http_route_spec(
     wire: &str,
     target: &str,
 ) -> Option<(&'static str, String, &'static str, &'static str)> {
-    let scope = if matches!(target, "opt_node_id" | "req_node_id") {
+    let scope = if wire.starts_with("computer/") || matches!(wire, "auth/logout" | "user/current") {
+        "root"
+    } else if matches!(target, "opt_node_id" | "req_node_id") {
         "computer"
     } else {
         "none"
@@ -159,6 +161,7 @@ fn http_route_spec(
         "session/send" => ("POST", "/v1/sessions/{sessionId}/send", "json"),
         "session/rebuildView" => ("POST", "/v1/sessions/{sessionId}/rebuild-view", "none"),
         "session/active_turn" => ("GET", "/v1/sessions/{sessionId}/active-turn", "none"),
+        "session/sideChat" => ("POST", "/v1/sessions/{sessionId}/side-chat", "json"),
         "session/subagents" => ("GET", "/v1/sessions/{sessionId}/subagents", "queryRest"),
         "session/history" => ("GET", "/v1/sessions/{sessionId}/history", "queryRest"),
         "project/create" => ("POST", "/v1/projects", "json"),

@@ -37,14 +37,12 @@ extension GatewayClient: @retroactive UserQueueControlling {
 
     private func currentQueue(_ session: String) async throws -> [Wire.QueuedMessage] {
         guard !session.isEmpty else { throw ServiceError.invalidRequest }
-        do {
+        return try await api.serviceCall {
             let items = try await api.messageQueueList(.init(sessionId: session)).messages
             var ids = Set<String>()
             guard items.allSatisfy({ !$0.id.isEmpty && ids.insert($0.id).inserted })
             else { throw ServiceError.invalidResponse }
             return items
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 
@@ -54,7 +52,7 @@ extension GatewayClient: @retroactive UserQueueControlling {
         guard let index = users.firstIndex(where: { $0.input == input }),
               let source = items.firstIndex(where: { $0.id == input.id }) else { throw ServiceError.invalidRequest }
         try Task.checkCancellation()
-        do {
+        try await api.serviceCall {
             switch action {
             case .edit(let value):
                 let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,8 +84,6 @@ extension GatewayClient: @retroactive UserQueueControlling {
                 guard receipt.identity.sessionId == sessionID, receipt.identity.turnId == turnID,
                       receipt.messageId == input.id, receipt.requestId == requestID else { throw ServiceError.invalidResponse }
             }
-        } catch let error as GatewayAPIError {
-            throw error.serviceError
         }
     }
 }

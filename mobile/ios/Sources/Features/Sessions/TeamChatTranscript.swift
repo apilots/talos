@@ -121,12 +121,6 @@ struct TeamChatTranscript: View {
             }.disabled(store.loadingHistory).font(.footnote)
         }
         let items = TeamChatItem.ordered(snapshot, member: context.member.id)
-        if items.isEmpty && snapshot.activeTurnID == nil && store.outgoingText == nil {
-            VStack(spacing: 10) {
-                TeamMemberLabel(member: context.member, historical: true)
-                Text(verbatim: context.member.description).foregroundStyle(TalosPalette.dim).font(.subheadline)
-            }.frame(maxWidth: .infinity).padding(.top, 46)
-        }
         let starts = TeamChatItem.replyStarts(items)
         ForEach(items) { item in
             // A single root per row lets LazyVStack skip off-screen Markdown.

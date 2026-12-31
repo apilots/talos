@@ -2,9 +2,9 @@
 
 This guide specifies the native SDK behavior against `335b35578`. Keep all
 routes behind the SDK. Follow the [Gateway manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs),
-[generated routes](../../talos-app/ts-sdk/packages/core/src/generated/gateway-client.ts),
-[SDK special transports](../../talos-app/ts-sdk/packages/core/src/client.ts)
-and [browser adapter](../../talos-app/ts-sdk/packages/browser/src/index.ts).
+[generated routes](../../sdk/typescript/packages/core/src/generated/gateway-client.ts),
+[SDK special transports](../../sdk/typescript/packages/core/src/client.ts)
+and [browser adapter](../../sdk/typescript/packages/browser/src/index.ts).
 Use exact field names and preserve omitted, null, false and empty values.
 
 The [cross-language workflow](../../sdk/README.md) owns wire examples and
@@ -44,7 +44,7 @@ StreamKey   = (SessionKey, historyGeneration)
    streams. Populate `nodeId` where required by the method. Reject any
    disagreement between body, handle and route. A phone never calls the
    host registration or outbound Relay endpoint.
-5. Combined lists follow the [SDK ordering](../../talos-app/ts-sdk/packages/core/src/all-computers.ts)
+5. Combined lists follow the [SDK ordering](../../sdk/typescript/packages/core/src/all-computers.ts)
    by timestamp descending, Computer ID then resource ID ascending. Preserve
    per-host cursors and unavailable hosts. A failed page is never an empty
    authoritative result. All mutations resolve one owner first.

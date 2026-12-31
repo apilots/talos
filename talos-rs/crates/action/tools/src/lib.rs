@@ -61,7 +61,9 @@ pub use state::{
     TaskStateStore, ToolCatalogState, ToolResultBudgetState,
 };
 pub use subagent::{AgentControl, AgentControlFuture};
+pub use talos_tools_policy::ToolPolicy;
 pub use talos_tools_sandbox::{AbsolutePathBuf, ToolSandboxEnvironment};
+pub use tools::subagent::{scope_send_message_definition_to_parent, SIDE_SEND_MESSAGE_DESCRIPTION};
 
 // Built-in tools
 pub mod tools {

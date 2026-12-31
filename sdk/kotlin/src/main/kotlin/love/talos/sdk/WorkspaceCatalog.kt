@@ -33,7 +33,7 @@ internal class WorkspaceCatalog(private val http: Transport) {
     }
 
     suspend fun pluginSkills(): List<PluginSkill> {
-        val page = http.get("v1/skills", mapOf("nodeId" to node, "include_disabled" to "false"))
+        val page = http.api.skillsList(queryParams("nodeId" to node, "include_disabled" to "false"))
         val rows = page.rows("data")
         if (rows.isEmpty() && page.optionalRows("errors").isNotEmpty()) fail(UNAVAILABLE)
         return rows.filter { it.string("scope") == "plugin" && it["enabled"] == JsonPrimitive(true) }.map {
@@ -46,12 +46,12 @@ internal class WorkspaceCatalog(private val http: Transport) {
 
     suspend fun plugins(skills: Boolean): List<WorkspacePlugin> {
         val entries = if (skills) {
-            val page = http.get("v1/skills", mapOf("nodeId" to node, "include_disabled" to "true"))
+            val page = http.api.skillsList(queryParams("nodeId" to node, "include_disabled" to "true"))
             val rows = page.rows("data")
             if (rows.isEmpty() && page.optionalRows("errors").isNotEmpty()) fail(UNAVAILABLE)
             rows.map { skill(it) }
         } else {
-            val page = http.post("v1/plugin/list", buildJsonObject {
+            val page = http.api.pluginList(buildJsonObject {
                 put("nodeId", node)
                 put("include_disabled", true)
             })
@@ -103,13 +103,13 @@ internal class WorkspaceCatalog(private val http: Transport) {
     suspend fun plugin(item: WorkspacePlugin): WorkspacePlugin {
         checkOwner(item.userId, item.nodeId)
         val current = if (item.kind == PluginKind.SKILL) {
-            val doc = http.post("v1/skills/read", buildJsonObject {
+            val doc = http.api.skillsRead(buildJsonObject {
                 put("nodeId", node)
                 putJsonObject("selector") { put("path", item.id) }
             }).obj("document")
             skill(doc.obj("summary"), doc.string("contents") ?: fail())
         } else {
-            val response = http.post("v1/plugin/read", buildJsonObject {
+            val response = http.api.pluginRead(buildJsonObject {
                 put("nodeId", node)
                 put("plugin_id", item.id)
             })
@@ -123,11 +123,11 @@ internal class WorkspaceCatalog(private val http: Transport) {
         if (!item.canToggle) fail(INVALID_REQUEST)
         val current = plugin(item)
         if (current.enabled != item.enabled || current.name != item.name) fail(INVALID_REQUEST)
-        val action = if (item.enabled == true) "disable" else "enable"
-        val response = http.post("v1/plugin/$action", buildJsonObject {
+        val request = buildJsonObject {
             put("nodeId", node)
             put("install_id", item.installId)
-        })
+        }
+        val response = if (item.enabled == true) http.api.pluginDisable(request) else http.api.pluginEnable(request)
         val result = installed(response.obj("plugin")) ?: fail()
         if (result.id != item.id || result.kind != item.kind || result.installId != item.installId ||
             result.enabled == item.enabled) fail()
@@ -136,7 +136,7 @@ internal class WorkspaceCatalog(private val http: Transport) {
 
     suspend fun memories(filter: MemoryFilter, cursor: String?): WorkspacePage<WorkspaceMemory> {
         if (filter.sinceAt != null && filter.untilAt != null && filter.sinceAt > filter.untilAt) fail(INVALID_REQUEST)
-        val response = http.get("v1/memory/entries", mapOf(
+        val response = http.api.memoryEntryList(queryParams(
             "nodeId" to node, "limit" to "50", "cursor" to cursor,
             "query" to filter.query.trim().ifEmpty { null }, "kinds" to filter.kind?.name?.lowercase(),
             "sinceAt" to filter.sinceAt?.toString(), "untilAt" to filter.untilAt?.toString(),
@@ -156,16 +156,14 @@ internal class WorkspaceCatalog(private val http: Transport) {
 
     suspend fun memory(item: WorkspaceMemory): WorkspaceMemory {
         checkOwner(item.userId, item.nodeId)
-        val path = "v1/memory/entries/${http.segment(item.id)}"
-        val row = http.get(path, mapOf("nodeId" to node)).obj("memory").read<MemoryRow>()
+        val row = http.api.memoryGet(queryParams("memoryId" to item.id)).obj("memory").read<MemoryRow>()
         if (row.memoryId != item.id) fail()
         return entry(row, row.body ?: fail())
     }
 
     suspend fun day(item: WorkspaceMemory): String {
         checkOwner(item.userId, item.nodeId)
-        val path = "v1/memory/files/${http.segment(item.sourceDate)}"
-        val file = http.get(path, mapOf("nodeId" to node)).obj("file")
+        val file = http.api.memoryFileRead(queryParams("date" to item.sourceDate)).obj("file")
         if (file.required("date") != item.sourceDate) fail()
         return file.string("content") ?: fail()
     }

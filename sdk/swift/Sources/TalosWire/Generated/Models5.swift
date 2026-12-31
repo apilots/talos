@@ -1036,10 +1036,12 @@ extension GatewaySchema {
         public var cursor: GatewayField<String>
         public var limit: GatewayField<UInt64>
         public var sessionId: String
-        public init(cursor: GatewayField<String> = .absent, limit: GatewayField<UInt64> = .absent, sessionId: String) {
+        public var sides: GatewayField<Bool>
+        public init(cursor: GatewayField<String> = .absent, limit: GatewayField<UInt64> = .absent, sessionId: String, sides: GatewayField<Bool> = .absent) {
             self.cursor = cursor
             self.limit = limit
             self.sessionId = sessionId
+            self.sides = sides
         }
     }
     public struct SessionUsage: Codable, Sendable {

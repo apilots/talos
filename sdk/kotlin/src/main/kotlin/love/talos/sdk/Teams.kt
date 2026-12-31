@@ -115,7 +115,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
     }
 
     override suspend fun teams(): List<AgentTeam> {
-        val rows = http.get("v1/agent-teams", mapOf("nodeId" to node)).read<TeamRows>().data
+        val rows = http.api.agentTeamList(queryParams("nodeId" to node)).read<TeamRows>().data
         if (rows.distinctBy { it.teamId }.size != rows.size) fail()
         return rows.map { it.checked() }
     }
@@ -123,7 +123,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
     override suspend fun createTeam(id: String, name: String): AgentTeam {
         val title = name.trim()
         if (id.isBlank() || id.trim() != id || title.codePointCount(0, title.length) !in 1..80) fail(INVALID_REQUEST)
-        val row = http.post("v1/agent-teams", buildJsonObject {
+        val row = http.api.agentTeamCreate(buildJsonObject {
             put("nodeId", node)
             put("teamId", id)
             put("name", title)
@@ -138,7 +138,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
         val seen = mutableSetOf<String>()
         var cursor: String? = null
         do {
-            val page = http.get("v1/agents", mapOf("cursor" to cursor, "limit" to "100",
+            val page = http.api.agentList(queryParams("cursor" to cursor, "limit" to "100",
                 "nodeId" to node, "teamId" to teamId)).read<MemberRows>()
             for (row in page.data) {
                 if (row.obj("agentRef").required("nodeId") != node) fail(FORBIDDEN)
@@ -162,8 +162,11 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
         return member.copy(description = definition.string("description") ?: fail())
     }
 
-    override suspend fun teamMember(id: String): TeamMember =
-        profile(http.get(agentPath(id), mapOf("nodeId" to node)), id)
+    override suspend fun teamMember(id: String): TeamMember {
+        if (!id.validComponent()) fail(INVALID_REQUEST)
+        val request = buildJsonObject { put("agentRef", wire.encodeToJsonElement(TeamRef(node, id))) }
+        return profile(http.api.agentRead(request), id)
+    }
 
     override suspend fun saveMember(draft: TeamDraft, original: TeamMember?): TeamMember {
         val name = draft.name.trim()
@@ -224,8 +227,8 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
                 put("expectedMetadataRevision", JsonPrimitive(original.metadata?.metadataRevision))
             }
         }
-        val result = if (original == null) http.post("v1/agents", body)
-            else http.put(agentPath(draft.id), emptyMap(), body)
+        val result = if (original == null) http.api.agentCreate(body)
+            else http.api.agentUpdate(body)
         val member = profile(result, draft.id)
         if (member.teamId != draft.teamId || member.providerKind != draft.provider) fail(FORBIDDEN)
         return member
@@ -233,7 +236,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
 
     override suspend fun deleteMember(member: TeamMember) {
         checked(member)
-        val result = http.delete(agentPath(member.id), buildJsonObject {
+        val result = http.api.agentDelete(buildJsonObject {
             put("agentRef", wire.encodeToJsonElement(member.agentRef))
             put("expectedDefinitionRevision", member.definitionRevision)
         })
@@ -248,8 +251,7 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
             if (!member.leader || successor.leader || successor.id == member.id ||
                 successor.teamId != member.teamId) fail(INVALID_REQUEST)
         }
-        val endpoint = if (target == null) "handoff" else "move-team"
-        val result = http.post("${agentPath(member.id)}/$endpoint", buildJsonObject {
+        val transfer = buildJsonObject {
             put("agentRef", wire.encodeToJsonElement(member.agentRef))
             put(if (target == null) "expectedLeaderRevision" else "expectedMetadataRevision",
                 member.metadata?.metadataRevision ?: 0L)
@@ -258,7 +260,8 @@ internal class ComputerTeams(private val http: Transport) : TeamConversations(ht
                 put("successorAgentId", successor.id)
                 put("expectedSuccessorRevision", successor.metadata?.metadataRevision ?: 0L)
             }
-        })
+        }
+        val result = if (target == null) http.api.agentHandoff(transfer) else http.api.agentMoveTeam(transfer)
         val previous = checked(result.obj(if (target == null) "previousLeader" else "agent").read<TeamMember>())
         if (previous.id != member.id || previous.teamId != (target ?: member.teamId)) fail()
         if (target == null && (previous.leader || result.required("teamId") != member.teamId)) fail()

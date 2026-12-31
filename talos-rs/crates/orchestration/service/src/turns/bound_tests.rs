@@ -166,7 +166,7 @@ async fn start_bound_rejects_mismatched_session_empty_turn_and_non_start_intent(
     ] {
         let err = driver
             .execution()
-            .start_bound(&binding, run_params(ctx, intent), noop_binder(), None)
+            .start_bound(&binding, run_params(ctx, intent), noop_binder(), None, None)
             .await
             .unwrap_err();
         assert!(err.is_code(ErrorCode::InvalidRequest));
@@ -200,6 +200,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
             ),
             noop_binder(),
             None,
+            None,
         )
         .await
         .unwrap();
@@ -225,6 +226,7 @@ async fn start_bound_overwrites_caller_context_and_refreshes_history_cursor_from
             &binding,
             run_params(caller_ctx, AgentRunIntent::Start),
             noop_binder(),
+            None,
             None,
         )
         .await

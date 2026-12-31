@@ -43,7 +43,7 @@ internal class ComputerWorkspace(private val http: Transport) : WorkspaceGateway
     override suspend fun memoryDay(item: WorkspaceMemory) = catalog.day(item)
 
     override suspend fun workspaceTasks(ended: Boolean, cursor: String?): WorkspacePage<WorkspaceTask> {
-        val page = http.post("v1/automation/list", buildJsonObject {
+        val page = http.api.automationList(buildJsonObject {
             put("scope", if (ended) "ended" else "unfinished")
             put("sessionId", JsonNull)
             put("cursor", cursor)
@@ -77,12 +77,12 @@ internal class ComputerWorkspace(private val http: Transport) : WorkspaceGateway
 
     override suspend fun workspaceSession(id: String): SessionSummary {
         if (!id.validComponent()) fail(INVALID_REQUEST)
-        val path = "v1/sessions/${http.segment(id)}"
-        val row = http.get(path).obj("session")
+        val params = sessionParams(id)
+        val row = http.api.sessionGet(params).obj("session")
         if (row.required("id") != id) fail()
         if (row.required("userId") != http.userId || row.required("nodeId") != node ||
             (row["boundAgentId"] ?: JsonNull) != JsonNull || row.required("sessionKind") != "standard") fail(FORBIDDEN)
-        val active = http.get("$path/active-turn")
+        val active = http.api.sessionActiveTurn(params)
         val running = active["activeTurn"] != JsonNull
         if (running && active.obj("activeTurn").obj("identity").required("sessionId") != id) fail()
         return SessionSummary(id, row.string("title") ?: fail(), row["lastActivity"]?.readLong() ?: fail(),
@@ -90,7 +90,7 @@ internal class ComputerWorkspace(private val http: Transport) : WorkspaceGateway
     }
 
     override suspend fun workspaceJobs(): List<WorkspaceJob> {
-        val response = http.post("v1/builtin-job/list", buildJsonObject { put("computerId", node) })
+        val response = http.api.builtinJobList(buildJsonObject { put("computerId", node) })
         val jobs = response.read<JobList>().data.map { it.domain(node, http.userId) }
         if (jobs.distinctBy { it.executionInstanceId to it.id }.size != jobs.size) fail()
         return jobs
@@ -103,7 +103,7 @@ internal class ComputerWorkspace(private val http: Transport) : WorkspaceGateway
         } ?: fail(INVALID_REQUEST)
         if (action !in current.actions || current.paused != job.paused || current.running != job.running ||
             current.lastFinishedAt != job.lastFinishedAt || current.name != job.name) fail(INVALID_REQUEST)
-        val result = http.post("v1/builtin-job/control", buildJsonObject {
+        val result = http.api.builtinJobControl(buildJsonObject {
             put("computerId", node)
             put("executionInstanceId", job.executionInstanceId)
             put("jobId", job.id)

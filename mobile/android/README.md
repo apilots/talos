@@ -47,7 +47,9 @@ Keep screenshots and local test scripts under the repository's `output/`.
   with Android Keystore. Logout clears local data. Do not put prompts,
   credentials or approvals in saved UI state.
 - The standalone [Kotlin SDK](../../sdk/kotlin/README.md) owns HTTP, Relay,
-  Gateway, SSE and wire projections. The app persists a request identity
+  Gateway, SSE and wire projections. The app creates a single
+  `TalosClient.production()` per account model and scopes each Gateway to
+  the verified user and selected Computer. It persists a request identity
   before sending and never automatically resubmits an uncertain admission.
 
 ## Session controls
@@ -115,4 +117,4 @@ checks protocol behavior, not the performance or quality of a live model.
 Remove the temporary registration and containers after validation.
 
 See the [Android acceptance matrix](ACCEPTANCE.md), [mobile standard](../STANDARD.md), [client contract](../contracts/README.md)
-and [delivery gates](../../spec/feat-074-talos-mobile/design.md).
+and [delivery gates](../../spec/feat-075-talos-mobile/design.md).

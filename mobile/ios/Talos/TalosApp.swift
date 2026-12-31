@@ -9,11 +9,12 @@ import TalosSDK
 @main
 @MainActor
 struct TalosApp: App {
-    private let connections: ConnectionClient
+    static let loginProfile = BrowserLoginProfile(clientName: "Talos iOS", host: "cloud.talos.love")
+    private let connections: TalosClient
     @State private var account: AccountCoordinator
 
     init() {
-        let connections = ConnectionClient(profile: .init(clientName: "Talos iOS", host: "cloud.talos.love"))
+        let connections = TalosClient(profile: Self.loginProfile)
         self.connections = connections
         _account = State(initialValue: AccountCoordinator(
             service: connections,

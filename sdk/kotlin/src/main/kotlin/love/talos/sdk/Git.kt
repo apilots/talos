@@ -84,7 +84,7 @@ internal class ComputerGit(private val http: Transport) : GitGateway {
 
     private suspend fun checkout(kind: String, id: String): GitCheckout? {
         if (id.isBlank()) fail(INVALID_REQUEST)
-        val response = http.post("v1/git/checkout/read", buildJsonObject {
+        val response = http.api.gitCheckoutRead(buildJsonObject {
             putJsonObject("source") {
                 put("kind", kind)
                 put(kind + "Id", id)
@@ -129,7 +129,7 @@ internal class ComputerGit(private val http: Transport) : GitGateway {
 
     private suspend fun manage(sessionId: String, action: String, body: JsonObjectBuilder.() -> Unit): GitWorktree {
         if (sessionId.isBlank()) fail(INVALID_REQUEST)
-        val result = http.post("v1/git/worktree/manage", buildJsonObject {
+        val result = http.api.gitWorktreeManage(buildJsonObject {
             put("sessionId", sessionId)
             put("action", action)
             body()

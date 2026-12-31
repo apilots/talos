@@ -35,7 +35,7 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
         var cursor: String? = null
         do {
             currentCoroutineContext().ensureActive()
-            val page = http.get("v1/sessions", mapOf("after" to cursor, "limit" to "50", "nodeId" to node,
+            val page = http.api.sessionList(queryParams("after" to cursor, "limit" to "50", "nodeId" to node,
                 "pinned" to "true", "projectId" to projectId)).read<Rows>()
             for (row in page.sessions) {
                 if (row.userId != http.userId || row.nodeId != node ||
@@ -51,11 +51,6 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
         return sessions.values.toList()
     }
 
-    private fun path(id: String): String {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
-        return "v1/sessions/${http.segment(id)}"
-    }
-
     private fun JsonObject.owned(id: String? = null): JsonObject {
         if (required("userId") != http.userId || required("nodeId") != node ||
             (get("boundAgentId") ?: JsonNull) != JsonNull) fail(FORBIDDEN)
@@ -69,7 +64,7 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
     }
 
     override suspend fun sessionActions(sessionId: String, projectId: String?): SessionActionState {
-        val row = http.get(path(sessionId), mapOf("passive" to "true")).obj("session").owned(sessionId).inProject(projectId)
+        val row = http.api.sessionGet(sessionParams(sessionId, passive = true)).obj("session").owned(sessionId).inProject(projectId)
         val usage = row["usage"] as? JsonObject
         val context = usage?.get("context") as? JsonObject
         val canFork = row.required("sessionKind") == "standard" && (row.obj("modelSelection")["agentOptions"] ?: JsonNull) == JsonNull
@@ -82,7 +77,8 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
 
     override suspend fun forkSession(sessionId: String, projectId: String?, turnId: String, requestId: String): String {
         if (turnId.isBlank() || requestId.isBlank()) fail(INVALID_REQUEST)
-        val child = http.post("${path(sessionId)}/fork", buildJsonObject {
+        if (!sessionId.validComponent()) fail(INVALID_REQUEST)
+        val child = http.api.sessionFork(buildJsonObject {
             put("sessionId", sessionId)
             put("atTurnId", turnId)
             put("requestId", requestId)
@@ -96,7 +92,8 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
         if (name.isEmpty() || name == "Untitled Session") fail(INVALID_REQUEST)
         sessionActions(sessionId, projectId)
         currentCoroutineContext().ensureActive()
-        val row = http.patch(path(sessionId), buildJsonObject {
+        if (!sessionId.validComponent()) fail(INVALID_REQUEST)
+        val row = http.api.sessionPatch(buildJsonObject {
             put("sessionId", sessionId)
             put("title", name)
         }).obj("session").owned(sessionId).inProject(projectId)
@@ -104,7 +101,8 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
     }
 
     override suspend fun setPinned(sessionId: String, pinned: Boolean) {
-        val row = http.patch(path(sessionId), buildJsonObject {
+        if (!sessionId.validComponent()) fail(INVALID_REQUEST)
+        val row = http.api.sessionPatch(buildJsonObject {
             put("sessionId", sessionId)
             put("pinned", pinned)
         }).obj("session").owned(sessionId)
@@ -112,6 +110,6 @@ internal class ComputerSessions(private val http: Transport) : SessionManagement
     }
 
     override suspend fun deleteSession(sessionId: String) {
-        if (http.delete(path(sessionId))["success"] != JsonPrimitive(true)) fail()
+        if (http.api.sessionDelete(sessionParams(sessionId))["success"] != JsonPrimitive(true)) fail()
     }
 }

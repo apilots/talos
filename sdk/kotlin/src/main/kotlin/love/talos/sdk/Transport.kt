@@ -1,6 +1,11 @@
 package love.talos.sdk
 
+import love.talos.sdk.generated.GatewayPaths
+import love.talos.sdk.generated.GatewayOperation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
@@ -38,7 +43,18 @@ internal fun JsonObject.obj(name: String) = this[name] as? JsonObject ?: fail()
 internal fun JsonObject.string(name: String) = (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 internal fun JsonObject.required(name: String) = string(name)?.takeIf { it.isNotBlank() } ?: fail()
 
-internal data class Frame(val event: String, val data: String)
+internal data class Frame(val event: String, val data: String, val bytes: ByteArray? = null)
+
+internal fun HttpUrl.route(path: String, query: Map<String, String?>): HttpUrl.Builder =
+    newBuilder().addEncodedPathSegments(path).apply {
+        query.forEach { (name, value) -> if (value != null) addQueryParameter(name, value) }
+    }
+
+internal fun HttpUrl.requireGatewayOrigin() {
+    if (!isHttps && host !in setOf("127.0.0.1", "::1", "localhost")) fail(INVALID_REQUEST)
+    if (encodedPath != "/" || username.isNotEmpty() || password.isNotEmpty() ||
+        query != null || fragment != null) fail(INVALID_REQUEST)
+}
 
 // Even a 503 with Retry-After: 0 must not automatically replay a mutation.
 private class Mutation(private val body: RequestBody) : RequestBody() {
@@ -58,10 +74,13 @@ internal class Transport(
         .build(),
     private val credential: Credential? = null,
     val nodeId: String? = null,
+    private val subscriptions: MutableMap<Job, Credential> = mutableMapOf(),
 ) {
+    val api by lazy { GatewayHttpExecutor(this) }
     val userId get() = credential?.userId ?: fail(INVALID_REQUEST)
     fun discardIdleConnections() = client.connectionPool.evictAll()
-    fun account() = scoped(credential ?: fail(INVALID_REQUEST))
+    fun anonymous() = if (credential == null) this else Transport(origin, client)
+    fun account() = if (nodeId == null) this else scoped(credential ?: fail(INVALID_REQUEST))
     val host get() = origin.host
     suspend fun availableComputers() = Connections(origin).computers(credential ?: fail(INVALID_REQUEST))
     suspend fun checkConnections() = Connections(origin).checkService()
@@ -73,25 +92,27 @@ internal class Transport(
     fun scoped(account: Credential, computer: String? = null): Transport {
         if (account.userId.isBlank() || !account.token.headerSafe()) fail(INVALID_REQUEST)
         if (computer != null && (!computer.headerSafe() || computer.length > 128)) fail(INVALID_REQUEST)
-        return Transport(origin, client, account, computer)
+        return Transport(origin, client, account, computer, subscriptions)
     }
 
     fun segment(value: String): String =
         origin.newBuilder().addPathSegment(value).build().encodedPathSegments.last()
 
-    suspend fun get(path: String, query: Map<String, String?> = emptyMap()): JsonObject =
-        request(path, query).single().let { unwrap(it.data, path == "health") }
+    suspend fun get(path: String, query: Map<String, String?> = emptyMap(), tags: List<String> = emptyList()): JsonObject =
+        request(path, query, tags = tags).single().let { unwrap(it.data, path == GatewayPaths.DISCOVERY_HEALTH) }
 
     suspend fun post(path: String, body: JsonObject? = null, key: String? = null): JsonObject =
         unwrap(request(path, method = "POST", body = body, key = key).single().data)
 
-    suspend fun delete(path: String, body: JsonObject? = null): JsonObject =
-        unwrap(request(path, method = "DELETE", body = body).single().data)
+    suspend fun execute(
+        method: String,
+        path: String,
+        query: Map<String, String?> = emptyMap(),
+        body: JsonObject? = null,
+        key: String? = null,
+    ): JsonObject = unwrap(request(path, query = query, method = method, body = body, key = key).single().data)
 
-    suspend fun patch(path: String, body: JsonObject): JsonObject =
-        unwrap(request(path, method = "PATCH", body = body).single().data)
-
-    suspend fun upload(metadata: JsonObject, bytes: ByteArray): JsonObject {
+    suspend fun upload(metadata: JsonObject, bytes: ByteArray, path: String = GatewayOperation.FILE_UPLOAD.route.path.removePrefix("/")): JsonObject {
         val json = metadata.toString().toByteArray()
         if (json.size > 64 * 1024 || "nodeId" in metadata) fail(INVALID_REQUEST)
         // The original filename belongs in JSON only. Never interpolate it into part headers.
@@ -99,11 +120,75 @@ internal class Transport(
             .addFormDataPart("metadata", null, json.toRequestBody("application/json".toMediaType()))
             .addFormDataPart("file", "file", bytes.toRequestBody("application/octet-stream".toMediaType()))
             .build()
-        return unwrap(request("v1/files", method = "POST", form = form).single().data)
+        return unwrap(request(path, method = "POST", form = form).single().data)
     }
 
-    fun events(path: String, after: String?): Flow<Frame> =
-        request(path, mapOf("after_event_id" to after), stream = true)
+    // Track the whole subscription, including timeline reconnects and recovery reads.
+    // Only the SDK producer belongs to this registry. Never cancel the caller's job.
+    fun <T> subscription(source: Flow<T>): Flow<T> = channelFlow {
+        val job = coroutineContext.job
+        synchronized(subscriptions) { subscriptions[job] = credential ?: fail(INVALID_REQUEST) }
+        try {
+            source.collect { send(it) }
+        } finally {
+            synchronized(subscriptions) { subscriptions.remove(job) }
+        }
+    }.buffer(0)
+
+    fun cancelSubscriptions() {
+        val account = credential ?: fail(INVALID_REQUEST)
+        val jobs = synchronized(subscriptions) {
+            subscriptions.filterValues { it.userId == account.userId && it.token == account.token }.keys
+        }
+        jobs.forEach { it.cancel() }
+    }
+
+    fun events(sessionId: String, after: String?, turnId: String? = null, closeWhenIdle: Boolean? = null,
+               closeOnTerminal: Boolean? = null, limit: Int? = null): Flow<Frame> =
+        request(GatewayPaths.STREAM_SESSION_EVENTS.replace("{sessionId}", segment(sessionId)), mapOf(
+            "after_event_id" to after, "turn_id" to turnId,
+            "close_when_idle" to closeWhenIdle?.toString(), "close_on_terminal" to closeOnTerminal?.toString(),
+            "limit" to limit?.toString(),
+        ), stream = true)
+
+    fun requireDesktopOrigin() = origin.requireGatewayOrigin()
+
+    fun validateTarget(payload: JsonObject) {
+        val owner = nodeId ?: return
+        val targets = listOf(
+            payload["nodeId"], payload["computerId"],
+            (payload["agentRef"] as? JsonObject)?.get("nodeId"),
+            (payload["source"] as? JsonObject)?.get("nodeId"),
+        )
+        if (targets.any { it != null && it !is JsonNull && it != JsonPrimitive(owner) }) fail(INVALID_REQUEST)
+    }
+
+    suspend fun dispatch(method: String, params: JsonObject, key: String? = null): JsonObject {
+        validateTarget(params)
+        return post(GatewayPaths.TRANSFER_APP_REQUEST, buildJsonObject {
+            put("method", method)
+            put("params", params)
+        }, key)
+    }
+
+    suspend fun text(path: String, query: Map<String, String?>) = request(path, query, accept = "text/plain").single().data
+
+    suspend fun range(path: String, range: LongRange): ByteArray {
+        if (range.first < 0 || range.isEmpty() || range.last - range.first >= Int.MAX_VALUE) fail(INVALID_REQUEST)
+        return request(path, range = range, accept = "*/*").single().bytes ?: fail()
+    }
+
+    fun desktop(grant: JsonObject, outgoing: Flow<ByteArray>): Flow<ByteArray> {
+        val url = origin.newBuilder().addPathSegments(GatewayPaths.STREAM_DESKTOP)
+            .addQueryParameter("streamId", grant.required("streamId")).build()
+        val site = origin.newBuilder().encodedPath("/").build().toString().removeSuffix("/")
+        val request = Request.Builder().url(url).header("Origin", site).build()
+        val admission = buildJsonObject {
+            put("ticket", grant.required("ticket"))
+            put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
+        }
+        return client.desktopFrames(request, admission, outgoing)
+    }
 
     private fun request(
         path: String,
@@ -113,13 +198,17 @@ internal class Transport(
         body: JsonObject? = null,
         key: String? = null,
         stream: Boolean = false,
+        tags: List<String> = emptyList(),
+        range: LongRange? = null,
+        accept: String = "application/json",
     ): Flow<Frame> {
-        if (query["nodeId"] != null && query["nodeId"] != nodeId) fail(INVALID_REQUEST)
-        if (body != null && "nodeId" in body && body.string("nodeId") != nodeId) fail(INVALID_REQUEST)
-        val url = origin.newBuilder().addEncodedPathSegments(path)
-        query.forEach { (name, value) -> if (value != null) url.addQueryParameter(name, value) }
+        if (nodeId != null && query["nodeId"] != null && query["nodeId"] != nodeId) fail(INVALID_REQUEST)
+        if (nodeId != null && body != null && "nodeId" in body && body.string("nodeId") != nodeId) fail(INVALID_REQUEST)
+        val url = origin.route(path, query)
+        tags.forEach { url.addQueryParameter("tag", it) }
         val request = Request.Builder().url(url.build())
-            .header("Accept", if (stream) "text/event-stream" else "application/json")
+            .header("Accept", if (stream) "text/event-stream" else accept)
+        range?.let { request.header("Range", "bytes=${it.first}-${it.last}") }
         credential?.let { request.header("Authorization", "Bearer ${it.token}") }
         nodeId?.let { request.header("x-talos-computer", it) }
         if (key != null) {
@@ -131,14 +220,14 @@ internal class Transport(
                 ?: ByteArray(0).toRequestBody()
             request.method(method, Mutation(payload))
         }
-        return exchange(request.build(), stream).retryWhen { error, attempt ->
+        return exchange(request.build(), stream, range).retryWhen { error, attempt ->
             // Connections may have lost its actor cache. Reverify before retrying a read only.
-            if (credential == null || method != "GET" || path == "v1/user" ||
+            if (credential == null || method != "GET" || path == GatewayOperation.USER_CURRENT.route.path.removePrefix("/") ||
                 (error as? TalosException)?.reason != UNAUTHORIZED
             ) return@retryWhen false
             if (attempt > 0) {
                 // Only a verified Talos account can distinguish an external provider login failure.
-                if (path == "v1/models" && (query["agentId"] != null ||
+                if (path == GatewayOperation.MODEL_LIST.route.path.removePrefix("/") && (query["agentId"] != null ||
                     query["providerKind"]?.let { it != "kernel" } == true)) {
                     throw TalosException(UNAVAILABLE, "providerAuthenticationRequired")
                 }
@@ -149,7 +238,7 @@ internal class Transport(
         }
     }
 
-    private fun exchange(request: Request, stream: Boolean): Flow<Frame> = channelFlow {
+    private fun exchange(request: Request, stream: Boolean, range: LongRange?): Flow<Frame> = channelFlow {
         val call = client.newCall(request)
         launch(Dispatchers.IO) {
             try {
@@ -161,7 +250,17 @@ internal class Transport(
                         httpFailure(response.code, code)
                     }
                     val body = response.body ?: fail()
-                    if (stream) {
+                    if (range != null) {
+                        if (response.code != 206) fail()
+                        val header = response.header("Content-Range") ?: fail()
+                        val total = header.substringAfter('/').toLongOrNull() ?: fail()
+                        val end = minOf(range.last, total - 1)
+                        if (total <= range.first || header != "bytes ${range.first}-$end/$total") fail()
+                        val size = end - range.first + 1
+                        val source = body.source()
+                        if (source.request(size + 1) || source.buffer.size != size) fail()
+                        send(Frame("", "", source.readByteArray(size)))
+                    } else if (stream) {
                         if (body.contentType()?.let { "${it.type}/${it.subtype}" } != "text/event-stream") fail()
                         readEvents(body.source()) { send(it) }
                     } else {
@@ -213,8 +312,9 @@ private suspend fun readEvents(source: BufferedSource, emit: suspend (Frame) -> 
         if (line.isEmpty()) {
             if (data.isNotEmpty()) {
                 val value = data.dropLast(1).toString()
-                if (value == "[DONE]" || event == "subscription/terminated") return
+                if (value == "[DONE]") return
                 emit(Frame(event, value))
+                if (event == "subscription/terminated") return
             }
             event = ""
             data.clear()

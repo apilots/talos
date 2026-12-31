@@ -24,7 +24,7 @@ private fun JsonObject.nextCursor(cursor: String?): String? {
 // A project can also use personal files. A project-only query would omit them.
 internal suspend fun Transport.listComputerFiles(projectId: String?, cursor: String?): AttachmentPage {
     if (projectId?.isBlank() == true || cursor?.isBlank() == true) fail(INVALID_REQUEST)
-    val page = get("v1/files", mapOf(
+    val page = api.fileList(queryParams(
         "cursor" to cursor, "limit" to "100", "scope" to if (projectId == null) "personal" else null,
     ))
     val files = page.rows().mapNotNull { row ->
@@ -44,17 +44,18 @@ internal suspend fun Transport.listSessionFiles(
 ): SessionFilesPage {
     if (!sessionId.validComponent() || projectId?.isBlank() == true || cursor?.isBlank() == true) fail(INVALID_REQUEST)
     if (cursor == null) {
-        val session = get("v1/sessions/${segment(sessionId)}", mapOf("passive" to "true")).obj("session")
+        val session = api.sessionGet(sessionParams(sessionId, passive = true)).obj("session")
         if (session.required("id") != sessionId || session.required("userId") != userId ||
             session.required("nodeId") != nodeId || (session["projectId"] ?: JsonNull) != JsonPrimitive(projectId) ||
             (session["boundAgentId"] ?: JsonNull) != JsonNull
         ) fail(FORBIDDEN)
     }
     val uploads = category == SessionFileCategory.UPLOADS
-    val page = get(if (uploads) "v1/files" else "v1/artifacts", mapOf(
+    val params = queryParams(
         "sessionId" to sessionId, "attachmentsOnly" to if (uploads) "true" else null,
         "cursor" to cursor, "limit" to "50",
-    ))
+    )
+    val page = if (uploads) api.fileList(params) else api.artifactList(params)
     val items = page.rows().mapNotNull { row ->
         if (!uploads && (row.required("status") != "saved" || row["file"] !is JsonObject)) return@mapNotNull null
         val file = (if (uploads) row else row.obj("file")).asAttachment(projectId)

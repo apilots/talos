@@ -29,6 +29,7 @@ private final class Gateway: URLProtocol, @unchecked Sendable {
         case ("GET", "/v1/auth/login/status", nil, nil) where url.query == "login_id=one":
             payload = #"{"status":"authenticated","user":\#(Self.user),"access_token":"test","token_type":"Bearer"}"#
         case ("GET", "/v1/user", "Bearer test", nil):
+            Self.verifications.withLock { $0 += 1 }
             payload = #"{"user":\#(Self.user)}"#
         case ("GET", "/v1/computers", "Bearer test", nil):
             payload = #"{"data":[{"nodeId":"mac","displayName":"Mac","available":true}]}"#
@@ -38,7 +39,10 @@ private final class Gateway: URLProtocol, @unchecked Sendable {
             payload = #"{"historyGeneration":1,"data":[]}"#
         case ("GET", "/v1/sessions/s/active-turn", "Bearer test", "mac"):
             let running = Self.started.withLock { $0 }
-            let turn = #"{"identity":{"sessionId":"s","turnId":"t"},"state":"running","lastEventId":"e1","lastEventSeq":1,"messages":[{"messageId":"m","turnId":"t","role":"agent","blocks":[{"blockId":"b","content":{"type":"assistantText","data":{"text":"Hello"}}}]}]}"#
+            let resumed = Self.verifications.withLock { $0 > 1 }
+            let sequence = resumed ? 3 : 1
+            let text = resumed ? "Hello! Catch" : "Hello"
+            let turn = #"{"identity":{"sessionId":"s","turnId":"t"},"state":"running","lastEventId":"e\#(sequence)","lastEventSeq":\#(sequence),"messages":[{"messageId":"m","turnId":"t","role":"agent","blocks":[{"blockId":"b","content":{"type":"assistantText","data":{"text":"\#(text)"}}}]}]}"#
             payload = #"{"historyGeneration":1,"lastCompletedEventSeq":0,"activeTurn":\#(running ? turn : "null")}"#
         case ("POST", "/v1/turns/start", "Bearer test", "mac"):
             guard let fields = body(), fields["providerKind"] == nil,
@@ -47,12 +51,18 @@ private final class Gateway: URLProtocol, @unchecked Sendable {
                   id == request.value(forHTTPHeaderField: "idempotency-key") else { return fail() }
             Self.started.withLock { $0 = true }
             payload = #"{"sessionId":"s","turnId":"t","status":"accepted"}"#
-        case ("GET", "/v1/sessions/s/events", "Bearer test", "mac") where url.query == "after_event_id=e1":
+        case ("GET", "/v1/sessions/s/events", "Bearer test", "mac"):
+            let resumed = Self.verifications.withLock { $0 > 1 }
+            guard url.query == (resumed ? "after_event_id=e3" : "after_event_id=e1") else { return fail() }
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                            headerFields: ["Content-Type": "text/event-stream"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            let delta = #"{"eventId":"e2","eventSeq":2,"event":{"type":"agent","data":{"identity":{"sessionId":"s","turnId":"t"},"payload":{"type":"messageBlockDelta","data":{"messageId":"m","blockId":"b","delta":{"type":"text","data":"!"}}}}}}"#
-            let event = "event: timeline/message/block/delta\ndata: \(delta)\n\n"
+            func frame(_ seq: Int, _ text: String) -> String {
+                let delta = #"{"eventId":"e\#(seq)","eventSeq":\#(seq),"event":{"type":"agent","data":{"identity":{"sessionId":"s","turnId":"t"},"payload":{"type":"messageBlockDelta","data":{"messageId":"m","blockId":"b","delta":{"type":"text","data":"\#(text)"}}}}}}"#
+                return "event: timeline/message/block/delta\ndata: \(delta)\n\n"
+            }
+            // The reconnect overlaps the last block delta already included in the new baseline.
+            let event = resumed ? frame(3, " Catch") + frame(4, " up") : frame(2, "!")
             client?.urlProtocol(self, didLoad: Data(event.utf8))
             return
         case ("POST", "/v1/auth/logout", "Bearer test", nil):
@@ -80,6 +90,7 @@ private final class Gateway: URLProtocol, @unchecked Sendable {
 
     private func fail() { client?.urlProtocol(self, didFailWithError: URLError(.badURL)) }
 
+    static let verifications = OSAllocatedUnfairLock(initialState: 0)
     static let started = OSAllocatedUnfairLock(initialState: false)
 }
 
@@ -94,6 +105,7 @@ private final class TestVault: CredentialVault {
 @MainActor
 struct OrdinarySessionTests {
     @Test func authorizeSelectResumeSendAndLogout() async throws {
+        Gateway.verifications.withLock { $0 = 0 }
         Gateway.started.withLock { $0 = false }
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -101,18 +113,21 @@ struct OrdinarySessionTests {
         config.protocolClasses = [Gateway.self]
         let http = HTTPClient(origin: URL(string: "https://integration.invalid")!, configuration: config)
         let vault = TestVault()
-        let connections = ConnectionClient(http: http)
+        let connections = TalosClient(http: http)
         let account = AccountCoordinator(service: connections, vault: vault,
                                          clearDrafts: { try SessionDraftStore.removeAll(userID: $0, root: root) },
                                          now: { Date(timeIntervalSince1970: 1) }, wait: { _ in })
         account.restore()
         #expect(account.phase == .signedOut)
         account.signIn { $0.host == "cloud.talos.love" }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        while account.phase == .connecting || account.phase == .waiting {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(5))
+        func waitUntil(_ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+            while !ready() {
+                try #require(ContinuousClock.now < deadline)
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
+        try await waitUntil { account.phase != .connecting && account.phase != .waiting }
         try #require(account.phase == .directory)
         account.select(try #require(account.computers.first))
         let computer = try #require(account.selected)
@@ -132,12 +147,29 @@ struct OrdinarySessionTests {
         try #require(conversation.submittedText == "Hi")
         let reader = Task { await conversation.observe() }
         defer { reader.cancel() }
-        while conversation.snapshot?.messages.last?.text != "Hello!" {
-            try #require(ContinuousClock.now < deadline)
-            try await Task.sleep(for: .milliseconds(5))
-        }
+        try await waitUntil { conversation.snapshot?.messages.last?.text == "Hello!" }
         #expect(conversation.snapshot?.activeTurnID == "t")
         #expect(conversation.provider == "codex")
+        let epoch = account.sessionEpoch
+        conversation.setText("Keep this draft")
+        account.setForeground(false)
+        reader.cancel()
+        await reader.value
+        account.setForeground(true)
+        try #require(account.verifying)
+        try await waitUntil { !account.verifying }
+        try #require(account.phase == .home)
+        try #require(account.selected == computer)
+        try #require(account.credential?.account.id == identity.account.id)
+        #expect(account.sessionEpoch == epoch)
+        #expect(Gateway.verifications.withLock { $0 } == 2)
+
+        let resumed = Task { await conversation.observe() }
+        defer { resumed.cancel() }
+        try await waitUntil { conversation.snapshot?.lastEventID == "e4" }
+        #expect(conversation.snapshot?.messages.map(\.text) == ["Hello! Catch up"])
+        #expect(conversation.snapshot?.activeTurnID == "t")
+        #expect(conversation.draft.text == "Keep this draft")
         account.signOut()
         #expect(!drafts.isCurrent)
         #expect(vault.saved == nil)

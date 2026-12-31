@@ -27,7 +27,7 @@
 - 内置工具、Skills、MCP server plugins、权限策略和沙箱执行
 - 通过同一 Runtime 分发链实现父子 Subagent 协作
 - Web、Desktop、TUI 和 Gateway 通过 SDK-first 入口共享领域语义
-- TypeScript、Rust 和 embedded SDK 演进以能力对齐为强制契约
+- Rust、TypeScript、Swift、Kotlin 共用 [SDK 架构和能力验证规范](sdk/README.md)
 
 ## 架构与工程结构
 

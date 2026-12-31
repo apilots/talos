@@ -13,6 +13,7 @@ let package = Package(
         .target(name: "TalosModels"),
         .target(name: "TalosWire", dependencies: ["TalosModels"]),
         .target(name: "TalosSDK", dependencies: ["TalosModels", "TalosWire"]),
+        .executableTarget(name: "TalosS3Adapter", dependencies: ["TalosModels", "TalosWire", "TalosSDK"]),
         .testTarget(name: "SDKTests", dependencies: ["TalosModels", "TalosWire", "TalosSDK"])
     ]
 )

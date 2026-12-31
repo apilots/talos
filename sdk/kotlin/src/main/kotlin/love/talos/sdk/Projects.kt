@@ -58,7 +58,7 @@ private class DirectoryResponse(
 
 internal class Projects(private val http: Transport, private val nodeId: String) {
     suspend fun list(): List<SessionProject> {
-        val rows = http.get("v1/projects", mapOf("nodeId" to nodeId)).read<ProjectList>().projects
+        val rows = http.api.projectList(queryParams("nodeId" to nodeId)).read<ProjectList>().projects
         val ids = mutableSetOf<String>()
         return rows.map {
             if (!ids.add(it.project_id)) fail()
@@ -68,7 +68,7 @@ internal class Projects(private val http: Transport, private val nodeId: String)
 
     suspend fun directory(path: String?): ProjectDirectory {
         if (path != null && path.isBlank()) fail(INVALID_REQUEST)
-        val response = http.get("v1/fs/directory", mapOf("nodeId" to nodeId, "path" to path))
+        val response = http.api.fsDirectoryRead(queryParams("nodeId" to nodeId, "path" to path))
         val folder = response.obj("directory").read<DirectoryResponse>()
         if (!folder.readable) fail(FORBIDDEN)
         if (folder.path.isBlank()) fail()
@@ -84,15 +84,18 @@ internal class Projects(private val http: Transport, private val nodeId: String)
             put("name", name)
             put("directory", directory)
         }
-        val result = http.post("v1/projects", body).obj("project").read<ProjectRow>().decode(nodeId)
+        val result = http.api.projectCreate(body).obj("project").read<ProjectRow>().decode(nodeId)
         if (result.directory != directory) fail()
         return result
     }
 
     suspend fun rename(id: String, name: String): SessionProject {
         if (id.isBlank() || id == "." || id == ".." || name.isBlank()) fail(INVALID_REQUEST)
-        val body = buildJsonObject { put("name", name) }
-        val result = http.patch("v1/projects/${http.segment(id)}", body).obj("project").read<ProjectRow>().decode(nodeId)
+        val body = buildJsonObject {
+            put("project_id", id)
+            put("name", name)
+        }
+        val result = http.api.projectPatch(body).obj("project").read<ProjectRow>().decode(nodeId)
         if (result.id != id) fail()
         return result
     }

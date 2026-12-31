@@ -75,9 +75,9 @@ grep -Fqx -- "- **api:** add release endpoint" "${notes}"
 grep -Fqx -- "- Legacy release note" "${notes}"
 grep -Fqx -- "- **ci:** maintain legacy CI" "${notes}"
 [[ "$(grep -Fc "include merged feature once" "${notes}")" == "1" ]]
-! grep -Fq "Merge pull request" "${notes}"
-! grep -Fq "prepare v0.1.7" "${notes}"
-! grep -Fq "start v0.1.8 development" "${notes}"
+if grep -Fq "Merge pull request" "${notes}"; then exit 1; fi
+if grep -Fq "prepare v0.1.7" "${notes}"; then exit 1; fi
+if grep -Fq "start v0.1.8 development" "${notes}"; then exit 1; fi
 grep -Fqx '[v0.1.6...v0.1.7](https://github.com/apilots/talos/compare/v0.1.6...v0.1.7)' "${notes}"
 
 git -C "${temp_dir}" tag v0.1.7
@@ -89,4 +89,40 @@ commit_subject "chore(release): prepare v0.1.7-1"
 )
 grep -Fqx '# Talos v0.1.7-1' "${notes}"
 grep -Fqx -- '- **store:** repair startup' "${notes}"
-! grep -Fq 'prepare v0.1.7-1' "${notes}"
+if grep -Fq 'prepare v0.1.7-1' "${notes}"; then exit 1; fi
+
+previous="0.1.8-nightly.20261228"
+nightly="0.1.8-nightly.20261229"
+git -C "${temp_dir}" tag "${previous}"
+base="$(git -C "${temp_dir}" rev-parse HEAD)"
+commit_subject "feat(ui): add panel (#123)"
+commit_subject "perf: speed up startup"
+pinned="$(git -C "${temp_dir}" rev-parse HEAD)"
+commit_subject "fix: later change"
+(
+  cd "${temp_dir}"
+  "${generator}" "${nightly}" --from "${previous}" --to "${pinned}" --output "${notes}"
+  "${generator}" 0.1.8 --from "${previous}" --to "${pinned}" --output stable.md
+  # Both channels use identical sections between their title and comparison.
+  sed '1d;$d' stable.md > stable-sections
+  sed '1d;$d' "${notes}" | diff -u stable-sections -
+)
+grep -Fqx "# Talos ${nightly}" "${notes}"
+grep -Fqx -- '- **ui:** add panel (#123)' "${notes}"
+grep -Fqx '## Performance' "${notes}"
+grep -Fqx "[${previous}...${nightly}](https://github.com/apilots/talos/compare/${base}...${pinned})" "${notes}"
+if grep -Fq 'later change' "${notes}"; then exit 1; fi
+
+(
+  cd "${temp_dir}"
+  # A long UTF-8 subject must not split a line or leave an empty section.
+  printf 'docs: ' > message
+  printf '界%.0s' {1..21000} >> message
+  git commit -q --allow-empty -F message
+  commit_subject "fix: short entry"
+  "${generator}" "${nightly}" --from "${previous}" --output "${notes}"
+)
+grep -Fqx -- '- short entry' "${notes}"
+grep -Fqx 'More changes are available in the full changelog.' "${notes}"
+grep -Fqx '## Full Changelog' "${notes}"
+if grep -Fq '## Documentation' "${notes}"; then exit 1; fi

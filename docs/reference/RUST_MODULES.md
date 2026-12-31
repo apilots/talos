@@ -85,7 +85,7 @@ no dependency on Store or SQL. A Provider can hold live Session handles.
   `app-server`, and protocol definitions (`app-protocol`). With `relay-client`,
   `http/src/relay/` adapts relayed requests, responses and media. Host
   `relay_host.rs` manages the outbound connection and lease lifecycle.
-- `crates/gateway/sdk/`: Rust client (`talos-sdk`) for Gateway and App Server.
+- [../../sdk/rust](../../sdk/rust): Rust client (`talos-sdk`) for Gateway and App Server.
 
 ## Composition and entry points
 

@@ -19,7 +19,7 @@ internal class ComputerCommands(private val http: Transport) : CommandsGateway {
     private val node get() = http.nodeId ?: fail(INVALID_REQUEST)
 
     override suspend fun suggestSkills(query: String): List<ComposerSkill> {
-        val page = http.get("v1/skills/suggest", mapOf("limit" to "8", "nodeId" to node, "query" to query))
+        val page = http.api.skillsSuggest(queryParams("limit" to "8", "nodeId" to node, "query" to query))
         return page.read<SkillRows>().data.take(8).map { skill(it) }
     }
 
@@ -29,11 +29,6 @@ internal class ComputerCommands(private val http: Transport) : CommandsGateway {
         val title = (row["metadata"] as? JsonObject)?.string("display_name")?.trim().orEmpty()
         return ComposerSkill(name, title.ifBlank { name },
             row.string("short_description") ?: row.string("description").orEmpty(), row.required("scope"))
-    }
-
-    private fun path(id: String): String {
-        if (!id.validComponent()) fail(INVALID_REQUEST)
-        return "v1/sessions/${http.segment(id)}"
     }
 
     private fun checked(response: JsonObject, id: String, project: String?, receipt: Boolean = false): JsonObject {
@@ -48,13 +43,17 @@ internal class ComputerCommands(private val http: Transport) : CommandsGateway {
 
     override suspend fun changeContext(sessionId: String, projectId: String?, action: ContextAction) {
         // A stale screen or changed project must never mutate a different session.
-        val path = path(sessionId)
-        checked(http.get(path, mapOf("passive" to "true")), sessionId, projectId)
-        val result = checked(http.post("$path/${action.name.lowercase()}"), sessionId, projectId, receipt = true)
+        val params = sessionParams(sessionId, passive = true)
+        checked(http.api.sessionGet(params), sessionId, projectId)
+        val receipt = when (action) {
+            ContextAction.CLEAR -> http.api.sessionClear(params)
+            ContextAction.COMPACT -> http.api.sessionCompact(params)
+        }
+        val result = checked(receipt, sessionId, projectId, receipt = true)
         // Context mutations return the Gateway-local alias. Confirm through the routed
         // read before reporting success, without replaying the mutation.
         if (result.required("nodeId") != node) {
-            checked(http.get(path, mapOf("passive" to "true")), sessionId, projectId)
+            checked(http.api.sessionGet(params), sessionId, projectId)
         }
     }
 }

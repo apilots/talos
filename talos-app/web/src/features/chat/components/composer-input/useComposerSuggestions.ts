@@ -79,13 +79,13 @@ export function useComposerSuggestions({
     }
     const currentSkills = trigger === resolvedTrigger ? skills : [];
     const commandSuggestions = trigger.kind === "slash"
-      ? filterComposerCommands(commands, trigger.query)
+      ? filterComposerCommands(commands, trigger.query).filter(command => command.id !== "side" || (trigger.start === 0 && trigger.end === value.length))
       : [];
     return [
       ...commandSuggestions,
       ...currentSkills.filter((skill) => !(skill.scope === "system" && commands.some((command) => (command === "goal" || command === "loop") && command === skill.name))).map((skill): ComposerSuggestion => ({ type: "skill", skill })),
     ];
-  }, [commands, skills, resolvedTrigger, open, trigger]);
+  }, [commands, skills, resolvedTrigger, open, trigger, value.length]);
 
   useEffect(() => {
     setSelection(undefined);

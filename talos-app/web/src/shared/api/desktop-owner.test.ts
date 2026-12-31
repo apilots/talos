@@ -15,11 +15,11 @@ function fixture(selected?:string,signedIn=true){
 }
 describe("Computer product ownership",()=>{
  it("keeps the current registered Computer local without Sync",async()=>{
-  const f=fixture("local");expect(await f.owner.resolve({nodeId:"local"})).toBe(f.local);
+  const f=fixture("local");expect((await f.owner.resolve({nodeId:"local"})).client).toBe(f.local);
   expect(f.cloud.forComputer).not.toHaveBeenCalled();
  });
  it("routes every other Computer through its scoped Server API",async()=>{
-  const f=fixture("remote");expect(await f.owner.resolve({nodeId:"remote"})).toBe(f.scoped);
+  const f=fixture("remote");expect((await f.owner.resolve({nodeId:"remote"})).client).toBe(f.scoped);
   expect(f.cloud.forComputer).toHaveBeenCalledWith("remote");
  });
  it("reads a selected remote Session without probing the local replica",async()=>{
@@ -42,6 +42,17 @@ describe("Computer product ownership",()=>{
   f.queries.setQueryData(sessionDetailKey("account","session"),{session:{id:"session",nodeId:"remote"}});
   await f.owner.resolve({sessionId:"session"});
   expect(f.cloud.forComputer).toHaveBeenLastCalledWith("remote");
+ });
+ it("keeps a local alias on the original Computer when cached ownership changes mid-read",async()=>{
+  const f=fixture("other");
+  const key=sessionDetailKey("account","session");
+  f.queries.setQueryData(key,{session:{id:"session",nodeId:"original"}});
+  f.scoped.sessions.get.mockImplementationOnce(()=>{
+   f.queries.setQueryData(key,{session:{id:"session",nodeId:"new"}});
+   return Promise.resolve({session:{id:"session",nodeId:"local"}});
+  });
+  expect((await f.owner.readSession("session")).session.nodeId).toBe("original");
+  expect(f.cloud.forComputer).toHaveBeenCalledExactlyOnceWith("original");
  });
  it("preserves explicit targets over cached Session metadata",async()=>{
   const f=fixture("other");

@@ -20,6 +20,7 @@ pub(crate) struct TurnService {
     pub(crate) core: ExecutionCore,
     #[cfg(test)]
     pub(crate) test_runtime: crate::test_support::runtime::TestRuntimeSlot,
+    pub(super) attachment: Option<super::ExecutionAttachment>,
     pub(super) llm_provider_router: Option<Arc<dyn talos_llm_provider::LlmProviderRouter>>,
     pub(crate) routines:
         Arc<std::sync::OnceLock<std::sync::Weak<crate::automation::SessionAutomationService>>>,
@@ -56,12 +57,14 @@ impl TurnService {
         sessions: Arc<SessionService>,
         execution_gate: Arc<KeyedLocks>,
     ) -> Self {
+        let attachment = capabilities.live_attachment().map(|(host, _)| host);
         let (core, message_queue, llm_provider_router) =
             capabilities.into_runtime(sessions.ownership.clone());
         Self {
             core,
             #[cfg(test)]
             test_runtime: Default::default(),
+            attachment,
             llm_provider_router,
             routines: Default::default(),
             title_locks: Default::default(),
@@ -82,6 +85,7 @@ impl TurnService {
         Self {
             core,
             test_runtime: self.test_runtime.clone(),
+            attachment: self.attachment.clone(),
             llm_provider_router: self.llm_provider_router.clone(),
             routines: self.routines.clone(),
             title_locks: self.title_locks.clone(),

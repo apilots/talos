@@ -92,7 +92,7 @@ internal class ComputerAttachments(private val http: Transport, private val user
 
     override suspend fun attachment(fileId: String, projectId: String?): Attachment {
         if (!fileId.validComponent()) fail(INVALID_REQUEST)
-        val file = http.get("v1/files/${http.segment(fileId)}").obj("file").asAttachment(projectId)
+        val file = http.api.fileRead(queryParams("fileId" to fileId)).obj("file").asAttachment(projectId)
         if (file.id != fileId) fail()
         return file
     }
@@ -100,7 +100,7 @@ internal class ComputerAttachments(private val http: Transport, private val user
     override suspend fun loadAttachment(file: Attachment, projectId: String?): ByteArray = withContext(Dispatchers.IO) {
         val current = attachment(file.id, projectId)
         if (file.mimeType.isNotEmpty() && current != file) fail(FORBIDDEN)
-        val descriptor = http.post("v1/file-previews", buildJsonObject {
+        val descriptor = http.api.filePreviewPrepare(buildJsonObject {
             putJsonObject("source") {
                 put("kind", "file")
                 put("fileId", file.id)
@@ -115,7 +115,7 @@ internal class ComputerAttachments(private val http: Transport, private val user
             withContext(NonCancellable) {
                 withTimeoutOrNull(5000) {
                     try {
-                        http.post("v1/file-previews/close", buildJsonObject { put("previewId", preview) })
+                        http.api.filePreviewClose(buildJsonObject { put("previewId", preview) })
                     } catch (_: TalosException) {
                         // The lease also expires on the server.
                     }
@@ -143,7 +143,7 @@ internal class ComputerAttachments(private val http: Transport, private val user
         var offset = 0
         while (offset < bytes.size) {
             val limit = minOf(bytes.size - offset, 1024 * 1024)
-            val part = http.post("v1/file-previews/read", buildJsonObject {
+            val part = http.api.filePreviewRead(buildJsonObject {
                 put("previewId", preview)
                 put("resourcePath", path)
                 put("offset", offset)
