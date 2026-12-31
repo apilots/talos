@@ -47,14 +47,14 @@ internal fun rememberSessionActions(
 }
 
 internal class SessionForks(
-    private val fork: suspend (turnId: String, requestId: String) -> SessionSummary,
+    private val gateway: Gateway, private val sessionId: String, private val projectId: String?,
 ) {
     private val requests = mutableMapOf<String, String>()
 
     suspend fun create(turnId: String): SessionSummary {
         // A lost write response or child read must not create duplicate forks.
         val request = requests.getOrPut(turnId) { UUID.randomUUID().toString() }
-        val branch = fork(turnId, request)
+        val branch = gateway.forkSessionSummary(sessionId, projectId, turnId, request)
         currentCoroutineContext().ensureActive()
         requests.remove(turnId)
         return branch
@@ -78,7 +78,7 @@ internal class SessionActions(
     private var deleting by mutableStateOf(false)
     private var editing by mutableStateOf(false)
     private var error by mutableIntStateOf(0)
-    private val forks = SessionForks { turn, request -> gateway.forkSessionSummary(id, projectId, turn, request) }
+    private val forks = SessionForks(gateway, id, projectId)
     private val available get() = enabled.value && !working
     val showingDialog get() = editing || deleting || error != 0
     val modelId get() = metadata?.modelId
