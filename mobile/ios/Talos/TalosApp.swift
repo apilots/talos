@@ -29,13 +29,11 @@ struct TalosApp: App {
                         settings: { connections.gateway(for: $0, credential: $1) }) { destination in
                 let user = destination.credential
                 let computer = destination.computer
-                let management = { (owner: Computer) in
-                    GatewaySessionManager(api: connections.gateway(for: owner, credential: user).api,
-                                          userID: user.account.id, nodeID: owner.id)
+                let gateway = { (owner: Computer) in
+                    connections.gateway(for: owner, credential: user)
                 }
                 SessionHomeView(
-                    service: connections.gateway(for: computer, credential: user),
-                    management: management(computer),
+                    service: gateway(computer),
                     drafts: SessionDraftStore(userID: user.account.id, computerID: computer.id),
                     displayName: computer.name,
                     initials: String(user.account.username.prefix(2)).uppercased(),
@@ -45,10 +43,9 @@ struct TalosApp: App {
                         current: computer, entries: account.computers,
                         refreshing: account.isRefreshing, failed: account.directoryError,
                         refresh: account.refreshHosts, select: account.switchHost,
-                        settings: destination.settings, connection: destination.serviceDetails,
-                        management: management
+                        settings: destination.settings, connection: destination.serviceDetails
                     ) { owner in
-                        (connections.gateway(for: owner, credential: user),
+                        (gateway(owner),
                          SessionDraftStore(userID: user.account.id, computerID: owner.id))
                     }
                 )

@@ -8,11 +8,11 @@ struct SessionScope {
     let computerName: String
     let onUnauthorized: () -> Void
     let onUnavailable: () -> Void
-    var management: (any SessionManaging)? = nil
+    var management: (any SessionManaging)? { service as? any SessionManaging }
 
     func scoped(projectID: String?) -> SessionScope {
         SessionScope(service: service, drafts: drafts.scoped(projectID: projectID), computerName: computerName,
-                     onUnauthorized: onUnauthorized, onUnavailable: onUnavailable, management: management)
+                     onUnauthorized: onUnauthorized, onUnavailable: onUnavailable)
     }
 
     // A disconnected Computer can briefly return a relay 502–504. Live readers

@@ -29,6 +29,8 @@ private final class Gateway: GatewayFixture, @unchecked Sendable {
             payload = #"{"user":\#(Self.user)}"#
         case ("GET", "/v1/computers", "Bearer test", nil):
             payload = #"{"data":[{"nodeId":"mac","displayName":"Mac","available":true}]}"#
+        case ("GET", "/v1/sessions", "Bearer test", "mac") where url.query?.contains("pinned=true") == true:
+            payload = #"{"sessions":[]}"#
         case ("GET", "/v1/sessions", "Bearer test", "mac"):
             payload = #"{"sessions":[{"id":"s","userId":"owner","nodeId":"mac","title":"Hello","lastActivity":3000,"providerKind":"codex","hasActiveTurn":false}]}"#
         case ("GET", "/v1/sessions/s/history", "Bearer test", "mac"):
@@ -110,6 +112,7 @@ struct OrdinarySessionTests {
                                  onUnauthorized: account.expireSession, onUnavailable: account.showDirectory)
         let home = SessionListStore(scope: scope)
         await home.reload()
+        #expect(home.pinFailure == nil)
         let session = try #require(home.results.first)
         let conversation = ConversationStore(scope: scope, session: session)
         await conversation.observe()

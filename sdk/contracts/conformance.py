@@ -291,7 +291,11 @@ class FixtureState:
         self, scenario: dict, secret: str, allow_rust_rpc: bool = False
     ) -> None:
         self.scenario = scenario
-        self.probe = ProbeServer(INVENTORY) if scenario["id"] == positive.SCENARIO else None
+        self.probe = (
+            ProbeServer(INVENTORY, scenario)
+            if scenario["id"] == positive.SCENARIO or "examples" in scenario
+            else None
+        )
         self.secret = secret
         self.allow_rust_rpc = allow_rust_rpc
         self.lock = threading.Lock()
@@ -769,7 +773,7 @@ def evaluate(
     if result.get("status") == "unavailable":
         errs.append("Unavailable stub is forbidden for required S3 scenario")
 
-    if sid == positive.SCENARIO:
+    if state and state.probe:
         return errs
 
     product = [
@@ -1012,7 +1016,7 @@ def run_scenario(
     env = {
         **os.environ,
         "TALOS_S3_ORIGIN": origin,
-        "TALOS_S3_SCENARIO": scenario["id"],
+        "TALOS_S3_SCENARIO": positive.SCENARIO if state.probe else scenario["id"],
         "TALOS_S3_INPUT": json.dumps(payload),
         "TALOS_S3_TIMEOUT_MS": str(int(timeout_s * 1000)),
     }

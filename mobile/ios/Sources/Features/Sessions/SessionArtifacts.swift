@@ -9,35 +9,6 @@ extension SessionAttachment {
     }
 }
 
-public enum SessionFileCategory: Sendable { case published, uploads }
-
-public protocol SessionArtifactsServing: Sendable {
-    func sessionFiles(_ category: SessionFileCategory, sessionID: String,
-                      projectID: String?, cursor: String?) async throws -> SessionFilesPage
-}
-
-public struct SessionFilesPage: Sendable {
-    public let items: [SessionFileItem]
-    public let nextCursor: String?
-    public init(items: [SessionFileItem], nextCursor: String?) {
-        self.items = items
-        self.nextCursor = nextCursor
-    }
-}
-
-public struct SessionFileItem: Sendable {
-    let category: SessionFileCategory
-    let file: SessionAttachment
-    let date: Date
-    let title: String?
-    public init(category: SessionFileCategory, file: SessionAttachment, date: Date, title: String? = nil) {
-        self.category = category
-        self.file = file
-        self.date = date
-        self.title = title
-    }
-}
-
 struct SessionFileGroup: Identifiable {
     let first: SessionFileItem
     let showsTime: Bool

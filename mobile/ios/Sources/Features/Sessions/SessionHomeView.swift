@@ -34,13 +34,13 @@ public struct SessionHomeView: View {
     private let onAccount: () -> Void
 
     public init(
-        service: any SessionServing, management: (any SessionManaging)? = nil, drafts: SessionDraftStore, displayName: String,
+        service: any SessionServing, drafts: SessionDraftStore, displayName: String,
         initials: String, onSelectComputer: @escaping () -> Void, onAccount: @escaping () -> Void,
         onUnauthorized: @escaping () -> Void, onUnavailable: @escaping () -> Void,
         computers: HomeComputers? = nil
     ) {
         let scope = SessionScope(service: service, drafts: drafts, computerName: displayName,
-                                 onUnauthorized: onUnauthorized, onUnavailable: onUnavailable, management: management)
+                                 onUnauthorized: onUnauthorized, onUnavailable: onUnavailable)
         _store = State(initialValue: SessionListStore(scope: scope))
         self.computers = computers
         self.initials = initials
@@ -141,8 +141,7 @@ public struct SessionHomeView: View {
         for entry in computers.entries where entry.available && entry.id != computers.current.id && otherStores[entry.id] == nil {
             let (service, drafts) = computers.build(entry)
             let scope = SessionScope(service: service, drafts: drafts, computerName: entry.name,
-                                     onUnauthorized: store.scope.onUnauthorized, onUnavailable: computers.refresh,
-                                     management: computers.management(entry))
+                                     onUnauthorized: store.scope.onUnauthorized, onUnavailable: computers.refresh)
             let source = SessionListStore(scope: scope)
             source.search = store.search
             source.filter = store.filter

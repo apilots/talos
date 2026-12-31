@@ -43,6 +43,8 @@ private final class ProjectGateway: GatewayFixture, @unchecked Sendable {
             result = #"{"sessionId":"source","turnId":"t1","status":"accepted"}"#
         case ("GET", "/v1/projects"):
             result = #"{"projects":[{"nodeId":"mac","project_id":"p","name":"Notes","directory":"/notes","session_count":1}]}"#
+        case ("GET", "/v1/sessions") where url.query?.contains("pinned=true") == true:
+            result = #"{"sessions":[]}"#
         case ("GET", "/v1/sessions") where url.query == "nodeId=mac&projectId=p&limit=20":
             result = #"{"sessions":[{"userId":"u","nodeId":"mac","id":"s","projectId":"p","providerKind":"kernel","lastActivity":1,"hasActiveTurn":true,"title":"Test"}]}"#
         case ("GET", "/v1/sessions/s/subagents"):
@@ -130,6 +132,7 @@ struct ProjectApprovalTests {
         let project = try #require(home.projects.first)
         let list = SessionListStore(scope: scope, project: project)
         await list.reload()
+        #expect(list.pinFailure == nil)
         let row = try #require(list.sessions.first)
         let store = ConversationStore(scope: scope, session: row, project: project)
         let children = try await service.subagents(sessionID: row.id)

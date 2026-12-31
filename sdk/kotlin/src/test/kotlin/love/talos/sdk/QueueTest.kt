@@ -113,7 +113,9 @@ class QueueTest {
 
     @Test
     fun editsPreserveFilesAndReorderingKeepsScheduledSlots() = runBlocking {
-        respond(messages, messages, messages, messages, messages)
+        val rows = Json.parseToJsonElement(messages).jsonObject["messages"]!!.jsonArray
+        val swapped = buildJsonObject { put("messages", JsonArray(rows.reversed())) }
+        respond(messages, messages, messages.replace("first", "updated"), messages, swapped.toString())
         assertEquals(listOf(first, second), gateway.queuedInputs("s"))
         request("message-queue/list")
         gateway.changeQueuedInput("s", first, QueueAction.Edit(" updated "))

@@ -6,29 +6,6 @@ import TalosModels
 import Foundation
 import Observation
 
-public struct UserQueueItem: Sendable {
-    public let input: QueuedInput
-    public let canSteer: Bool
-
-    public init(input: QueuedInput, canSteer: Bool) {
-        self.input = input
-        self.canSteer = canSteer
-    }
-}
-
-public enum UserQueueAction: Sendable, Equatable {
-    case edit(String)
-    case swap(QueuedInput)
-    case steer(turnID: String)
-    case start
-}
-
-public protocol UserQueueControlling: Sendable {
-    func supportsQueueSteering(provider: String) async -> Bool
-    func userQueuedInputs(sessionID: String) async throws -> [UserQueueItem]
-    func changeQueuedInput(sessionID: String, input: QueuedInput, action: UserQueueAction) async throws
-}
-
 private extension FollowUpServing {
     func visibleQueue(sessionID: String) async throws -> [UserQueueItem] {
         if let reader = self as? any UserQueueControlling {
@@ -224,13 +201,18 @@ final class ConversationStore {
             queue = inputs.map(\.input)
             steerableIDs = []
             guard turn != nil else { followUpPolicy = nil; return }
-            let policy = try await service.followUpRoute(provider: provider)
+            let policy: FollowUpRoute
+            let canSteer: Bool
+            if snapshot?.acceptsSteering == true, inputs.contains(where: \.canSteer),
+               let controller = service as? any UserQueueControlling {
+                (policy, canSteer) = try await controller.followUpOptions(provider: provider)
+            } else {
+                policy = try await service.followUpRoute(provider: provider)
+                canSteer = false
+            }
             guard !Task.isCancelled, scope.drafts.isCurrent, queueRead == operation, turn == snapshot?.activeTurnID else { return }
             followUpPolicy = policy
-            if snapshot?.acceptsSteering == true, !inputs.isEmpty,
-               let service = service as? any UserQueueControlling,
-               await service.supportsQueueSteering(provider: provider),
-               !Task.isCancelled, scope.drafts.isCurrent, queueRead == operation, turn == snapshot?.activeTurnID {
+            if canSteer, snapshot?.acceptsSteering == true {
                 steerableIDs = Set(inputs.filter(\.canSteer).map { $0.input.id })
             }
         } catch {

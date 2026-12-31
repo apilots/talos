@@ -46,7 +46,9 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     private(set) var removed = [String]()
     func replaceQueue(_ inputs: [QueuedInput]) { queue = inputs }
     func queuedInputs(sessionID: String) async throws -> [QueuedInput] { queue }
-    func supportsQueueSteering(provider: String) async -> Bool { provider == "kernel" }
+    func followUpOptions(provider: String) async throws -> (route: FollowUpRoute, canSteer: Bool) {
+        (route, provider == "kernel")
+    }
 
     func userQueuedInputs(sessionID: String) async throws -> [UserQueueItem] {
         queue.map { UserQueueItem(input: $0, canSteer: $0.id != "skill") }
