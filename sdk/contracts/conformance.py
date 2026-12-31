@@ -914,7 +914,8 @@ def evaluate(
             errs.append(f"Expected status ok, got {result.get('status')!r}")
         if not any(
             r["path"] == "/v1/file-previews" and r["method"] == "POST"
-            and r["body"].get("source", {}).get("fileId") == scenario["fileId"]
+            and isinstance(r["body"], dict) and isinstance(r["body"].get("source"), dict)
+            and r["body"]["source"].get("fileId") == scenario["fileId"]
             for r in product
         ):
             errs.append("Expected preview preparation for the selected file")

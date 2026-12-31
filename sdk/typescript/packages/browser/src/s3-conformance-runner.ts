@@ -11,7 +11,7 @@ export interface S3ScenarioInput {
   targetComputer: string;
   alternateComputer?: string | null;
   sessionId: string;
-  fileId?: string;
+  fileId?: string | null;
   previewId?: string | null;
   entryPath?: string | null;
   bearerToken: string;
