@@ -6,6 +6,7 @@ const mocks = {
   sendText: vi.fn(),
   draft: "",
   realComposer: false,
+  fetchedAfterMount: true,
   realSessionQuery: false,
   sendTurn: vi.fn(),
   setDraft: vi.fn(),
@@ -70,6 +71,7 @@ export async function createChatFeatureMock(
       blocks: [],
       draft: mocks.draft,
       setDraft: mocks.setDraft,
+      clearSubmittedDraft: () => { mocks.setDraft(""); },
       sendTurn: mocks.sendTurn,
       sendText: mocks.sendText,
       isStreaming: mocks.isStreaming,
@@ -137,7 +139,7 @@ export async function createChatFeatureMock(
     useSessionQuery: (sessionId: string, enabled?: boolean) => {
       mocks.sessionQueryEnabled = enabled;
       if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled);
-      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession, isFetchedAfterMount: true };
+      return { data: mocks.session, error: mocks.sessionError, refetch: mocks.refetchSession, isFetchedAfterMount: mocks.fetchedAfterMount };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
     useUpdateSessionPermissionModeMutation: () => ({
@@ -166,6 +168,7 @@ export function createAppStoreMock() {
 }
 
 export function resetChatSessionPageMocks() {
+  mocks.fetchedAfterMount = true;
   mocks.session = {
     context: { session_id: "sess-1" },
     nodeId: "local",

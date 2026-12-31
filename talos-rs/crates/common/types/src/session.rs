@@ -785,18 +785,7 @@ fn validate_project_directory_with_label(
     Ok(())
 }
 
-/// Exhaustive persisted identity of a Primary or Subagent Session.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum SessionTreeIdentity {
-    #[default]
-    Primary,
-    Subagent {
-        parent: crate::AgentTurnRef,
-        tree_root_session_id: String,
-        path: crate::AgentPath,
-    },
-}
+pub use crate::subagent::SessionTreeIdentity;
 
 #[cfg(test)]
 #[path = "session_compatibility_tests.rs"]

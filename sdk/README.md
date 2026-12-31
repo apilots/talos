@@ -1,48 +1,157 @@
 # Talos SDKs
 
-Applications use a language SDK to access the Gateway. The Gateway owns product
-semantics. Connections authenticates a remote caller and routes requests to
-the owning Computer over its outbound Relay connection. Root operations such
-as account verification and Computer discovery stay at Connections.
+Talos clients share a Gateway protocol and a remote behavior contract. Each
+language keeps its native public API and transport implementation. The
+[protocol manifest and schemas](../talos-rs/crates/gateway/app-protocol)
+define the wire types. The [inventory](contracts/inventory.json) classifies
+each operation by profile, scope and transport.
 
-| Implementation | Source | Client path |
+| SDK | Primary consumers | Workspace |
 | --- | --- | --- |
-| Rust | [Gateway SDK](../talos-rs/crates/gateway/sdk) | App Server and Gateway clients |
-| TypeScript | [SDK packages](../talos-app/ts-sdk/packages) | Web and Desktop adapters |
-| Swift | [Swift package](swift/README.md) | HTTPS, SSE, WSS and App Server JSON-RPC |
+| [Rust](rust) | CLI, TUI, native host and test client | `talos-rs/Cargo.toml` |
+| [TypeScript](typescript) | Web and Electron | `talos-app/pnpm-workspace.yaml` |
+| [Swift](swift/README.md) | iOS and iPadOS | Swift Package Manager |
+| [Kotlin](kotlin/README.md) | Android and JVM | Gradle |
 
-## Adding another language
+## Client ownership
 
-1. Read the [client architecture](../docs/architecture/CLIENT_ARCHITECTURE.md).
-   Keep the language package independent of the consuming application's
-   navigation, UI, credentials store and draft persistence. Future Kotlin
-   consumers should use a separate SDK just as iOS uses Swift.
-2. Use [Gateway methods](../talos-rs/crates/gateway/app-protocol/src/manifest.rs),
-   [wire types](../talos-rs/crates/gateway/app-protocol/schemas/app-protocol.schema.json)
-   and the [HTTP table](contracts/gateway-http.json). Every HTTP row
-   carries the RPC method, verb, path template, parameter encoding and node
-   parameter scope. `none` scope still allows a Computer-bound transport.
-   HTTP metadata alone does not specify special transports such as Turn
-   admission, login, streaming and file transfer.
-3. Match observable behavior across SDKs. Preserve field casing, omission vs
-   null, ordered content, owner checks, cursors, error codes, idempotency and
-   terminal outcomes. Distinguish acceptance from execution and an uncertain
-   write from failure. Use the [shared cases](contracts/cases.json) and add
-   negative and recovery tests to each language adapter. Keep server-owned
-   command parsing and scheduling on the Gateway.
-4. After `just gen-app-protocol`, sync the HTTP table with the generated
-   TypeScript routes. Check [enum field names](contracts/enum-fields.json)
-   against serde when variant fields change. Regenerate Swift bindings with
-   `python3 sdk/swift/scripts/generate_routes.py`.
-   Run `just test -p talos-app-protocol` and `python3.12 sdk/contracts/validate.py --typescript`
-   with jsonschema 4.x. The Rust fixture tests protect generated outputs.
-   The Python check compares the HTTP table and RPC signatures with
-   TypeScript and validates the examples against the Gateway schema. The
-   TypeScript flag also compiles the examples with the SDK's own compiler.
-   Swift round-trips the full JSON values of the shared cases.
-   Run each SDK's tests as well. Matching routes alone cannot establish
-   runtime parity.
+The product selects a connection and identifies the computer that owns a session.
+Use the explicit session route before a cached owner or current selection.
+Keep queries, cursors and drafts scoped to the account, connection and computer.
+Changing the selected computer must never redirect an existing session. Aggregate
+views retain the owner of each result. Use the authenticated local alias only
+after establishing the local identity. Preserve local access during outages
+without assuming an unknown computer is local.
 
-The [method matrix](swift/METHODS.md) lists the Rust manifest and TypeScript
-wire names, Swift entry points, input and result types and transport support.
-See the [Swift usage guide](swift/README.md) for streaming and binary adapters.
+- Account, discovery and login calls use the root client. Computer-scoped calls
+  and subscriptions use the bound client. The SDK supplies the target header
+  for HTTP and SSE. Credentials and target selection must stay on their own
+  connection. Respect the server's capabilities and ownership checks.
+- A client can connect to Connections directly or through a configured Server.
+  The Server handles local targets locally and can proxy a remote target through
+  Connections. Connections authenticates and relays traffic to the owning
+  computer. Its Gateway executes the operation. Preserve streaming, cancellation
+  and status codes at transparent proxy boundaries.
+- Reconcile an uncertain write against its original request ID before retrying.
+  Reuse admission IDs only for the same input. Keep internal errors and
+  credentials out of product messages. Do not forward preview or desktop
+  access tickets to another issuer.
+
+### TypeScript SDK
+
+[Core](typescript/packages/core) owns typed calls, scope and event semantics.
+[Browser](typescript/packages/browser) supplies HTTP, SSE and desktop streams.
+Use `client.forComputer(id)` for remote product calls. The
+[App Server adapter](typescript/packages/app-server) provides JSON-RPC and
+Electron main/preload IPC. Desktop uses the bundled app-server for local work
+and a scoped cloud client for remote work. Renderer code must not own host
+credentials or open arbitrary network connections through the bridge.
+
+### Rust SDK and embedded SDK
+
+`talos_sdk::GatewayClient` defines the capability contract.
+`AppServerClient` supports JSON-RPC over stdio and scoped remote HTTP via
+`connect_computer_http`. The [embedded adapter](../talos-rs/apps/sdk-embedded)
+implements the same contract against an in-process Gateway and can delegate
+remote work. It stays with the runtime because the host composes services,
+storage and execution. Application hosts own identity and transport selection.
+
+## UI implementation
+
+Use server facts for progress and completion. Keep local pending input visible
+until its public message is reconciled. Account changes invalidate subscriptions
+and cached state. Resume a running turn from the active snapshot's
+`lastEventId` and `lastEventSeq`. The session tail can be newer than the
+snapshot. Merge history and stream events by stable identity, preserve offsets
+per subscription and recover gaps before advancing the cursor. A closed stream
+does not imply completion. Keep foreground turn IDs separate from background
+request and delegation IDs. Route late outcomes to their original conversation.
+See [runtime ownership](../docs/architecture/RUNTIME_ARCHITECTURE.md) and
+[shared outcome examples](contracts/primary-outcomes.json).
+
+## Shared type pipeline
+
+1. Change the owning Gateway protocol definition and its profile classification.
+2. Run `just gen-app-protocol` at the repository root. The Rust exporter writes
+   schemas and TypeScript bindings. Native generators consume the wire schema,
+   inventory and field mappings to produce Swift and Kotlin bindings and probes.
+   Keep generated sources in sync with their owners.
+3. Implement public calls in each supported SDK. Use the
+   [positive contract](#positive-contract) for common behavior and keep
+   transport-specific lifecycle and ordering assertions in their owners.
+4. Run `python3 -B sdk/contracts/check_parity.py check-regen` from a clean tree
+   and the [parity workflow](../.github/workflows/sdk-parity.yml) for the same
+   source revision. Compare coverage against the base branch.
+
+The protocol version describes wire compatibility. The contract version
+identifies the test format. Package versions follow their release process.
+A matching version alone cannot demonstrate equivalent behavior.
+
+## Positive contract
+
+Use generated APIs for ordinary calls and dedicated adapters for streaming,
+uploads, media and browser redirects. Sign in with Rust `GatewayLoginClient`,
+TypeScript `auth.login`, Swift `loginAPI` or Kotlin `TalosClient`. Browser
+login start, status and cancellation omit account credentials. Root calls
+omit the computer header even from a bound client. Only GET is eligible for
+automatic 401 recovery after verifying account identity.
+
+The parity workflow runs public SDK adapters against a local HTTP/SSE fixture.
+The directory scenario covers login and the Computer lifecycle. Admission and
+reconciliation reuse the same project, model, permission, attachment and
+request ID. Preview compares Range and offset reads and checks cancellation.
+
+- `remoteRequirements` describes the required wire operations, their binding
+  sources, transports and RPC type names. The inventory classifies API intent.
+  A generated route alone cannot establish public callability.
+- Each remote target records `positiveOperations` by operation, scenario and
+  observed transport. A passing case must make the corresponding successful
+  request. For the shared RPC endpoint the method in the body must match.
+  The scenario evaluator checks the operation-specific results and ordering.
+- `unverifiedRequiredOperations` lists every remaining requirement for that
+  target. Any gap fails aggregation. Coverage establishes a successful path
+  per required operation, not every argument variant or backend behavior.
+- The adapter suite exercises synthetic loopback credentials and server data.
+  In particular, the native configuration deletion tests verify request shape
+  and response decoding. The current configuration service rejects deletion.
+
+### Extending coverage
+
+For a new or changed required remote route, implement the public call in each
+SDK. The mandatory `positive-operations` scenario selects all requirements
+outside explicit `positiveOperations` lists. `positive.py` derives requests
+and responses from the wire schema. Run `python3 sdk/contracts/generate_native_probes.py`
+to refresh typed Swift and Kotlin calls. Rust expands the protocol manifest
+and TypeScript resolves the public client groups at runtime.
+
+The runner sends only parameters to adapters. Each adapter calls the public
+SDK and returns decoded values. The loopback fixture checks the actual route,
+target, credentials, payload and results. An RPC dispatch also exercises
+`transfer/appRequest`. The OAuth callback is a URL construction check.
+New transports need explicit probes. Keep ordering, streaming and stateful
+checks in named scenarios. Retain platform tests for distinct local behavior.
+
+Pull requests compare the aggregate with the target commit via `--base-rev`.
+Once the base has a contract, removing or downgrading a required operation,
+losing an existing operation/scenario pair, or adding or changing a required
+inventory entry without shared evidence fails the check. A protocol change
+that retires a requirement must explicitly revise the policy in review.
+The RPC wire digest includes all reachable request and response definitions,
+including nested fields and enum spelling overrides. Documentation edits are
+ignored. A changed digest needs positive operation evidence. Reviewers must
+also check assertions for the changed fields in existing scenarios.
+The digest ties reports to the schema and revision but cannot infer semantic
+changes or prove untested methods work.
+
+## Development and new languages
+
+Run Rust checks with `just test -p talos-sdk -p talos-app-protocol`.
+Use `pnpm --dir talos-app install --frozen-lockfile` and
+`pnpm --dir talos-app check:repo` for the frontend workspace. See the native
+package guides for local build requirements.
+
+A new SDK needs a language directory, typed bindings, an explicit capability
+profile, an adapter using public APIs, shared positive evidence, deterministic
+regeneration and a required target in CI. Mark optional and unsupported
+operations explicitly. Test actual platform transports independently where the
+loopback fixture cannot establish their behavior.

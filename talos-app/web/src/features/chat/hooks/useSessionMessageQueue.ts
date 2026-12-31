@@ -16,7 +16,7 @@ import { activeContextCompaction } from "../timeline-state";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { apiErrorMessage, userVisibleError } from "@/shared/i18n/apiErrorMessage";
 
-export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false) {
+export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false, nodeId?: string) {
   useTranslation("errors");
   const [queue, setQueue] = useState<MessageQueue>();
   const [error, setError] = useState<ReturnType<typeof userVisibleError>>();
@@ -41,7 +41,7 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
       onError(error);
     };
     const sync = new MessageQueueSync({
-      list: async () => (await getTalosClient({ sessionId, readOnly: true })).messageQueue.list({ sessionId }),
+      list: async () => (await getTalosClient({ sessionId, nodeId, readOnly: true })).messageQueue.list({ sessionId }),
       onChange: (nextQueue) => {
         setQueue(nextQueue);
         if (nextQueue) setError(undefined);
@@ -51,7 +51,7 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
     syncRef.current?.clear();
     syncRef.current = sync;
     void sync.refresh().catch(reportError);
-  }, [sessionId]);
+  }, [sessionId, nodeId]);
 
   useEffect(() => {
     if (!pollWhileIdle) return;
@@ -112,21 +112,21 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
     queue,
     error: error ? apiErrorMessage(error) : undefined,
     add: (input: AgentUserInput) =>
-      applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.add({ sessionId, input } satisfies MessageQueueAddRequest)),
+      applyMutation(async () => (await getTalosClient({ sessionId, nodeId })).messageQueue.add({ sessionId, input } satisfies MessageQueueAddRequest)),
     update: (messageId: string, input: AgentUserInput) =>
-      applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.update({
+      applyMutation(async () => (await getTalosClient({ sessionId, nodeId })).messageQueue.update({
         sessionId,
         messageId,
         input,
       } satisfies MessageQueueUpdateRequest)),
     delete: (messageId: string) =>
-      applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.delete({ sessionId, messageId })),
+      applyMutation(async () => (await getTalosClient({ sessionId, nodeId })).messageQueue.delete({ sessionId, messageId })),
     reorder: (messageIds: string[]) =>
-      applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.reorder({ sessionId, messageIds })),
+      applyMutation(async () => (await getTalosClient({ sessionId, nodeId })).messageQueue.reorder({ sessionId, messageIds })),
     steer: (messageId: string, turnId: string) =>
       runQueueAction(
         async () => {
-          const client = await clientForDispatch(sessionId);
+          const client = await clientForDispatch(sessionId, nodeId);
           return client.turns.input({
             identity: { sessionId, turnId },
             input: { type: "queuedMessage", messageId },
@@ -137,7 +137,7 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
       ),
     start: (messageId?: string) =>
       runQueueAction(
-        async () => (await clientForDispatch(sessionId)).messageQueue.start({
+        async () => (await clientForDispatch(sessionId, nodeId)).messageQueue.start({
           sessionId,
           messageId: messageId ?? null,
         }),
@@ -146,8 +146,8 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
   };
 }
 
-async function clientForDispatch(sessionId: string) {
-  const client = await getTalosClient({ sessionId });
+async function clientForDispatch(sessionId: string, nodeId?: string) {
+  const client = await getTalosClient({ sessionId, nodeId });
   if (activeContextCompaction(useAppStore.getState().streams[sessionId])) {
     throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
   }

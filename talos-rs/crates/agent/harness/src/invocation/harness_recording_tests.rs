@@ -636,6 +636,76 @@ async fn cancelled_paused_permit_cannot_create_an_unsettled_journal() {
 }
 
 #[tokio::test]
+async fn rejected_text_batch_neither_commits_nor_publishes_its_valid_prefix() {
+    use talos_agent_api::{
+        AgentMessageBlockContent, AgentMessageRole, AgentReasoning, AgentTurnStarted,
+    };
+
+    let (_directory, store) = super::test_support::execution_store().await;
+    let identity = AgentTurnRef::new("session-1", "reject-batch");
+    let params = run_params(identity.clone(), "message-1");
+    let (pipeline, sink, mut progress) = talos_agent::AgentEventPipeline::fresh(identity.clone());
+    let mut events = vec![pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap()];
+    events.extend(
+        pipeline
+            .record_user_message(params.input.clone())
+            .await
+            .unwrap(),
+    );
+    pipeline
+        .admit(
+            super::event_journal(store.clone()),
+            params.context.session.clone(),
+            &agent_protocol::AgentExecutionCommand::Run {
+                params: Box::new(params),
+            },
+            events,
+        )
+        .await
+        .unwrap();
+    let message = sink.start_message(AgentMessageRole::Agent).await.unwrap();
+    let block = sink
+        .start_block(
+            &message,
+            AgentMessageBlockContent::Reasoning(AgentReasoning {
+                text: String::new(),
+            }),
+        )
+        .await
+        .unwrap();
+    let before = pipeline.checkpoint().await;
+    while progress.try_recv().is_ok() {}
+
+    let oversized = "x".repeat(agent_protocol::MAX_EXECUTION_EVENT_BYTES);
+    let error = sink
+        .append_text_deltas(&block, vec!["prefix".into(), oversized])
+        .await
+        .unwrap_err();
+    assert!(error.is_code(ErrorCode::InvalidRequest));
+    assert!(progress.try_recv().is_err());
+    assert_eq!(pipeline.checkpoint().await, before);
+    assert_eq!(store.checkpoint(&identity).await.unwrap().unwrap(), before);
+    sink.append_text_deltas(&block, vec!["a".into(), "b".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        progress.try_recv().unwrap().sequence,
+        before.last_sequence + 1
+    );
+    assert_eq!(
+        progress.try_recv().unwrap().sequence,
+        before.last_sequence + 2
+    );
+    assert_eq!(
+        store.checkpoint(&identity).await.unwrap().unwrap(),
+        pipeline.checkpoint().await
+    );
+}
+
+#[tokio::test]
 async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal() {
     let (_directory, store, harness, provider) = fixture(FakeMode::BackpressuredProgress).await;
     let params = run_params(AgentTurnRef::new("session-1", "full-cancel"), "message-1");

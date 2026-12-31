@@ -1,0 +1,170 @@
+{
+  "version": "s3-v1",
+  "protocol": "p9-baseline",
+  "notes": [
+    "Baseline feat-076 S3 conformance contract on P9 Gateway HTTP/SSE paths.",
+    "Independent of feat-075 computerRoutes; uses synthetic loopback credentials only.",
+    "Adapters MUST call the real public SDK API against TALOS_S3_ORIGIN and NEVER mock HTTP in-process."
+  ],
+  "adapterContract": {
+    "invocation": "Runner executes the adapter command once per scenario with environment variables below.",
+    "env": {
+      "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
+      "TALOS_S3_SCENARIO": "Scenario id from scenarios[].id",
+      "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
+      "TALOS_S3_CASES": "For positive-operations only, input JSON file mapping operation IDs to public call parameters.",
+      "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by operation ID to this JSON file.",
+      "TALOS_S3_TIMEOUT_MS": "Per-scenario timeout in milliseconds"
+    },
+    "stdout": {
+      "format": "Single JSON object on stdout; never log or echo bearerToken in stdout or stderr.",
+      "fields": {
+        "status": "\"ok\" | \"error\" | \"unavailable\" (unavailable always fails required scenarios)",
+        "errorCode": "Optional string error code when status is \"error\" or expected failure occurred",
+        "lateReplyDiscarded": "Boolean for target-isolation-and-logout",
+        "receivedEventIds": "Ordered deduplicated event IDs for history-and-timeline-resume",
+        "reconciledTurnId": "String turnId recovered after uncertain write for write-uncertain-reconcile",
+        "admittedTurnId": "Accepted turn ID returned by retry-admission",
+        "directoryNodeId": "Computer ID read from the account directory",
+        "turnId": "Accepted turn ID returned by project-turn-admission",
+        "writeUncertain": "Boolean indicating the write outcome was exposed as uncertain before reconciliation",
+        "previewClosed": "Boolean indicating preview close completed after cancellation",
+        "previewRangeBytes": "Byte count decoded from the successful Range read"
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "id": "positive-operations",
+      "profiles": ["remote_client"],
+      "description": "Exercise every remaining required remote operation with generated public calls.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "session-a",
+      "requiredWire": ["Compare actual calls and decoded results against generated contract examples."]
+    },
+    {
+      "id": "account-directory",
+      "profiles": ["remote_client"],
+      "positiveOperations": [
+        "auth/login/start", "auth/login/status", "auth/login/cancel", "user/current",
+        "computer/local", "computer/list", "computer/create", "computer/read", "computer/rename",
+        "computer/setStatus", "computer/rotateCredential", "computer/delete"
+      ],
+      "description": "Use the account directory from a selected Computer and complete the browser login handshake up to cancellation.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["Account operations use their own REST paths without a Computer header."]
+    },
+    {
+      "id": "target-isolation-and-logout",
+      "positiveOperations": ["session/history", "stream/sessionEvents", "auth/logout"],
+      "description": "Preserve x-talos-computer on HTTP and SSE, cancel active scope on logout, discard late pre-logout replies, and send zero post-logout product requests.",
+      "caseRefs": ["empty-history"],
+      "targetComputer": "computer-a",
+      "alternateComputer": "computer-b",
+      "sessionId": "demo-session",
+      "requiredWire": [
+        "GET /v1/sessions/demo-session/history (x-talos-computer: computer-a)",
+        "GET /v1/sessions/demo-session/events (x-talos-computer: computer-a, Accept: text/event-stream)",
+        "POST /v1/auth/logout"
+      ],
+      "forbiddenEffects": [
+        "Any product request targeting alternateComputer or missing x-talos-computer",
+        "Any product request dispatched after POST /v1/auth/logout",
+        "Delivering a late pre-logout SSE event after logout"
+      ]
+    },
+    {
+      "id": "history-and-timeline-resume",
+      "positiveOperations": ["session/history", "stream/sessionEvents", "timeline/recover"],
+      "description": "Read history, stream SSE until interruption, recover gap with deduplication, and resume SSE from the committed cursor without losing an admitted turn.",
+      "caseRefs": ["empty-history", "empty-recovery"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "expectedEventIds": [
+        "ev_00000000000000000001",
+        "ev_00000000000000000002",
+        "ev_00000000000000000003"
+      ],
+      "requiredWire": [
+        "GET /v1/sessions/demo-session/history (x-talos-computer: computer-a)",
+        "GET /v1/sessions/demo-session/events (initial stream with no cursor or after_event_id=ev_00000000000000000000, drops after ev_1)",
+        "GET /v1/sessions/demo-session/timeline/recovery?after_event_id=ev_00000000000000000001",
+        "GET /v1/sessions/demo-session/events?after_event_id=ev_00000000000000000002"
+      ],
+      "forbiddenEffects": [
+        "Duplicate or out-of-order event delivery",
+        "Missing after_event_id cursor on recovery or resumed SSE"
+      ]
+    },
+    {
+      "id": "project-turn-admission",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["turn/start"],
+      "description": "Send the same project request with attachment, permissions and model selection and decode the admission.",
+      "caseRefs": ["project-first-turn", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["POST /v1/turns/start or Rust turn/start over POST /v1/app/request"]
+    },
+    {
+      "id": "write-uncertain-reconcile",
+      "positiveOperations": ["session/active_turn"],
+      "description": "Dispatch POST /v1/turns/start with clientRequestId; server commits then drops connection. Expose uncertainty and reconcile before any retry; never duplicate-dispatch.",
+      "caseRefs": ["project-first-turn", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "expectedTurnId": "demo-turn",
+      "requiredWire": [
+        "POST /v1/turns/start (exact count == 1, preserves clientRequestId)",
+        "GET /v1/sessions/demo-session/active-turn"
+      ],
+      "forbiddenEffects": [
+        "Second POST /v1/turns/start (duplicate write retry)",
+        "Missing clientRequestId on POST /v1/turns/start"
+      ]
+    },
+    {
+      "id": "preview-cancel-and-range",
+      "positiveOperations": ["file/preview/prepare", "file/preview/read", "transfer/filePreviewResource", "file/preview/close"],
+      "description": "Prepare preview on scoped Computer, read the first 16 bytes using Range, cancel in-flight transfer, and close the preview on the same scope.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "previewId": "demo-preview-1",
+      "entryPath": "report.txt",
+      "requiredWire": [
+        "POST /v1/file-previews (x-talos-computer: computer-a)",
+        "POST /v1/file-previews/read (compare the same 16 bytes)",
+        "GET /v1/file-previews/resources/demo-preview-1/report.txt (Range: bytes=0-15)",
+        "POST /v1/file-previews/close (x-talos-computer: computer-a, body.previewId == demo-preview-1)"
+      ],
+      "forbiddenEffects": [
+        "Skipping POST /v1/file-previews/close after cancellation",
+        "Mismatched x-talos-computer across prepare, read, and close"
+      ]
+    },
+    {
+      "id": "retry-admission",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["turn/retry"],
+      "description": "Retry an existing message on the selected Computer and decode the admission.",
+      "caseRefs": ["retry-user-message", "accepted-is-not-completed"],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["POST /v1/turns/retry or Rust turn/retry over POST /v1/app/request"]
+    },
+    {
+      "id": "supported-relay-discovery",
+      "profiles": ["remote_client"],
+      "positiveOperations": ["discovery/health", "discovery/capabilities"],
+      "description": "Use the public SDK to discover a Gateway advertising relay support before binding product traffic.",
+      "caseRefs": [],
+      "targetComputer": "computer-a",
+      "sessionId": "demo-session",
+      "requiredWire": ["GET /health", "GET /v1/capabilities"]
+    }
+  ]
+}

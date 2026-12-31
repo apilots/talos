@@ -30,6 +30,36 @@ struct ToolBlock {
     call_id: String,
 }
 
+const MAX_BATCH_TEXT_BYTES: usize = 64 * 1024;
+
+// A single large fragment still passes through intact. Never split a model event.
+fn text_fragments(
+    first: String,
+    key: Option<&KernelStreamItemKey>,
+    ready: &mut std::iter::Peekable<impl Iterator<Item = AgentKernelEvent>>,
+) -> Vec<String> {
+    let mut bytes = first.len();
+    let mut fragments = vec![first];
+    while let Some(event) = ready.peek_mut() {
+        let next = match (&mut event.payload, key) {
+            (AgentKernelEventPayload::ThinkingDelta(data), None) => &mut data.delta,
+            (AgentKernelEventPayload::AssistantTextDelta(data), Some(key))
+                if &data.item_key == key =>
+            {
+                &mut data.delta
+            }
+            _ => break,
+        };
+        bytes += next.len();
+        if bytes > MAX_BATCH_TEXT_BYTES {
+            break;
+        }
+        fragments.push(std::mem::take(next));
+        ready.next();
+    }
+    fragments
+}
+
 /// Stateful, single-owner projection from Kernel events into one Agent sink.
 pub(crate) struct KernelAgentEventMapper {
     sink: AgentEventSink,
@@ -97,6 +127,15 @@ impl KernelAgentEventMapper {
     }
 
     pub(crate) async fn map(&mut self, event: AgentKernelEvent) -> AgentResult<()> {
+        self.map_next(event, &mut std::iter::empty().peekable())
+            .await
+    }
+
+    pub(crate) async fn map_next(
+        &mut self,
+        event: AgentKernelEvent,
+        ready: &mut std::iter::Peekable<impl Iterator<Item = AgentKernelEvent>>,
+    ) -> AgentResult<()> {
         match event.payload {
             AgentKernelEventPayload::SteeringBoundary(ack) => {
                 self.close_for_input().await?;
@@ -129,7 +168,7 @@ impl KernelAgentEventMapper {
                     }
                 };
                 self.sink
-                    .append_block_delta(&block, AgentMessageBlockDeltaContent::Text(data.delta))
+                    .append_text_deltas(&block, text_fragments(data.delta, None, ready))
                     .await
             }
             AgentKernelEventPayload::AssistantTextStarted(data) => {
@@ -165,7 +204,10 @@ impl KernelAgentEventMapper {
             AgentKernelEventPayload::AssistantTextDelta(data) => {
                 let block = self.assistant_block(&data.item_key)?.handle.clone();
                 self.sink
-                    .append_block_delta(&block, AgentMessageBlockDeltaContent::Text(data.delta))
+                    .append_text_deltas(
+                        &block,
+                        text_fragments(data.delta, Some(&data.item_key), ready),
+                    )
                     .await
             }
             AgentKernelEventPayload::AssistantTextCompleted(data) => {

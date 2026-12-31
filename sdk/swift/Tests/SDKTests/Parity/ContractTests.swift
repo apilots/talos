@@ -27,6 +27,7 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
         }
         switch fixture.type {
         case "StartTurnRequest": try verify(Wire.StartTurnRequest.self)
+        case "RetryTurnRequest": try verify(Wire.RetryTurnRequest.self)
         case "StartTurnResponse": try verify(Wire.StartTurnResponse.self)
         case "SessionPatchRequest": try verify(Wire.SessionPatchRequest.self)
         case "SubmitTurnInputRequest": try verify(Wire.SubmitTurnInputRequest.self)
@@ -38,6 +39,10 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
         case "AutomationRequest": try verify(Wire.AutomationRequest.self)
         case "ProjectCreateRequest": try verify(Wire.ProjectCreateRequest.self)
         case "ProjectPatchRequest": try verify(Wire.ProjectPatchRequest.self)
+        case "SessionSideChatRequest": try verify(Wire.SessionSideChatRequest.self)
+        case "AgentTurnRef": try verify(Wire.AgentTurnRef.self)
+        case "SessionSubagentsRequest": try verify(Wire.SessionSubagentsRequest.self)
+        case "SessionSubagentsResponse": try verify(Wire.SessionSubagentsResponse.self)
         default: Issue.record("Missing decoder for \(fixture.type)")
         }
     }
@@ -48,7 +53,8 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
         let wire, verb, path, mode, scope: String
     }
     let rows = try contract("gateway-http", as: [Row].self)
-    #expect(!rows.isEmpty)
+    #expect(Set(rows.map(\.wire)).count == rows.count)
+    #expect(rows.contains { $0.wire == "session/sideChat" && $0.verb == "POST" && $0.path == "/v1/sessions/{sessionId}/side-chat" })
     let http = HTTPClient().scoped(token: "fixture", userID: "owner", nodeID: "mac")
     for row in rows {
         var input: [String: GatewayValue] = ["flag": .bool(false), "field": .null, "count": .integer(0)]
@@ -100,6 +106,56 @@ private func contract<T: Decodable>(_ name: String, as type: T.Type) throws -> T
     let artifact = GatewayValue.object(["type": .string("artifact_ref"), "artifact_id": .string("a"),
                                         "mime_type": .string("text/plain")])
     #expect(try GatewayValue.encode(artifact.decode(Wire.TalosContentItem.self)) == artifact)
+}
+
+@Test func sideChatOmissionNullEnumsAndErrorDecoding() throws {
+    let omitted = Wire.SessionSideChatRequest(
+        clientRequestId: "req-1",
+        input: .init(content: [.text(text: "hi")]),
+        sessionId: "root"
+    )
+    let omittedEncoded = try GatewayValue.encode(omitted)
+    #expect(omittedEncoded["sideId"] == nil)
+    #expect(omittedEncoded["modelSelection"] == nil)
+    #expect(omittedEncoded["userPermissionMode"] == nil)
+
+    let explicitNull = Wire.SessionSideChatRequest(
+        clientRequestId: "req-2",
+        input: .init(content: [.text(text: "hi")]),
+        modelSelection: .null,
+        sessionId: "root",
+        sideId: .null,
+        userPermissionMode: .null
+    )
+    let nullEncoded = try GatewayValue.encode(explicitNull)
+    #expect(nullEncoded["sideId"] == .null)
+    #expect(nullEncoded["modelSelection"] == .null)
+    #expect(nullEncoded["userPermissionMode"] == .null)
+
+    let subagentsReq = Wire.SessionSubagentsRequest(sessionId: "root", sides: .value(false))
+    #expect(try GatewayValue.encode(subagentsReq) == .object(["sessionId": .string("root"), "sides": .bool(false)]))
+    let subagentsOmitted = Wire.SessionSubagentsRequest(sessionId: "root")
+    #expect(try GatewayValue.encode(subagentsOmitted)["sides"] == nil)
+
+    #expect(throws: DecodingError.self) {
+        _ = try GatewayValue.string("unknownMode").decode(Wire.UserPermissionMode.self)
+    }
+    #expect(throws: DecodingError.self) {
+        _ = try GatewayValue.string("unknownStatus").decode(Wire.SessionSubagentStatus.self)
+    }
+    #expect(throws: DecodingError.self) {
+        _ = try GatewayValue.string("unknownCode").decode(Wire.ErrorCode.self)
+    }
+
+    let wireError = GatewayValue.object([
+        "code": .string("permissionDenied"),
+        "localization": .null,
+        "message": .string("secret detail")
+    ])
+    let apiError = try #require(GatewayAPIError.decode(wireError, status: 403))
+    #expect(apiError.detail.code == .permissionDenied)
+    #expect(apiError.serviceError == .forbidden)
+    #expect(!apiError.description.contains("secret detail"))
 }
 
 @Test func generatedCallDispatchesTypedRequestAndDecodesResult() async throws {

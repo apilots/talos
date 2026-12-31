@@ -1353,6 +1353,14 @@ extension GatewaySchema {
             self.session = session
         }
     }
+    public struct SideChatInfo: Codable, Sendable {
+        public var effectiveMode: UserPermissionMode
+        public var title: String
+        public init(effectiveMode: UserPermissionMode, title: String) {
+            self.effectiveMode = effectiveMode
+            self.title = title
+        }
+    }
     public enum SkillLoadErrorKind: String, Codable, Sendable {
         case skill_root_read_failed, skill_directory_read_failed, missing_skill_file, skill_file_metadata_read_failed, skill_file_too_large, skill_file_read_failed, invalid_frontmatter, missing_required_field
     }

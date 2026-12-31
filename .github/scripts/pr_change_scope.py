@@ -20,7 +20,7 @@ VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-SNAPSHOT|-[1-9][0-9]*)?"
 VERSION_PATTERNS = {
     "talos-rs/Cargo.toml": rf'(?m)(^\[workspace\.package\]\n(?:(?!\[)[^\n]*\n)*?version = ")({VERSION})(")',
     "talos-rs/apps/tui/src/utils.rs": rf'(APP_VERSION: &str = "v)({VERSION})(")',
-    "talos-app/ts-sdk/packages/app-server/src/stdio.ts": rf'(version: this\.options\.clientVersion \?\? ")({VERSION})(")',
+    "sdk/typescript/packages/app-server/src/stdio.ts": rf'(version: this\.options\.clientVersion \?\? ")({VERSION})(")',
     "deploy/docker/talos-server/.env.example": rf'(?m)(^TALOS_SERVER_VERSION=v)({VERSION})($)',
     "deploy/docker/talos-server/docker-compose.yml": rf'(TALOS_SERVER_VERSION:-v)({VERSION})(\}})',
 }
@@ -28,7 +28,7 @@ VERSION_PATTERNS = {
 
 def should_run(scope: str, paths: list[str], *, product_only: bool = False) -> bool:
     if product_only:
-        paths = [p for p in paths if p.startswith(("talos-rs/", "talos-app/", "conf/")) or p == "justfile"]
+        paths = [p for p in paths if p.startswith(("talos-rs/", "talos-app/", "sdk/rust/", "sdk/typescript/", "conf/")) or p == "justfile"]
     selected = impact(paths)
     return {"rust": bool(selected.rust), "frontend": bool(selected.frontend),
             "pr-e2e": any(selected.targets.values()) or selected.harness,

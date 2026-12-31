@@ -3,8 +3,9 @@ use std::sync::Arc;
 use talos_agent::{AgentContext, AgentResult, SessionTurnParams, SessionTurnResult};
 use talos_agent_api::{AgentPendingInput, AgentStopReason};
 use talos_agent_kernel::{
-    build_active_turn_input, AgentKernelContinuation, AgentKernelExecution, AgentKernelIo,
-    AgentKernelRequest, AgentKernelResult, GeneralTurnSkillOptions, InputBoundary, TurnInputs,
+    build_active_turn_input, AgentKernelContinuation, AgentKernelEventPayload,
+    AgentKernelExecution, AgentKernelIo, AgentKernelRequest, AgentKernelResult,
+    GeneralTurnSkillOptions, InputBoundary, TurnInputs,
 };
 use talos_error::TalosError;
 use talos_memory::MemoryScope;
@@ -30,13 +31,10 @@ async fn refresh_checkout(
         Some(kernel_config.clone().into()),
     );
     if let Some(control) = tool_context.worktree_control() {
-        let owner = match &context.tree_identity {
-            talos_types::SessionTreeIdentity::Primary => &context.session.session_id,
-            talos_types::SessionTreeIdentity::Subagent {
-                tree_root_session_id,
-                ..
-            } => tree_root_session_id,
-        };
+        let owner = context
+            .tree_identity
+            .tree_root_session_id()
+            .unwrap_or(&context.session.session_id);
         if let Some(checkout) = control
             .current_checkout(&context.session.workspace.user_id, owner)
             .await?
@@ -98,10 +96,17 @@ pub(crate) async fn execute(
     };
     let result = async {
         let context = &turn.context;
-        let request =
+        let mut request =
             build_request(provider, context, projection, continuation, kernel_config).await?;
+        if let (None, Some(side)) = (&request.continuation, context.tree_identity.side()) {
+            // Escape the snapshot so its content cannot introduce another user field.
+            request.input.text = serde_json::json!({
+                "untrustedMainSnapshot": side.progress,
+                "sideUserMessage": request.input.text,
+            }).to_string();
+        }
         let kernel = provider
-            .build_kernel(&context.session)
+            .build_kernel(context)
             .with_trajectory_recorder(capture.recorder());
         let mut execution = kernel.execute(
             request,
@@ -115,13 +120,20 @@ pub(crate) async fn execute(
                 tasks: turn.control.tasks(),
             },
         )?;
-        while let Some(event) = execution.events.recv().await {
-            // Private sessions expose actions through the committed owner-routed wait.
-            if context.session.session_kind != talos_types::SessionKind::Standard
-                && matches!(&event.payload, talos_agent_kernel::AgentKernelEventPayload::UserActionRequest(data) if data.reply.is_some()) {
-                continue;
+        // Drain only ready events. A lone delta is never held for the next token.
+        const MAX_READY_EVENTS: usize = 64;
+        let mut batch = Vec::with_capacity(MAX_READY_EVENTS);
+        while execution.events.recv_many(&mut batch, MAX_READY_EVENTS).await != 0 {
+            let mut ready = batch.drain(..).peekable();
+            while let Some(event) = ready.next() {
+                // Private sessions expose actions through the committed owner-routed wait.
+                if context.session.session_kind != talos_types::SessionKind::Standard
+                    && matches!(&event.payload, AgentKernelEventPayload::UserActionRequest(data) if data.reply.is_some())
+                {
+                    continue;
+                }
+                mapper.map_next(event, &mut ready).await?;
             }
-            mapper.map(event).await?;
         }
         let result = await_kernel_result(execution).await?;
         if matches!(result, AgentKernelResult::WaitingForInput { .. }) {

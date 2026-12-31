@@ -22,18 +22,18 @@ while IFS= read -r -d '' path; do
         talos-app/desktop/*.ts|talos-app/desktop/*.tsx)
             desktop_files+=("${path#talos-app/desktop/}")
             ;;
-        talos-app/ts-sdk/packages/core/*.ts|talos-app/ts-sdk/packages/core/*.tsx)
-            sdk_core_files+=("${path#talos-app/ts-sdk/packages/core/}")
+        sdk/typescript/packages/core/*.ts|sdk/typescript/packages/core/*.tsx)
+            sdk_core_files+=("${path#sdk/typescript/packages/core/}")
             ;;
-        talos-app/ts-sdk/packages/app-server/*.ts|talos-app/ts-sdk/packages/app-server/*.tsx)
-            sdk_app_server_files+=("${path#talos-app/ts-sdk/packages/app-server/}")
+        sdk/typescript/packages/app-server/*.ts|sdk/typescript/packages/app-server/*.tsx)
+            sdk_app_server_files+=("${path#sdk/typescript/packages/app-server/}")
             ;;
-        talos-app/ts-sdk/packages/browser/*.ts|talos-app/ts-sdk/packages/browser/*.tsx)
-            sdk_browser_files+=("${path#talos-app/ts-sdk/packages/browser/}")
+        sdk/typescript/packages/browser/*.ts|sdk/typescript/packages/browser/*.tsx)
+            sdk_browser_files+=("${path#sdk/typescript/packages/browser/}")
             ;;
     esac
     [[ "${path}" == *.sh ]] && shell_files+=("${path}")
-    [[ "${path}" == talos-rs/*.rs ]] && rust_files+=("${path}")
+    [[ "${path}" == talos-rs/*.rs || "${path}" == sdk/rust/*.rs ]] && rust_files+=("${path}")
 done < <(git diff --cached --name-only --diff-filter=AM --no-renames -z)
 
 require_no_unstaged_changes() {
@@ -72,13 +72,13 @@ if [[ "${#desktop_files[@]}" -gt 0 ]]; then
     run_eslint talos-app/desktop "${desktop_files[@]}"
 fi
 if [[ "${#sdk_core_files[@]}" -gt 0 ]]; then
-    run_eslint talos-app/ts-sdk/packages/core "${sdk_core_files[@]}"
+    run_eslint sdk/typescript/packages/core "${sdk_core_files[@]}"
 fi
 if [[ "${#sdk_app_server_files[@]}" -gt 0 ]]; then
-    run_eslint talos-app/ts-sdk/packages/app-server "${sdk_app_server_files[@]}"
+    run_eslint sdk/typescript/packages/app-server "${sdk_app_server_files[@]}"
 fi
 if [[ "${#sdk_browser_files[@]}" -gt 0 ]]; then
-    run_eslint talos-app/ts-sdk/packages/browser "${sdk_browser_files[@]}"
+    run_eslint sdk/typescript/packages/browser "${sdk_browser_files[@]}"
 fi
 
 if [[ "${#rust_files[@]}" -gt 0 ]]; then

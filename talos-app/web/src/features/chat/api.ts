@@ -181,8 +181,9 @@ export async function submitTurnInput(request: SubmitTurnInputRequest, nodeId?: 
   return (await getTalosClient(nodeId ? { nodeId } : { sessionId: request.identity.sessionId })).turns.input(request);
 }
 
-export async function cancelActiveTurn(sessionId: string, turnId: string) {
-  return (await (await getTalosClient({ sessionId })).sessions.cancel({ identity: { sessionId, turnId } })).outcome;
+export async function cancelActiveTurn(sessionId: string, turnId: string, nodeId?: string) {
+  const client = await getTalosClient(nodeId ? { nodeId } : { sessionId });
+  return (await client.sessions.cancel({ identity: { sessionId, turnId } })).outcome;
 }
 
 export async function getActiveTurn(sessionId: string, computerId?: string) {

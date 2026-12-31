@@ -15,3 +15,31 @@ def wire_definitions():
             if "required" in variant:
                 variant["required"] = [mapping.get(k, k) for k in variant["required"]]
     return definitions
+
+
+def rpc_signatures(definitions):
+    variants = definitions["ClientRequestParams"]["oneOf"]
+    requests = {v["properties"]["method"]["enum"][0]: v["properties"]["params"] for v in variants}
+    results = definitions["GatewayRpcResults"]["properties"]
+    if len(requests) != len(variants) or requests.keys() != results.keys():
+        raise ValueError("Duplicate or mismatched Gateway method sets")
+    return requests, results
+
+
+def type_name(spec):
+    if spec.get("type") == "null":
+        return "null"
+    if "$ref" in spec:
+        return spec["$ref"].split("/")[-1]
+    raise ValueError(f"Unsupported schema ref: {spec!r}")
+
+
+def referenced_types(node):
+    if isinstance(node, dict):
+        if "$ref" in node:
+            yield type_name(node)
+        for value in node.values():
+            yield from referenced_types(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from referenced_types(value)

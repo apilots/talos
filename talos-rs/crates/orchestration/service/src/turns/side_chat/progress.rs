@@ -1,0 +1,111 @@
+//! Bounded main Session snapshots shared by direct and queued Side input.
+use super::{
+    super::{tools::visible_text, TurnService},
+    no_parent,
+};
+use agent_protocol::AgentSessionContext;
+use std::sync::Arc;
+use talos_agent_api::{AgentMessage, AgentMessageBlockContent, AgentRunResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::{AgentTurnRef, SessionHistorySort};
+
+impl TurnService {
+    /// Read only the root already authorized for this Side or its queue.
+    pub(in crate::turns) async fn side_progress(
+        &self,
+        root: &AgentSessionContext,
+        generation: u64,
+    ) -> TalosResult<(AgentTurnRef, String)> {
+        let id = &root.session_id;
+        let events = Arc::new(self.delivery.event_service.with_source(root.clone()));
+        let reader = crate::sessions::history::SessionHistoryService::new(events.clone());
+        for _ in 0..3 {
+            let live = events.read_active_turn(id).await?;
+            let history = reader
+                .read_sorted(id, None, Some(4), SessionHistorySort::Desc)
+                .await?;
+            if live.history_generation != Some(generation)
+                || history.history_generation != Some(generation)
+            {
+                return Err(no_parent());
+            }
+            let latest = history.data.first();
+            if live.last_completed_event_seq != latest.map_or(0, |t| t.completed_event_seq) {
+                continue;
+            }
+            let parent = live
+                .active_turn
+                .as_ref()
+                .map(|a| &a.active_turn.identity)
+                .or_else(|| latest.map(|t| &t.identity))
+                .ok_or_else(no_parent)?
+                .clone();
+            let state = live.active_turn.as_ref().map(|a| {
+                if a.pending_input.is_some() {
+                    talos_agent_api::ActiveTurnState::WaitingForInput
+                } else {
+                    a.active_turn.state
+                }
+            });
+            let state = state.map_or_else(|| "idle".to_owned(), |state| format!("{state:?}"));
+            let mut lines = Vec::new();
+            let mut remaining = talos_tools::tools::session::MAX_SESSION_RESULT_BYTES - 256;
+            let mut truncated = history.next_cursor.is_some();
+            let active = live
+                .active_turn
+                .iter()
+                .flat_map(|a| a.messages.iter().rev());
+            let completed = history.data.iter().flat_map(|turn| match &turn.result {
+                AgentRunResult::Completed(r) => r.messages.iter().rev(),
+                AgentRunResult::Failed(r) => r.messages.iter().rev(),
+            });
+            for mut line in active.chain(completed).flat_map(progress_lines) {
+                if line.len() + 1 > remaining {
+                    line.truncate(line.floor_char_boundary(remaining.saturating_sub(1)));
+                    if !line.is_empty() {
+                        lines.push(line);
+                    }
+                    truncated = true;
+                    break;
+                }
+                remaining -= line.len() + 1;
+                lines.push(line);
+            }
+            lines.reverse();
+            return Ok((
+                parent,
+                format!(
+                    "Snapshot at {}. Current state: {state}. Truncated: {truncated}.\n{}",
+                    chrono::Utc::now().to_rfc3339(),
+                    lines.join("\n")
+                ),
+            ));
+        }
+        Err(TalosError::new(
+            ErrorCode::Conflict,
+            "Main Session changed during progress read. Try again.",
+        ))
+    }
+}
+
+fn progress_lines(message: &AgentMessage) -> impl Iterator<Item = String> + '_ {
+    let tools = message
+        .blocks
+        .iter()
+        .rev()
+        .filter_map(|block| match &block.content {
+            AgentMessageBlockContent::ToolCall(call) => {
+                Some(format!("Tool started: {}", call.name))
+            }
+            AgentMessageBlockContent::ToolResult(result) => {
+                let status = if result.is_error {
+                    "failed"
+                } else {
+                    "completed"
+                };
+                Some(format!("Tool {status}: {}", result.tool_name))
+            }
+            _ => None,
+        });
+    tools.chain(visible_text(message).map(|(role, text)| format!("{role:?}: {text}")))
+}

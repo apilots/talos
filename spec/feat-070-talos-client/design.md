@@ -67,10 +67,10 @@ the [API library](../../talos-rs/apps/cli/src/lib.rs).
 [Startup](../../talos-rs/apps/tui/src/main.rs) separates local execution
 from Gateway commands. All Stage 4 commands use the Gateway branch.
 
-Follow the [SDK architecture](../../docs/architecture/CLIENT_ARCHITECTURE.md).
-The [Rust SDK](../../talos-rs/crates/gateway/sdk/src/contract.rs),
+Follow the [SDK architecture](../../sdk/README.md).
+The [Rust SDK](../../sdk/rust/src/contract.rs),
 [embedded SDK](../../talos-rs/apps/sdk-embedded/Cargo.toml) and
-[TypeScript TalosClient](../../talos-app/ts-sdk/packages/core/src/client.ts)
+[TypeScript TalosClient](../../sdk/typescript/packages/core/src/client.ts)
 remain product clients. The CLI is a consumer. Existing `files.upload` accepts
 user file bytes. That call alone establishes no execution provenance.
 
@@ -116,7 +116,7 @@ connection leaves the host running. A new public subcommand belongs to
 this arm by default and must declare its typed API operations.
 
 - **`talos-cli` library.** Own non-exiting [Clap parsing](../../talos-rs/apps/cli/src/types.rs),
-  validation, typed [SDK calls](../../talos-rs/crates/gateway/sdk/src/contract.rs#L183),
+  validation, typed [SDK calls](../../sdk/rust/src/contract.rs#L183),
   model selection and output formatting with injected stdout/stderr.
   Return structured results. No dependency on TUI, execution internals,
   Service, storage or `process::exit`.

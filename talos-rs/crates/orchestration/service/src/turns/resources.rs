@@ -1,7 +1,7 @@
 //! Immutable product capability handles for each accepted execution invocation.
 use crate::turns::tools::resource_tools::ResourceTools;
 use agent_protocol::AgentSessionContext;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use talos_error::{TalosError, TalosResult};
 pub use talos_harness::resources::SessionResources;
 
@@ -30,7 +30,7 @@ impl talos_agent::SessionHistoryReader for InvocationHistory {
     }
 }
 
-type LocalResolver = Arc<
+pub(super) type LocalResolver = Arc<
     dyn Fn(AgentSessionContext) -> talos_agent::AgentFuture<'static, TalosResult<SessionResources>>
         + Send
         + Sync,
@@ -40,15 +40,49 @@ pub struct ResourceBindings {
     pub attachment: crate::turns::ExecutionAttachment,
     pub files: Arc<std::sync::OnceLock<Arc<crate::file::FileService>>>,
     history: Arc<crate::turns::history::ExecutionHistory>,
-    local: Arc<RwLock<Option<LocalResolver>>>,
 }
+impl super::ExecutionAttachment {
+    async fn resolve_local(&self, context: &AgentSessionContext) -> TalosResult<SessionResources> {
+        self.ensure_host_active()?;
+        let local = self
+            .local
+            .read()
+            .expect("Execution resource lock poisoned")
+            .clone()
+            .ok_or_else(TalosError::authorization_denied)?;
+        local(context.clone()).await
+    }
+
+    /// A Side can start before its directory row exists and while its parent is idle.
+    /// Resolve the persisted root without acquiring or replacing its live invocation.
+    pub(super) async fn bind_side(
+        &self,
+        root: &AgentSessionContext,
+        side: &AgentSessionContext,
+    ) -> TalosResult<Box<dyn Send>> {
+        if root.session_id == side.session_id
+            // The persisted scope has no path. Ingress resolves the child path locally.
+            || root.workspace.user_id != side.workspace.user_id
+            || root.workspace.workspace_id != side.workspace.workspace_id
+            || root.provider_kind != side.provider_kind
+            || root.bound_agent_id != side.bound_agent_id
+            || root.session_kind != side.session_kind
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let mut resources = self.resolve_local(root).await?;
+        resources.session_owner = None;
+        self.resources()
+            .install(talos_types::LOCAL_COMPUTER_ID, side, resources)
+    }
+}
+
 impl ResourceBindings {
     pub fn new(history: Arc<crate::turns::history::ExecutionHistory>) -> Self {
         Self {
             attachment: Default::default(),
             files: Arc::default(),
             history,
-            local: Arc::default(),
         }
     }
 
@@ -62,6 +96,7 @@ impl ResourceBindings {
             + 'static,
     ) {
         *self
+            .attachment
             .local
             .write()
             .expect("Execution resource lock poisoned") = Some(Arc::new(resolver));
@@ -110,14 +145,7 @@ impl ResourceBindings {
         node_id: &str,
         context: &AgentSessionContext,
     ) -> TalosResult<Box<dyn Send>> {
-        self.attachment.ensure_host_active()?;
-        let local = self
-            .local
-            .read()
-            .expect("Execution resource lock poisoned")
-            .clone()
-            .ok_or_else(TalosError::authorization_denied)?;
-        let resources = local(context.clone()).await?;
+        let resources = self.attachment.resolve_local(context).await?;
         self.attachment
             .resources()
             .install(node_id, context, resources)
@@ -250,7 +278,7 @@ pub(super) mod tests {
         let bindings =
             ResourceBindings::new(Arc::new(crate::turns::history::ExecutionHistory(store)));
         let expected = root.clone();
-        *bindings.local.write().unwrap() = Some(Arc::new(move |scope| {
+        bindings.set_local_resolver(move |scope| {
             assert_eq!(scope, expected);
             Box::pin(async {
                 Ok(SessionResources {
@@ -259,7 +287,7 @@ pub(super) mod tests {
                     session_owner: Some("owner".into()),
                 })
             })
-        }));
+        });
         let guard = bindings
             .bind(talos_types::LOCAL_COMPUTER_ID, &root)
             .await
@@ -288,6 +316,21 @@ pub(super) mod tests {
         ));
         drop(child_guard);
         assert!(bindings.file_resources(&child).is_err());
+        // The owner is idle, and only the persisted root can be resolved.
+        assert!(bindings
+            .attachment
+            .bind_side(&root, &foreign)
+            .await
+            .is_err());
+        let mut child = child;
+        child.workspace.root = home.path().join("resolved");
+        let side = bindings.attachment.bind_side(&root, &child).await.unwrap();
+        assert!(bindings
+            .file_resources(&child)
+            .unwrap()
+            .session_owner
+            .is_none());
+        drop(side);
         let tools = bindings.tool_executor(
             Arc::new(talos_tools::ToolRegistry::default()),
             &root,

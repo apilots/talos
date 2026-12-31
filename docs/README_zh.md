@@ -8,7 +8,7 @@
 
 - [系统架构](architecture/ARCHITECTURE_zh.md)：系统边界和整体架构
 - [运行时架构](architecture/RUNTIME_ARCHITECTURE_zh.md)：Session、Turn、Agent、Subagent 和工具执行
-- [客户端架构](architecture/CLIENT_ARCHITECTURE_zh.md)：Web、Desktop、TUI、SDK 和 Gateway 边界
+- [SDK 架构](../sdk/README.md)：Web、Desktop、TUI、SDK 和 Gateway 边界
 - [错误处理](development/DEVELOPMENT.md#error-handling)：公开错误投影和报告归属
 
 ## 参考

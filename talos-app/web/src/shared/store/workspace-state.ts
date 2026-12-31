@@ -47,6 +47,10 @@ export function restoreWorkspaces(value: unknown): Record<string, WorkspaceSnaps
       if (item.kind === "computer" && typeof item.nodeId === "string" && item.nodeId) window = { kind: "computer", nodeId: item.nodeId };
       if (item.kind === "file" && typeof item.fileId === "string" && item.fileId) window = { kind: "file", fileId: item.fileId, nodeId: typeof item.nodeId === "string" ? item.nodeId : undefined };
       if (item.kind === "artifacts" && identity[1] === "session" && item.sessionId === identity[2] && typeof item.sessionId === "string") window = { kind: "artifacts", sessionId: item.sessionId, nodeId: typeof item.nodeId === "string" ? item.nodeId : undefined };
+      if (item.kind === "sideChat" && !item.draft && identity[1] === "session" && item.sessionId === identity[2]
+        && typeof item.sessionId === "string" && typeof item.nodeId === "string" && typeof item.id === "string" && item.id) {
+        window = { kind: "sideChat", sessionId: item.sessionId, nodeId: item.nodeId, id: item.id };
+      }
       if (item.kind === "subagents" && identity[1] === "session" && item.sessionId === identity[2] && typeof item.sessionId === "string") window = { kind: "subagents", sessionId: item.sessionId };
       if (item.kind === "sessionFile" && typeof item.sessionId === "string" && item.sessionId && typeof item.path === "string" && item.path) window = { kind: "sessionFile", sessionId: item.sessionId, path: item.path };
       if (item.kind === "webpage" && typeof item.id === "string" && item.id && typeof item.url === "string"

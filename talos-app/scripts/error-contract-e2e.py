@@ -217,7 +217,7 @@ def run():
                 if mode == "desktop":
                     result = current.evaluate("""async () => {
                       const { getTalosClient } = await import('/src/shared/api/client.ts');
-                      const { TalosApiError } = await import('/@fs/""" + str(ROOT / "talos-app/ts-sdk/packages/core/src/index.ts") + """');
+                      const { TalosApiError } = await import('/@fs/""" + str(ROOT / "sdk/typescript/packages/core/src/index.ts") + """');
                       try { await getTalosClient().sessions.get({sessionId: 'missing-error-fixture'}); }
                       catch (error) { return {typed: error instanceof TalosApiError, code: error.code, message: error.message}; }
                     }""")

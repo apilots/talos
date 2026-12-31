@@ -171,6 +171,7 @@ async fn list_and_read_enforce_local_primary_scope_and_live_caller() {
         "turn",
         Some("project"),
         SessionTreeIdentity::Subagent {
+            side: None,
             parent: AgentTurnRef::new("source", "live"),
             tree_root_session_id: "source".into(),
             path: AgentPath::root().join("worker").unwrap(),

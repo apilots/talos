@@ -2,7 +2,7 @@ import type { SkillSuggestion } from "@talos/sdk-browser";
 
 const SESSION_COMMAND_IDS = ["compact", "clear", "status"] as const;
 
-export type ComposerCommandId = ComposerSessionCommandId | "model" | "goal" | "loop";
+export type ComposerCommandId = ComposerSessionCommandId | "side" | "model" | "goal" | "loop";
 export type ComposerSessionCommandId = (typeof SESSION_COMMAND_IDS)[number];
 
 export interface ComposerCommandSuggestion {

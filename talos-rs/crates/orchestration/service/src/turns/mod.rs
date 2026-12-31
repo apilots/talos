@@ -21,6 +21,7 @@ pub mod resources;
 mod retry;
 mod service;
 mod settlement;
+mod side_chat;
 mod start;
 mod swarm;
 mod timeline_writer;

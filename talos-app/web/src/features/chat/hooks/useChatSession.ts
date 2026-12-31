@@ -8,10 +8,7 @@ import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
 import { useSessionBlocks } from "./useSessionBlocks";
 import { useSessionStreaming } from "./useSessionStreaming";
 import { useSessionMessageQueue } from "./useSessionMessageQueue";
-import {
-  useActiveTurnQuery,
-  useSessionHistoryQuery,
-} from "./useChatQueries";
+import { useActiveTurnQuery, useSessionHistoryQuery } from "./useChatQueries";
 import {
   useChatSessionTimelineLifecycle,
 } from "./useChatSessionTimelineLifecycle";
@@ -33,6 +30,15 @@ const ACTIVE_TURN_NOT_FOUND_CODES = [
   AppProtocol.ErrorCode.SessionNotFound,
 ] as const satisfies readonly AppProtocol.ErrorCode[];
 
+export function useSessionDraft(sessionId: string) {
+  const scope = useProductScope();
+  const draftKey = JSON.stringify([scope, sessionId]);
+  const draft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
+  const saveDraft = useAppStore((state) => state.saveComposerDraft);
+  const setDraft = (text: string) => saveDraft(draftKey, text);
+  return { draftKey, draft, setDraft };
+}
+
 export function useChatSession(
   sessionId: string,
   serverMessageCount?: number,
@@ -40,11 +46,10 @@ export function useChatSession(
   dynamicInput = true,
 ) {
   const { t } = useTranslation("errors");
-  const scope = useProductScope();
-  const draftKey = JSON.stringify([scope, sessionId]);
-  const draft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
-  const saveDraft = useAppStore((state) => state.saveComposerDraft);
-  const setDraft = (text: string) => saveDraft(draftKey, text);
+  const { draftKey, draft, setDraft } = useSessionDraft(sessionId);
+  const clearSubmittedDraft = () => {
+    if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+  };
   const sessionAvailable = serverMessageCount !== undefined;
   const streamState = useAppStore((state) => state.streams[sessionId]);
   const sessionHistoryQuery = useSessionHistoryQuery(sessionId, sessionAvailable);
@@ -172,6 +177,8 @@ export function useChatSession(
     blocks,
     inputHistory,
     draft,
+    draftKey,
+    clearSubmittedDraft,
     setDraft,
     sendText,
     sendTurn: async (options?: SendTextOptions, promptOverride?: string) => {
@@ -206,7 +213,7 @@ export function useChatSession(
             clientRequestId: requestId,
           });
           release();
-          if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+          clearSubmittedDraft();
           return;
         } catch (error) {
           // Keep the original identity for ambiguous failures. A retry never targets a different Turn.
@@ -225,13 +232,13 @@ export function useChatSession(
         }
       } else if (running) {
         await messageQueue.add(input);
-        if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+        clearSubmittedDraft();
         return;
       }
       const request = options ? createInitialTurnRequest(sessionId, text, options) : undefined;
       return sendMutation.mutateAsync({ text, request }).then(() => {
         // A rejected admission keeps the original draft and one-shot Skill mode.
-        if (useAppStore.getState().composerDrafts[draftKey] === draft) setDraft("");
+        clearSubmittedDraft();
       });
     },
     retryStream: retryTimeline,

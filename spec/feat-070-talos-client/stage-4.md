@@ -101,7 +101,7 @@ and [CLI contract](commands.md#artifact-publication) are shared by all hosts.
   Validate metadata first and the complete single-file envelope before
   committing. Bound decoded bytes on RPC and embedded paths as well.
 - [x] Generate one [system token](authentication.md#server-and-harness-contract)
-  per Server lifetime. Extend [SDK selection](../../talos-rs/crates/gateway/sdk/src/connection.rs)
+  per Server lifetime. Extend [SDK selection](../../sdk/rust/src/connection.rs)
   for private Server publication only. Authenticate before user bootstrap
   or forwarding. Keep system actor and saved owner distinct. Use fresh
   credentials after restart. Exercise this with a controlled caller here.

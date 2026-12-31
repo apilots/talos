@@ -1,0 +1,290 @@
+//! Owner-controlled direct children. Delegated Agent tools never authorize these actions.
+use crate::{Actor, TalosService};
+use agent_protocol::{AgentCommandIdentity, AgentSessionContext};
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::{
+    AgentPath, AgentProviderKind, AgentTurnRef, AgentUserContent, IdempotentCommand, SessionKind,
+    SessionSideChatRequest, SessionTreeIdentity, SideContext,
+};
+
+use super::queue::LocalInputSource;
+
+mod progress;
+
+impl TalosService {
+    pub async fn session_side_chat(
+        &self,
+        actor: &Actor,
+        request: SessionSideChatRequest,
+    ) -> TalosResult<AgentTurnRef> {
+        if actor.user_id.trim().is_empty() {
+            return Err(TalosError::authorization_denied());
+        }
+        let service = self.clone();
+        let actor = actor.clone();
+        super::await_admission(self.turns.delivery.track_admission()?, async move {
+            service.session_side_chat_owned(&actor, request).await
+        })
+        .await
+    }
+
+    async fn session_side_chat_owned(
+        &self,
+        actor: &Actor,
+        request: SessionSideChatRequest,
+    ) -> TalosResult<AgentTurnRef> {
+        let id = &request.session_id;
+        self.access
+            .ensure_local_access(actor, talos_types::LOCAL_COMPUTER_ID)
+            .await?;
+        self.access.load_session_binding(actor, id).await?;
+        let _owner = self.turns.pin_session(id)?;
+        let _gate = self
+            .execution_gate
+            .for_key(talos_types::LOCAL_COMPUTER_ID)
+            .read_owned()
+            .await;
+        let binding = self.access.load_session_binding(actor, id).await?;
+        self.sessions.ensure_execution_supported(id).await?;
+        let root = self.sessions.resolve_settings(binding).await?;
+        if root.session_kind != SessionKind::Standard
+            || root.provider_kind != AgentProviderKind::Kernel
+            || root.bound_agent_id.is_some()
+            || root.user_id != actor.user_id
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let scope = self
+            .sessions
+            .build_agent_session_context(&root.binding())
+            .await?;
+        let store = self.turns.core.execution_store()?;
+        store.check_tree_owner(&scope, None).await?;
+        let generation = store
+            .history_generation(&scope)
+            .await?
+            .ok_or_else(no_parent)?;
+        let SessionSideChatRequest {
+            side_id,
+            model_selection,
+            user_permission_mode,
+            client_request_id,
+            input,
+            ..
+        } = request;
+        validate_side_input(&input)?;
+        validate_request_id(&client_request_id)?;
+        let key = serde_json::to_vec(&(&actor.user_id, id, &client_request_id))
+            .map_err(|e| TalosError::internal_with_source("Encode Side chat identity", e))?;
+        let hash = Sha256::digest(key);
+        let created_id =
+            uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("SHA-256 prefix"))
+                .into_uuid();
+        let child_id = side_id.clone().unwrap_or_else(|| created_id.to_string());
+        let _lock = self
+            .turns
+            .send_gates
+            .for_key(&format!("side:{child_id}"))
+            .write_owned()
+            .await;
+        let child = AgentSessionContext {
+            session_id: child_id.clone(),
+            ..scope.clone()
+        };
+        let command = AgentCommandIdentity {
+            command: IdempotentCommand::TurnSubmission,
+            idempotency_key: format!("side:{client_request_id}"),
+            request_id: client_request_id,
+            request_hash: super::tools::send::digest(&(
+                &side_id,
+                &input,
+                &model_selection,
+                user_permission_mode,
+            ))?,
+        };
+        let existing = if side_id.is_some() {
+            self.access.observed_session(actor, &child_id).await?.1
+        } else {
+            store.tree_identity(&child_id).await?
+        };
+        if side_id.is_some() || !matches!(existing, SessionTreeIdentity::Primary) {
+            check_side(&scope, &existing, generation)?;
+            if let Some(replay) = store.command_replay(&child, &command).await? {
+                return self
+                    .side_accepted(AgentTurnRef::new(child_id, replay.turn_id))
+                    .await;
+            }
+            if side_id.is_none() {
+                return Err(TalosError::new(
+                    ErrorCode::IdempotencyConflict,
+                    "Side chat already exists.",
+                ));
+            }
+            if store.active_turn_state(&child_id).await?.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "Side chat already has an active Turn.",
+                ));
+            }
+        } else if self.sessions.load_binding(&child_id).await?.is_some()
+            || store.session_scope(&child_id).await?.is_some()
+        {
+            return Err(TalosError::authorization_denied());
+        }
+        let mut initial_progress = None;
+        let mut context = self
+            .sessions
+            .agent_context(&root, child, String::new(), None)
+            .await?;
+        if side_id.is_some() {
+            let saved = store.side_context(&child_id, id).await?;
+            context.model_selection = saved.model_selection;
+            context.permission_mode = saved.permission_mode;
+            context.tree_identity = existing;
+        } else {
+            let (parent, progress) = self.turns.side_progress(&scope, generation).await?;
+            initial_progress = Some(progress);
+            let text = input
+                .content
+                .iter()
+                .find_map(|part| match part {
+                    AgentUserContent::Text { text } if !text.trim().is_empty() => Some(text.trim()),
+                    _ => None,
+                })
+                .unwrap_or(talos_types::DEFAULT_SESSION_TITLE);
+            context.tree_identity = SessionTreeIdentity::Subagent {
+                parent,
+                tree_root_session_id: id.clone(),
+                path: AgentPath::root().join(&format!("side_{}", created_id.simple()))?,
+                side: Some(SideContext {
+                    generation,
+                    title: text.chars().take(64).collect(),
+                    progress: String::new(),
+                }),
+            };
+        }
+        if model_selection.is_some()
+            || user_permission_mode.is_some()
+            || context.permission_mode.is_none()
+        {
+            let catalog = self.sessions.session_model_catalog(&root).await?;
+            if user_permission_mode.is_some_and(|mode| !catalog.permission_modes.contains(&mode)) {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Unsupported permission mode.",
+                ));
+            }
+            context.permission_mode = user_permission_mode
+                .or(context.permission_mode)
+                .or(catalog.default_permission_mode);
+            if let Some(selection) = model_selection {
+                talos_types::ModelListResponse::resolve_catalog_selection(
+                    root.provider_kind,
+                    catalog,
+                    &selection,
+                )?;
+                context.model_selection = selection;
+            }
+        }
+        let peer = self.turns.core.require_peer_id()?;
+        let binding = self.turns.core.bind_session(context, &peer)?;
+        let binder: super::QueueResourceBinder = if let Some(host) = &self.turns.attachment {
+            let host = host.clone();
+            Arc::new(move |session, _| {
+                let (host, root, child) = (host.clone(), scope.clone(), session.clone());
+                Box::pin(async move { host.bind_side(&root, &child).await })
+            })
+        } else {
+            let bind = self.turns.core.default_binder();
+            Arc::new(move |session, _| bind(session))
+        };
+        let started = self
+            .turns
+            .execution()
+            .submit_local_input(
+                &binding,
+                &binder,
+                input,
+                None,
+                LocalInputSource::Side(command, initial_progress),
+                None,
+            )
+            .await?;
+        self.side_accepted(AgentTurnRef::new(child_id, started.turn_id))
+            .await
+    }
+
+    async fn side_accepted(&self, turn: AgentTurnRef) -> TalosResult<AgentTurnRef> {
+        self.turns.delivery_binding(&turn.session_id).await?;
+        Ok(turn)
+    }
+}
+
+pub(super) fn reject_side_automation(input: &talos_types::AgentUserInput) -> TalosResult<()> {
+    // Goal and Loop registration belongs to a root Session.
+    if talos_types::explicit_automation_mode(input)?.is_some() {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Automation requires a root Session.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_side_input(input: &talos_types::AgentUserInput) -> TalosResult<()> {
+    reject_side_automation(input)?;
+    super::validate_user_input(input)?;
+    if input.content.iter().any(|part| {
+        !matches!(
+            part,
+            AgentUserContent::Text { .. }
+                | AgentUserContent::File { .. }
+                | AgentUserContent::SkillSelection { .. }
+        )
+    }) {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Unsupported Kernel input.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_request_id(id: &str) -> TalosResult<()> {
+    if id.trim().is_empty() || id.len() > 256 {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Invalid Side request ID.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_side(
+    scope: &AgentSessionContext,
+    identity: &SessionTreeIdentity,
+    current: u64,
+) -> TalosResult<()> {
+    if identity.tree_root_session_id() == Some(&scope.session_id)
+        && identity
+            .side()
+            .is_some_and(|side| side.generation == current)
+    {
+        Ok(())
+    } else {
+        Err(TalosError::authorization_denied())
+    }
+}
+
+fn no_parent() -> TalosError {
+    TalosError::new(
+        ErrorCode::Conflict,
+        "Side chat requires a current main Session Turn.",
+    )
+}
+
+#[cfg(test)]
+#[path = "side_chat_tests.rs"]
+mod tests;

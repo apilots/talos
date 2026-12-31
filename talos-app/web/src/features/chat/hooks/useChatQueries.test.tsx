@@ -10,7 +10,7 @@ import { connectionScope } from "@/shared/store/connection-scope";
 import { useAppStore } from "@/shared/store/app-store";
 import { chatKeys, useDeleteProjectMutation, useDeleteSessionMutation, useProjectsQuery, useSessionActions, useUpdateSessionModelMutation } from "./useChatQueries";
 
-const storeMocks = vi.hoisted(() => ({ resetStream: vi.fn() }));
+const storeMocks = vi.hoisted(() => ({ resetStream: vi.fn(), closeSideChats: vi.fn() }));
 const apiMocks = vi.hoisted(() => ({
   clearSession: vi.fn<typeof import("../api")["clearSession"]>(),
   compactSession: vi.fn<typeof import("../api")["compactSession"]>(),
@@ -33,7 +33,7 @@ vi.mock("../api", async (importOriginal) => ({
 vi.mock("@/shared/store/app-store", () => ({
   useAppStore: Object.assign((selector: (state: Record<string, unknown>) => unknown) =>
     selector({ connection: { authToken: "token", userId: "user-1" }, selectedComputers: {} }),
-    { getState: () => ({ resetStream: storeMocks.resetStream }) }),
+    { getState: () => ({ ...storeMocks, workspaceSnapshots: {} }) }),
 }));
 
 function createQueryHarness() {
@@ -310,10 +310,11 @@ it("clears canonical history and restarts observation before exposing an empty S
   const scope = useAppStore(state => connectionScope(state.connection));
   const historyKey = chatKeys.sessionHistory(scope, "session-1");
   queryClient.setQueryData(historyKey, { data: ["old"], nextCursor: "old", lastStableEventId: "ev_20" });
-  apiMocks.clearSession.mockResolvedValue({ id: "session-1", messageCount: 0 } as SessionInfo);
+  apiMocks.clearSession.mockResolvedValue({ id: "session-1", nodeId: "local", messageCount: 0 } as SessionInfo);
   const { result } = renderHook(() => useSessionActions("session-1", restart), { wrapper });
   await act(() => result.current.clear.mutateAsync());
   expect(queryClient.getQueryData(historyKey)).toEqual({ data: [], nextCursor: null, lastStableEventId: null });
   expect(restart).toHaveBeenCalledOnce();
+  expect(storeMocks.closeSideChats).toHaveBeenCalledWith(JSON.stringify([scope, "session", "session-1"]), "local");
   expect(storeMocks.resetStream).toHaveBeenCalledWith("session-1", { clearIdentities: true, historyGeneration: 1 });
 });

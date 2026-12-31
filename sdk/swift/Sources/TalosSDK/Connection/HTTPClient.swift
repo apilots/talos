@@ -11,6 +11,7 @@ public struct HTTPClient: Sendable {
     private let actor: Actor?
     var desktopAccessToken: String? { actor?.token }
     let nodeID: String?
+    private let allowLoopbackHTTP: Bool
     var detailedErrors = false
     var externalModelCatalog = false
     var directEndpoint = false
@@ -25,7 +26,8 @@ public struct HTTPClient: Sendable {
         self.init(origin: origin, configuration: configuration, delegate: RejectRedirects())
     }
 
-    init(origin: URL, configuration: URLSessionConfiguration, delegate: any URLSessionTaskDelegate) {
+    init(origin: URL, configuration: URLSessionConfiguration, delegate: any URLSessionTaskDelegate,
+         allowLoopbackHTTP: Bool = false) {
         self.origin = origin
         let options = configuration.copy() as? URLSessionConfiguration ?? .ephemeral
         options.httpCookieStorage = nil
@@ -36,17 +38,53 @@ public struct HTTPClient: Sendable {
         transport = SessionTransport(options, delegate: delegate)
         actor = nil
         nodeID = nil
+        self.allowLoopbackHTTP = allowLoopbackHTTP
     }
 
-    private init(root: HTTPClient, actor: Actor, nodeID: String?) {
+    /// Loopback-only HTTP initializer for the package's S3 conformance runner.
+    package init(loopbackHTTPOrigin: URL, configuration: URLSessionConfiguration = .ephemeral) throws {
+        guard loopbackHTTPOrigin.scheme == "http", loopbackHTTPOrigin.host == "127.0.0.1",
+              loopbackHTTPOrigin.port != nil else {
+            throw ServiceError.invalidRequest
+        }
+        self.init(origin: loopbackHTTPOrigin, configuration: configuration, delegate: RejectRedirects(),
+                  allowLoopbackHTTP: true)
+    }
+
+    private init(root: HTTPClient, actor: Actor?, nodeID: String?) {
         origin = root.origin
         transport = root.transport
         self.actor = actor
         self.nodeID = nodeID
+        self.allowLoopbackHTTP = root.allowLoopbackHTTP
     }
 
     func scoped(token: String, userID: String, nodeID: String? = nil) -> HTTPClient {
         HTTPClient(root: self, actor: Actor(token: token, userID: userID), nodeID: nodeID)
+    }
+
+    func anonymousScope() -> HTTPClient {
+        var client = HTTPClient(root: self, actor: nil, nodeID: nil)
+        client.detailedErrors = detailedErrors
+        return client
+    }
+
+    func accountScope() throws -> HTTPClient {
+        guard let actor else { throw ServiceError.unauthorized }
+        var account = scoped(token: actor.token, userID: actor.userID)
+        account.detailedErrors = detailedErrors
+        return account
+    }
+
+    private func cancelEventStreams() async {
+        guard let actor else { return }
+        for task in await session.allTasks {
+            guard let original = task.originalRequest,
+                  original.value(forHTTPHeaderField: "Accept") == "text/event-stream",
+                  original.value(forHTTPHeaderField: "Authorization") == "Bearer \(actor.token)"
+            else { continue }
+            task.cancel()
+        }
     }
 
     func request(_ route: GatewayRoute, query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
@@ -56,8 +94,9 @@ public struct HTTPClient: Sendable {
         switch route.mode {
         case .none: guard body == nil, query.isEmpty else { throw ServiceError.invalidRequest }
         case .query, .queryRest: guard body == nil else { throw ServiceError.invalidRequest }
-        case .json, .jsonRest: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
+        case .json, .jsonRest, .rpcDispatch: guard body != nil, query.isEmpty else { throw ServiceError.invalidRequest }
         }
+        if route.path == GatewayRoute.authLogout.path { await cancelEventStreams() }
         return try await request(route.verb, route.path, query: query, body: body)
     }
 
@@ -140,7 +179,8 @@ public struct HTTPClient: Sendable {
         _ method: String, _ path: String, _ query: [URLQueryItem], _ body: Data?, _ headers: [String: String]
     ) throws -> URLRequest {
         guard var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false),
-              parts.scheme == "https", parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
+              (parts.scheme == "https" || (allowLoopbackHTTP && parts.scheme == "http" && parts.host == "127.0.0.1")),
+              parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil, parts.path == "" || parts.path == "/",
               let route = URLComponents(string: path), route.scheme == nil, route.host == nil,
               route.query == nil, route.fragment == nil, path.hasPrefix("/"), !path.hasPrefix("//"),

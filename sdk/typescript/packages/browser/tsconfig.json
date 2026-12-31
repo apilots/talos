@@ -1,0 +1,7 @@
+{
+  "extends": "../../../../talos-app/tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "include": ["src"]
+}

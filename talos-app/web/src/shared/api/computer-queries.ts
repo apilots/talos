@@ -21,8 +21,19 @@ function cachedSessionComputer(queries: QueryClient, scope: string, sessionId: s
   return computers.size === 1 ? [...computers][0] : undefined;
 }
 
+/** Freeze the addressed Computer before any transport or identity lookup. */
+export function productComputer(
+  queries: QueryClient,
+  scope: string,
+  { sessionId, nodeId }: { sessionId?: string | null; nodeId?: string | null },
+  selected?: string,
+): string | undefined {
+  if (!sessionId) return nodeId ?? selected;
+  return sessionRouteComputer(sessionId) ?? nodeId ?? cachedSessionComputer(queries, scope, sessionId) ?? selected;
+}
+
 export function sessionComputer(queries: QueryClient, scope: string, sessionId: string): string | undefined {
-  return sessionRouteComputer(sessionId) ?? cachedSessionComputer(queries, scope, sessionId);
+  return productComputer(queries, scope, { sessionId });
 }
 
 /** Display metadata remains in the original actor and product-scoped query cache. */

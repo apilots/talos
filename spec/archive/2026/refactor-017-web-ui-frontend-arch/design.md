@@ -870,7 +870,7 @@ test('no_permission 状态展示权限提示和 Settings 跳转按钮', () => {
 Web UI 的 `shared/api` 和 `shared/sse` 层**不自行实现** HTTP 客户端和 SSE 原语，
 而是依赖 `@talos/sdk-browser`（位于 `talos-app/ts-sdk/packages/browser/`）。
 
-当前 SDK 分层见 [Client architecture](../../../../docs/architecture/CLIENT_ARCHITECTURE.md#typescript-sdk)。
+当前 SDK 分层见 [SDK architecture](../../../../sdk/README.md#typescript-sdk)。
 
 ### 13.1 为什么 Web UI 不自己实现
 

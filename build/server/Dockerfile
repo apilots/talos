@@ -11,6 +11,7 @@ WORKDIR /workspace/talos
 RUN corepack enable && corepack prepare pnpm@9.14.4 --activate
 
 COPY talos/talos-app ./talos-app
+COPY talos/sdk/typescript ./sdk/typescript
 RUN pnpm --dir talos-app install --frozen-lockfile
 RUN pnpm --dir talos-app --filter talos-web build
 
@@ -26,6 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 COPY talos/talos-rs ./talos/talos-rs
+COPY talos/sdk/rust ./talos/sdk/rust
 COPY talos/conf/migrations ./talos/conf/migrations
 COPY talos/deploy/docker/talos-server/chromium-seccomp.json ./talos/deploy/docker/talos-server/chromium-seccomp.json
 

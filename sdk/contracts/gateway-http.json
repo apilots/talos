@@ -130,56 +130,56 @@
     "verb": "GET",
     "path": "/v1/computers/local",
     "mode": "none",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/list",
     "verb": "GET",
     "path": "/v1/computers",
     "mode": "query",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/read",
     "verb": "GET",
     "path": "/v1/computers/{nodeId}",
     "mode": "none",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/create",
     "verb": "POST",
     "path": "/v1/computers",
     "mode": "json",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/rename",
     "verb": "PATCH",
     "path": "/v1/computers/{nodeId}/name",
     "mode": "json",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/delete",
     "verb": "DELETE",
     "path": "/v1/computers/{nodeId}",
     "mode": "none",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/setStatus",
     "verb": "PUT",
     "path": "/v1/computers/{nodeId}/status",
     "mode": "json",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "computer/rotateCredential",
     "verb": "POST",
     "path": "/v1/computers/{nodeId}/credential",
     "mode": "json",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "profile/read",
@@ -298,6 +298,13 @@
     "verb": "POST",
     "path": "/v1/sessions/{sessionId}/rebuild-view",
     "mode": "none",
+    "scope": "none"
+  },
+  {
+    "wire": "session/sideChat",
+    "verb": "POST",
+    "path": "/v1/sessions/{sessionId}/side-chat",
+    "mode": "json",
     "scope": "none"
   },
   {
@@ -704,14 +711,14 @@
     "verb": "POST",
     "path": "/v1/auth/logout",
     "mode": "none",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "user/current",
     "verb": "GET",
     "path": "/v1/user",
     "mode": "none",
-    "scope": "none"
+    "scope": "root"
   },
   {
     "wire": "memory/entry/list",

@@ -5,9 +5,10 @@ import { selectionClasses } from "@/shared/ui/controlStyles";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type KeyboardEvent, type CSSProperties } from "react";
 import "./RightWorkspace.css";
 import { ArtifactCollection, FileDetails } from "@/features/artifacts";
+import { SideChatPanel } from "./SideChatPanel";
 import { SubagentsPanel } from "./SubagentsPanel";
 import { SwarmPanel } from "./SwarmPanel";
-import { Bot, FileText, Layers, Globe2, Monitor, Network, X } from "lucide-react";
+import { MessageCircle, Bot, FileText, Layers, Globe2, Monitor, Network, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ComputerDesktop, useComputer, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
@@ -26,7 +27,7 @@ type TabProps = {
 };
 function WindowTab({ name, kind, selected, selectedRef, id, onSelect, onClose, onKeyDown }: TabProps & { name: string; kind: WorkspaceWindow["kind"] }) {
   const { t } = useTranslation("common");
-  const Icon = kind === "artifacts" ? Layers : kind === "fileDetails" ? FileText : kind === "subagents" ? Bot : kind === "swarm" ? Network : kind === "computer" ? Monitor : (kind === "file" || kind === "sessionFile") ? FileText : Globe2;
+  const Icon = kind === "sideChat" ? MessageCircle : kind === "artifacts" ? Layers : kind === "fileDetails" ? FileText : kind === "subagents" ? Bot : kind === "swarm" ? Network : kind === "computer" ? Monitor : (kind === "file" || kind === "sessionFile") ? FileText : Globe2;
   return <div className={cn("flex min-w-0 max-w-64 shrink-0 items-center rounded-lg border", selected ? `${selectionClasses.selected} ${selectionClasses.border}` : `border-transparent ${selectionClasses.idle}`)}>
     <button ref={selected ? selectedRef : undefined} id={id} role="tab" type="button" aria-selected={selected} tabIndex={selected ? 0 : -1} aria-controls={`${id}-panel`} onKeyDown={onKeyDown} onClick={onSelect} title={name} className="flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand">
       <Icon aria-hidden="true" size={13} className="shrink-0" /><span className="truncate">{name}</span>
@@ -47,6 +48,7 @@ function WorkspaceTab({ window, scope, sessionId, ...props }: TabProps & { windo
   switch (window.kind) {
     case "artifacts": return <WindowTab {...props} kind="artifacts" name={t("files:pageLabel")} />;
     case "fileDetails": return <WindowTab {...props} kind="fileDetails" name={t("files:details")} />;
+    case "sideChat": return <WindowTab {...props} kind="sideChat" name={window.title || t("chat:sideChat.title")} />;
     case "subagents": return <WindowTab {...props} kind="subagents" name="Subagents" />;
     case "swarm": return <WindowTab {...props} kind="swarm" name="Swarm" />;
     case "browser": return <WindowTab {...props} kind="browser" name={window.title} />;
@@ -223,7 +225,9 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
         const activeWindow=context.key === ownerKey && key===active;
         const selected=visible && activeWindow;
         return <div key={`${context.key}:${key}`} id={activeWindow ? `${tabId(key)}-panel` : undefined} role="tabpanel" aria-labelledby={activeWindow ? tabId(key) : undefined} hidden={!activeWindow} inert={!selected} className="h-full min-h-0">
-          {window.kind === "subagents" ? context.key === ownerKey && context.sessionId === window.sessionId
+          {window.kind === "sideChat" ? context.key === ownerKey && context.sessionId === window.sessionId
+            ? <SideChatPanel window={window} visible={selected} /> : null
+            : window.kind === "subagents" ? context.key === ownerKey && context.sessionId === window.sessionId
             ? <SubagentsPanel key={window.listRevision ?? 0} sessionId={window.sessionId} visible={selected} /> : null
             : window.kind === "artifacts" ? context.key === ownerKey && context.sessionId === window.sessionId
             ? <ArtifactCollection compact active={selected} sessionId={window.sessionId} nodeId={window.nodeId} /> : null

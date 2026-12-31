@@ -4,6 +4,7 @@ use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentRunCh
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentTurnFailed, AgentTurnRef, AgentTurnStarted,
 };
+use talos_store::ChildFilter::Delegated;
 fn event(id: &str, sequence: u64, payload: AgentEventPayload) -> AgentEvent {
     AgentEvent {
         identity: AgentTurnRef::new(id, "turn-1"),
@@ -55,6 +56,7 @@ async fn admit(
 }
 fn child(parent: &str, path: &str) -> SessionTreeIdentity {
     SessionTreeIdentity::Subagent {
+        side: None,
         tree_root_session_id: "root".into(),
         parent: talos_types::AgentTurnRef::new(parent, "turn-1"),
         path: path.parse().unwrap(),
@@ -237,7 +239,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         .await
         .is_err());
     assert!(store
-        .child_sessions(&root, "root", None, None)
+        .child_sessions(&root, "root", None, None, Delegated)
         .await
         .unwrap()
         .is_empty());
@@ -272,10 +274,12 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         &store,
         &root,
         talos_types::SessionSubagentsRequest {
+            sides: None,
             session_id: "root".into(),
             cursor: None,
             limit: Some(1),
         },
+        Delegated,
     )
     .await
     .unwrap();
@@ -284,7 +288,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
     let mut wrong = root.clone();
     wrong.workspace.user_id = "mallory".into();
     assert!(store
-        .child_sessions(&wrong, "root", None, None)
+        .child_sessions(&wrong, "root", None, None, Delegated)
         .await
         .is_err());
     assert!(store
@@ -324,7 +328,7 @@ async fn migration_is_atomic_and_preserves_children_without_turns() {
         .is_err());
     assert_eq!(
         store
-            .child_sessions(&root, "root", None, None)
+            .child_sessions(&root, "root", None, None, Delegated)
             .await
             .unwrap()
             .len(),

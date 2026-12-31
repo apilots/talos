@@ -51,7 +51,7 @@ extension HTTPClient {
     private static func listQuery(_ params: [String: GatewayValue], files: Bool) throws -> [URLQueryItem] {
         var query: [URLQueryItem] = []
         let fields = files ? ["sessionId", "attachmentsOnly", "cursor", "limit"]
-            : ["sessionId", "projectId", "withoutProject", "cursor", "limit"]
+            : ["sessionId", "fileId", "projectId", "withoutProject", "cursor", "limit"]
         let filters = params.filter { $0.value != .null }
         guard Set(filters.keys).isSubset(of: fields + (files ? ["scope", "tags"] : [])) else {
             throw ServiceError.invalidRequest

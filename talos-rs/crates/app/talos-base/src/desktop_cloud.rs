@@ -1,24 +1,21 @@
 //! Connect native desktop media and forward ordinary remote jobs to their Server.
 use std::time::Duration;
 
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Url};
 use serde_json::Value;
-use talos_app_protocol::requests::ClientRequest;
+use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_config::ConnectionsConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::Actor;
-use talos_types::{ApiResponse, UserCurrentResponse};
+use talos_types::ApiResponse;
 
 use super::application_host::ApplicationHost;
 
 pub(super) const SERVER_TICKET: &str = "server:";
 
 pub(super) struct CloudCall {
-    method: Method,
-    path: &'static str,
-    body: Option<Value>,
-    computer_id: Option<String>,
-    file_transfer: bool,
+    computer_id: String,
+    params: ClientRequestParams,
 }
 
 impl CloudCall {
@@ -45,20 +42,9 @@ impl CloudCall {
                 "Sign in before accessing a remote Computer.",
             ));
         }
-        let mut params = request.params.clone();
-        params.bind_computer_target(computer)?;
-        let (path, body) = match &params {
-            talos_app_protocol::requests::ClientRequestParams::DesktopOpen(request) => {
-                ("/v1/desktop/open", value(request)?)
-            }
-            params => ("/v1/app/request", value(params)?),
-        };
         Ok(Some(Self {
-            method: Method::POST,
-            path,
-            body: Some(body),
-            computer_id: Some(computer.into()),
-            file_transfer: request.params.is_file_transfer(),
+            computer_id: computer.into(),
+            params: request.params.clone(),
         }))
     }
 }
@@ -87,7 +73,6 @@ impl talos_gateway_http::ProductRequestRouter for PersonalComputerRouter {
         request: axum::extract::Request,
     ) -> talos_gateway_http::ProductRouteFuture<'a> {
         use axum::{extract::FromRequest, response::IntoResponse, Json};
-        use talos_app_protocol::requests::ClientRequestParams;
         use talos_gateway_http::ProductRoute;
 
         Box::pin(async move {
@@ -126,22 +111,8 @@ pub(super) struct DesktopCloud {
 
 impl DesktopCloud {
     pub fn new(config: &ConnectionsConfig) -> TalosResult<Self> {
-        let origin = Url::parse(&config.base_url).map_err(|_| invalid_origin())?;
-        let host = origin.host_str().ok_or_else(invalid_origin)?;
-        let loopback = host == "localhost"
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|address| address.is_loopback());
-        if (origin.scheme() != "https" && !(origin.scheme() == "http" && loopback))
-            || origin.path() != "/"
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-            || !origin.username().is_empty()
-            || origin.password().is_some()
-        {
-            return Err(invalid_origin());
-        }
+        let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)
+            .map_err(|_| invalid_origin())?;
         let mut client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(60));
@@ -161,79 +132,16 @@ impl DesktopCloud {
     }
 
     pub async fn send(&self, actor: &Actor, call: CloudCall) -> TalosResult<Value> {
-        let token = actor.access_token.as_deref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Sign in to manage a cloud Computer.",
-            )
-        })?;
-        match self.request(token, &call).await {
-            Err(error) if error.is_code(ErrorCode::Unauthenticated) => {
-                // A fresh Server admits this Desktop's Cloud token through the
-                // same explicit bootstrap route used by Web. An auth rejection
-                // precedes all effects of the management methods above.
-                let identity: UserCurrentResponse = self
-                    .request(
-                        token,
-                        &CloudCall {
-                            method: Method::GET,
-                            path: "/v1/user",
-                            body: None,
-                            computer_id: None,
-                            file_transfer: false,
-                        },
-                    )
-                    .await?;
-                if identity.user.user_id != actor.user_id {
-                    return Err(TalosError::authorization_denied());
-                }
-                self.request(token, &call).await
-            }
-            result => result,
-        }
+        talos_sdk::app_server::forward_computer_request(
+            &self.client,
+            &self.origin,
+            actor,
+            &call.computer_id,
+            call.params,
+            Duration::from_secs(60),
+        )
+        .await
     }
-
-    async fn request<T: serde::de::DeserializeOwned>(
-        &self,
-        token: &str,
-        call: &CloudCall,
-    ) -> TalosResult<T> {
-        let url = self.origin.join(call.path).map_err(|_| invalid_origin())?;
-        let mut request = self
-            .client
-            .request(call.method.clone(), url)
-            .timeout(Duration::from_secs(60))
-            .bearer_auth(token);
-        if call.file_transfer {
-            request = request.header("x-talos-file-transfer", "true");
-        }
-        if let Some(computer) = &call.computer_id {
-            request = request.header("x-talos-computer", computer);
-        }
-        if let Some(body) = &call.body {
-            request = request.json(body);
-        }
-        let response = request.send().await.map_err(request_error)?;
-        let status = response.status();
-        match response
-            .json::<ApiResponse<T>>()
-            .await
-            .map_err(request_error)?
-        {
-            ApiResponse::Error { error } => Err(error.into()),
-            ApiResponse::Success { data } if status.is_success() => Ok(data),
-            ApiResponse::Success { .. } => Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "The Computer Server returned an invalid response.",
-            )),
-        }
-    }
-}
-
-fn value(request: &impl serde::Serialize) -> TalosResult<Value> {
-    serde_json::to_value(request).map_err(|error| {
-        TalosError::internal_with_source("Could not encode the Computer management request.", error)
-    })
 }
 
 fn invalid_origin() -> TalosError {

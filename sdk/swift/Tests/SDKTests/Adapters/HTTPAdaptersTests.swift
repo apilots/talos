@@ -30,6 +30,14 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sample")
             echo = ["projects": []]
         }
+        if parts.percentEncodedPath == "/v1/app/request",
+           let body = echo["body"] as? [String: Any], body["method"] as? String == "config/delete" {
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer example")
+            #expect(request.value(forHTTPHeaderField: "x-talos-computer") == "mac")
+            #expect(body["params"] as? [String: String] == ["nodeId": "mac", "path": "webSearch"])
+            echo = ["success": true]
+        }
         if parts.percentEncodedPath == "/v1/llm" {
             #expect(parts.percentEncodedQuery == "nodeId=mac")
             if request.httpMethod == "PUT" {
@@ -94,6 +102,8 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
     #expect(put["route"] == .string("PUT /v1/config"))
     #expect(put["body"] == config)
     #expect(put["query"] == .string("nodeId=mac"))
+    let deleted = try await client.api.configDelete(.init(path: "webSearch"))
+    #expect(deleted.success)
     guard case .llm(let read, _, _, _) = try await client.getLLM(),
           case .llm(let saved, _, _, _) = try await client.updateLLM(.init(model: "sample")) else {
         Issue.record("Unexpected LLM response")
@@ -103,15 +113,20 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
     #expect(saved.model == "PUT")
 }
 
-@Test func anonymousLoginAndUnsupportedHTTPMethods() async throws {
+@Test func anonymousLoginAndUnsupportedSpecialOperations() async throws {
     let http = EchoRoute.http()
+    let callback = try http.mcpOAuthCallbackURL(state: "s+1", result: .code("ok&done"))
+    #expect(callback.path == "/v1/mcp/oauth/callback")
+    #expect(callback.query == "state=s%2B1&code=ok%26done")
     let login = try await http.specialOperation("auth/login/start", params: [
         "client_kind": .string("web"), "client_name": .string("Swift")
     ])
     #expect(login["route"] == .string("POST /v1/auth/login/start"))
     #expect(login["authorized"] == .bool(false))
     let fields: [String: GatewayValue] = ["login_id": .string("a+b")]
-    let status = try await http.specialOperation("auth/login/status", params: fields)
+    let selected = GatewayClient(http: http, token: "example", userID: "owner", nodeID: "mac")
+    let status = try await selected.api.transport.call("auth/login/status", params: .object(fields))
+    #expect(status["authorized"] == .bool(false))
     #expect(status["query"] == .string("login_id=a%2Bb"))
     let cancel = try await http.specialOperation("auth/login/cancel", params: fields)
     #expect(cancel["body"] == .object(fields))

@@ -171,6 +171,9 @@ extension GatewayAPI {
     public func swarmDecide(_ request: Wire.SwarmDecideRequest) async throws -> Wire.SwarmTaskSnapshot {
         try await transport.call("swarm/decide", params: try GatewayValue.encode(request)).decode(Wire.SwarmTaskSnapshot.self)
     }
+    public func sessionSideChat(_ request: Wire.SessionSideChatRequest) async throws -> Wire.AgentTurnRef {
+        try await transport.call("session/sideChat", params: try GatewayValue.encode(request)).decode(Wire.AgentTurnRef.self)
+    }
     public func sessionSubagents(_ request: Wire.SessionSubagentsRequest) async throws -> Wire.SessionSubagentsResponse {
         try await transport.call("session/subagents", params: try GatewayValue.encode(request)).decode(Wire.SessionSubagentsResponse.self)
     }

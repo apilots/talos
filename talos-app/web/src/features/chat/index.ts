@@ -5,11 +5,13 @@ export { useSessionHistoryQuery } from "./hooks/useSessionHistoryQuery";
 export { recheckHandoff } from "./session-history-pages";
 export { primaryProgress } from "./primary-progress";
 export {
+  cancelActiveTurn,
   createInitialTurnRequest,
   generateSessionId,
   isSessionNotFound,
   startTimelineTurn,
 } from "./api";
+export { buildSessionInputHistory } from "./session-input-history";
 export { ChatComposer } from "./components/ChatComposer";
 export type { ChatComposerProps } from "./components/ChatComposer.types";
 export {
@@ -31,7 +33,7 @@ export {
 } from "./model-selection";
 export { SidebarContainer } from "./components/SidebarContainer";
 export { sessionReadErrorMessage } from "./session-read";
-export { useChatSession } from "./hooks/useChatSession";
+export { useChatSession, useSessionDraft } from "./hooks/useChatSession";
 export { useConfiguredSessionModelSelection } from "./hooks/useConfiguredSessionModelSelection";
 export {
   chatKeys,
@@ -41,6 +43,7 @@ export {
   useProjectsQuery,
   useProjectsView,
   useSessionActions,
+  useActiveTurnQuery,
   useSessionQuery,
   useUpdateSessionModelMutation,
   useUpdateSessionPermissionModeMutation,
@@ -52,4 +55,7 @@ export { restoreComposerRequest } from "./composer-request";
 
 export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useComposerGitPlacement";
 
+export { useSessionMessageQueue } from "./hooks/useSessionMessageQueue";
+export { buildQueuedInput } from "./session-input";
+export { useSideChats, useSideQuestion, sideChatWindow } from "./hooks/useSideChats";
 export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

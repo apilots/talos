@@ -9,6 +9,7 @@ import { getTalosClient } from "@/shared/api/client";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
+  sideChatWindow, useSideChats, useSideQuestion,
   agentModelSelection,
   modelInfoForRef,
   modelPickerOptions,
@@ -124,7 +125,23 @@ export function useChatSessionComposer({
   const checkingSwarm = useCheckingSwarm();
   const draftRef = useRef(chat.draft);
   draftRef.current = chat.draft;
+  const sideNode = session?.nodeId ?? "";
+  const sideRoot = session?.sessionKind === "standard" && !agentConversation && !session.boundAgentId
+    && session.providerKind === "kernel";
+  const hasParent = sideRoot && observeSession && Boolean(chat.activeTurnId || chat.sessionHistoryQuery.data?.data.length);
+  const sideChats = useSideChats(sessionId, sideNode, hasParent);
+  const canSide = hasParent && sideChats.isSuccess;
+  const askSide = useSideQuestion(sessionId, sideNode, undefined, chat.draftKey);
   const props: ChatComposerProps = {
+    // A private command must never fall through to the main composer during a reset.
+    checkingSide: sideRoot && !canSide,
+    onSide: canSide ? async question => {
+      if (ownerRef.current !== owner) return;
+      const turn = question ? await askSide(question) : undefined;
+      chat.clearSubmittedDraft();
+      if (ownerRef.current !== owner) return;
+      openWindow(sideChatWindow(sessionId, sideNode, turn && { sessionId: turn.sessionId, title: question.slice(0, 64) }));
+    } : undefined,
     checkingSwarm,
     onSwarm: canSwarm ? async objective => {
       if (ownerRef.current !== owner) return;

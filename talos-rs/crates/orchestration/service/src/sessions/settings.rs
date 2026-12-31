@@ -23,6 +23,27 @@ pub(super) fn settings(record: &SessionRecord) -> TalosResult<SessionSettings> {
 }
 
 impl SessionService {
+    pub(crate) async fn session_model_catalog(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<talos_types::ModelListResponse> {
+        let params = agent_protocol::ModelListParams {
+            provider_kind: record
+                .bound_agent_id
+                .is_none()
+                .then_some(record.provider_kind),
+            agent_id: record.bound_agent_id.clone(),
+            refresh: false,
+        };
+        self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
+            .await?
+            .list_models(
+                Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
+                params,
+            )
+            .await
+    }
+
     pub(crate) async fn load_binding(&self, id: &str) -> TalosResult<Option<SessionBinding>> {
         self.session_store.get_session_record(id).await
     }

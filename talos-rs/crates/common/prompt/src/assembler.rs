@@ -86,9 +86,12 @@ fn build_communication_policy_payload() -> String {
 }
 
 fn build_requested_tool_preference_hint_payload(builder: &PromptBuilder<'_>) -> Option<String> {
-    let user_input = builder.user_input.as_deref()?.to_ascii_lowercase();
     let tool_registry = builder.tool_registry?;
     let selection_request = builder.tool_selection_request();
+    let user_input = selection_request
+        .user_input
+        .as_deref()?
+        .to_ascii_lowercase();
     let mut requested_tools = tool_registry
         .prompt_tools(&selection_request)
         .active

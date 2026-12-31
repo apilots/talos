@@ -47,7 +47,10 @@ impl SessionService {
             .worktree(
                 Self::environment_context(&namespace, Some(record.workspace_id.clone())),
                 WorktreeRequest {
-                    session_id: record.id.clone(),
+                    session_id: match (&command, &record.tree_root_session_id) {
+                        (WorktreeCommand::Read, Some(root)) => root.clone(),
+                        _ => record.id.clone(),
+                    },
                     operation_id,
                     turn_text: input
                         .map(agent_protocol::placement_text_blocks)

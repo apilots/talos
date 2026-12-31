@@ -616,6 +616,7 @@ async fn worktree_removal_retries_after_a_persisted_child_turn() {
         .unwrap();
     context.session.session_id = "busy-child".into();
     context.tree_identity = talos_types::SessionTreeIdentity::Subagent {
+        side: None,
         parent: AgentTurnRef::new(SID, "parent-turn"),
         tree_root_session_id: SID.into(),
         path: "/root/child".parse().unwrap(),

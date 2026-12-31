@@ -1075,11 +1075,13 @@ extension GatewaySchema {
     }
     public struct SessionSubagent: Codable, Sendable {
         public var modelSelection: ModelSelection
+        public var side: GatewayField<SideChatInfo>
         public var status: SessionSubagentStatus
         public var statusAt: Int64
         public var subagent: SubagentRef
-        public init(modelSelection: ModelSelection, status: SessionSubagentStatus, statusAt: Int64, subagent: SubagentRef) {
+        public init(modelSelection: ModelSelection, side: GatewayField<SideChatInfo> = .absent, status: SessionSubagentStatus, statusAt: Int64, subagent: SubagentRef) {
             self.modelSelection = modelSelection
+            self.side = side
             self.status = status
             self.statusAt = statusAt
             self.subagent = subagent

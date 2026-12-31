@@ -293,6 +293,16 @@ impl ToolSelection {
         &self.always_loaded
     }
 
+    pub fn retain_mut(&mut self, mut keep: impl FnMut(&mut RegisteredToolSpec) -> bool) {
+        self.active.retain_mut(&mut keep);
+        self.deferred.retain_mut(&mut keep);
+        self.always_loaded.retain_mut(&mut keep);
+        if self.deferred.is_empty() {
+            self.active
+                .retain(|spec| spec.definition.name != "ToolSearch");
+        }
+    }
+
     pub fn model_definitions(&self) -> Vec<ToolDefinition> {
         self.active
             .iter()

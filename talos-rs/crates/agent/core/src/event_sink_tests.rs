@@ -66,6 +66,45 @@ async fn pipeline_separates_admission_from_provider_progress() {
 }
 
 #[tokio::test]
+async fn a_concurrent_publisher_cannot_split_a_backpressured_batch() {
+    let (pipeline, sink, mut progress) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session-1", "turn-1"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let message = sink.start_message(AgentMessageRole::Agent).await.unwrap();
+    let block = sink
+        .start_block(
+            &message,
+            AgentMessageBlockContent::Reasoning(talos_agent_api::AgentReasoning {
+                text: String::new(),
+            }),
+        )
+        .await
+        .unwrap();
+    // Leave the two start events queued and force both publishers to wait for space.
+    let sender = pipeline.inner.state.lock().await.event_tx.clone();
+    let _occupied = sender.reserve_many(progress.capacity()).await.unwrap();
+    let other = sink.clone();
+    let (batch, metrics, sequences) = tokio::join!(
+        biased;
+        sink.append_text_deltas(&block, vec!["a".into(), "b".into()]),
+        other.update_metrics(AgentRunMetrics::default()),
+        async {
+            let mut sequences = Vec::new();
+            for _ in 0..5 {
+                sequences.push(progress.recv().await.unwrap().sequence);
+            }
+            sequences
+        }
+    );
+    batch.unwrap();
+    metrics.unwrap();
+    assert_eq!(sequences, [2, 3, 4, 5, 6]);
+}
+
+#[tokio::test]
 async fn provider_sink_cannot_create_user_lifecycle() {
     let (pipeline, sink, _progress) =
         AgentEventPipeline::fresh(AgentTurnRef::new("session-1", "turn-1"));
