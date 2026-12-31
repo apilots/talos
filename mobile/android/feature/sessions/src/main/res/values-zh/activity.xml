@@ -1,0 +1,7 @@
+<resources>
+    <string name="chat_children">子代理</string>
+    <string name="chat_queued">排队中 · %1$d</string>
+    <string name="chat_queue_hint">排队发送下一条消息…</string>
+    <string name="chat_steer_hint">引导当前对话…</string>
+    <string name="activity_failed">暂时无法确认任务状态，请刷新后再操作。</string>
+</resources>

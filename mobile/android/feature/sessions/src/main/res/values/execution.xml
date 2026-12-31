@@ -1,0 +1,51 @@
+<resources>
+    <string name="execution_running">Working</string>
+    <string name="execution_elapsed">Elapsed</string>
+    <string name="execution_done">Worked</string>
+    <string name="execution_failed">Execution failed</string>
+    <string name="execution_interrupted">Interrupted</string>
+    <string name="execution_stopped">Stopped</string>
+    <string name="execution_thinking">Thinking</string>
+    <string name="execution_thought">Thought</string>
+    <string name="execution_summary">Execution summary</string>
+    <string name="execution_copy_code">Copy code</string>
+    <string name="execution_copy_reply">Copy answer</string>
+    <string name="execution_copied">Copied</string>
+    <string name="execution_expanded">Expanded</string>
+    <string name="execution_collapsed">Collapsed</string>
+    <string name="execution_waiting">Waiting for input</string>
+    <string name="execution_queued">Queued</string>
+    <string name="execution_cancelled">Cancelled</string>
+    <string name="execution_unknown">Unknown status</string>
+    <string name="execution_completed">Completed</string>
+    <string name="execution_tool">Tool</string>
+    <string name="execution_input">Tool input</string>
+    <string name="execution_output">Tool output</string>
+    <string name="execution_exit">Exit code %1$d</string>
+    <plurals name="execution_tools">
+        <item quantity="one">%1$d tool call</item>
+        <item quantity="other">%1$d tool calls</item>
+    </plurals>
+    <plurals name="execution_rounds">
+        <item quantity="one">%1$d round</item>
+        <item quantity="other">%1$d rounds</item>
+    </plurals>
+    <plurals name="execution_errors">
+        <item quantity="one">%1$d error</item>
+        <item quantity="other">%1$d errors</item>
+    </plurals>
+    <string name="execution_helpful">Helpful, unavailable</string>
+    <string name="execution_unhelpful">Unhelpful, unavailable</string>
+    <string name="execution_commands">Ran commands</string>
+    <string name="execution_read">Read files</string>
+    <string name="execution_edit">Edited files</string>
+    <string name="execution_search">Searched files</string>
+    <string name="execution_web">Browsed the web</string>
+    <string name="execution_lookup">Looked up tools</string>
+    <string name="execution_other">Other tools</string>
+    <string name="execution_diff">File changes</string>
+    <string name="execution_file">File contents</string>
+    <string name="execution_links">Web results</string>
+    <string name="execution_matches">Search results</string>
+    <string name="execution_guidance">Tool guidance</string>
+</resources>

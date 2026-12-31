@@ -1,0 +1,25 @@
+<resources>
+    <string name="git_worktree">Git worktree</string>
+    <string name="git_settings">Git settings</string>
+    <string name="git_create">Create worktree</string>
+    <string name="git_new">New branch</string>
+    <string name="git_name">Branch name</string>
+    <string name="git_choose">Select branch</string>
+    <string name="git_search">Search branches</string>
+    <string name="git_directory">Use current working directory</string>
+    <string name="git_unavailable">Worktree unavailable</string>
+    <string name="git_unbind">Unbind</string>
+    <string name="git_rebind">Rebind</string>
+    <string name="git_none">No available worktrees</string>
+    <string name="git_remove">Remove this worktree and keep the branch?</string>
+    <string name="git_remove_once">Remove once</string>
+    <string name="git_reject">Reject</string>
+    <string name="git_approved">Removal approved</string>
+    <string name="git_failure">Couldn’t remove the worktree.</string>
+    <string name="git_merged">Merged into %1$s (%2$s)</string>
+    <string name="git_fresh">Start with a new agent context?</string>
+    <string name="git_reset">Continuing resets the agent context and keeps this chat.</string>
+    <string name="git_unknown">Couldn’t load Git branches.</string>
+    <string name="git_no_repo">No Git checkout</string>
+    <string name="git_review">Review worktree removal</string>
+</resources>

@@ -1,0 +1,10 @@
+<resources>
+    <string name="session_files_title">Artifacts</string>
+    <string name="session_files_all">All</string>
+    <string name="session_files_published">Artifacts</string>
+    <string name="session_files_uploads">Uploads</string>
+    <string name="session_files_empty">No files available</string>
+    <string name="session_files_more">Load more</string>
+    <string name="session_files_refresh">Refresh files</string>
+    <string name="session_files_error">Could not load %1$s</string>
+</resources>

@@ -1,0 +1,8 @@
+<resources>
+    <string name="history_error">无法同步会话，请检查电脑和网络。</string>
+    <string name="access_error">你没有访问此会话的权限。</string>
+    <string name="send_error">发送失败，已保留草稿。</string>
+    <string name="unknown_error">尚未确认送达。重试将沿用原请求。</string>
+    <string name="stop_error">尚未确认停止，重试以查看进度。</string>
+    <string name="storage_error">无法访问加密草稿，请解锁设备后重试。</string>
+</resources>
