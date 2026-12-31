@@ -72,13 +72,13 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 true
             }
             if (end == "completed" || end == "session_deleted") break
-            if (++recoveries > 3) fail(NETWORK)
+            backoff(++recoveries)
             replay(cursor).collect { page ->
                 page.events.forEach { deliver(it) }
                 if (page.nextCursor == null) cursor = page.highWaterMarkEventId ?: cursor
             }
         }
-    }.flowOn(Dispatchers.Default))
+    })
 
     // Snapshot observers reload on invalidation. Durable consumers only advance
     // when a record is delivered, never on an out-of-band state notification.
@@ -164,9 +164,8 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 state = load()
             } else {
                 // EOF and [DONE] are not terminal acknowledgements.
-                if (++attempts > 3) fail(NETWORK)
                 publish(state, true)
-                delay((250L shl (attempts - 1)) + Random.nextLong(150))
+                backoff(++attempts)
                 state = try {
                     val previous = state.sequence
                     val reloadNeeded = replay(state.cursor).anyPageNeedsReload(state)
@@ -192,6 +191,11 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 }
             }
         } != null
+
+    private suspend fun backoff(attempt: Int) {
+        if (attempt > 3) fail(NETWORK)
+        delay((250L shl (attempt - 1)) + Random.nextLong(150))
+    }
 
     private fun replay(after: String?): Flow<Replay> = flow {
         var cursor = after
