@@ -113,7 +113,7 @@ class AccountModelTest {
     }
 
     @Test
-    fun foregroundRetryPreservesTheChatAndRejectsAChangedIdentity() = runTest {
+    fun foregroundRetryPreservesTheChatUntilVerificationIsUnauthorized() = runTest {
         start(alice)
         model.perform(AccountAction.Select("desk"))
         val workspace = requireNotNull(model.workspace.value)
@@ -152,9 +152,12 @@ class AccountModelTest {
         assertEquals("private", chat.chat.value.draft)
         assertFalse(chat.chat.value.loading)
         model.visible(false)
-        api.verifiedAs = bob
+        // The SDK rejects an account mismatch before returning a credential.
+        api.verified.clear()
+        api.verifyError = TalosException.Reason.UNAUTHORIZED
         model.visible(true)
         runCurrent()
+        assertEquals(listOf(alice), api.verified)
         assertNull(model.workspace.value)
         assertNull(vault.saved)
         assertEquals(AccountPhase.Failure(AccountFailure.InvalidSession), state.phase)
@@ -266,7 +269,6 @@ class AccountModelTest {
         val cancelled = mutableListOf<String>()
         val connections = mutableListOf<Pair<String, String>>()
         val gateway = TestGateway()
-        var verifiedAs: Credential? = null
         var starts = 0
         var pollError: TalosException.Reason? = null
         var logoutUnavailable = false
@@ -294,7 +296,7 @@ class AccountModelTest {
         override suspend fun verify(credential: Credential): Credential {
             verified.add(credential)
             verifyError?.let { throw TalosException(it) }
-            return verifiedAs ?: credential
+            return credential
         }
 
         override suspend fun computers(credential: Credential): List<Computer> {

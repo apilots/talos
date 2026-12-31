@@ -51,7 +51,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         replace {
             // A fresh connection and a paged directory may each need their own network window.
             foregroundCheck { api.checkService() }
-            val verified = foregroundCheck { verify(user) }
+            val verified = foregroundCheck { api.verify(user) }
             val computers = if (owner == null) emptyList() else foregroundCheck {
                 api.computers(verified).map { AccountComputer(it.nodeId, it.displayName, it.available) }
             }
@@ -78,12 +78,6 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
     private suspend fun <T : Any> foregroundCheck(check: suspend () -> T): T =
         withTimeoutOrNull(FOREGROUND_CHECK_MS) { check() }
             ?: throw TalosException(TalosException.Reason.NETWORK)
-
-    private suspend fun verify(user: Credential): Credential {
-        val verified = api.verify(user)
-        if (verified.userId != user.userId) throw TalosException(TalosException.Reason.UNAUTHORIZED)
-        return verified
-    }
 
     fun open(request: LoginAttempt, launch: (String) -> Boolean) {
         if (request === attempt && state.value.phase == AccountPhase.Waiting) {
@@ -157,7 +151,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         if (saved == null) state.value = AccountState(SERVICE, AccountPhase.SignedOut)
         else {
             api.checkService()
-            enter(verify(saved))
+            enter(api.verify(saved))
         }
     }
 
@@ -186,7 +180,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
     private suspend fun verifyLogin(candidate: Credential): Credential {
         while (true) {
             try {
-                return verify(candidate)
+                return api.verify(candidate)
             } catch (error: TalosException) {
                 if (error.reason != TalosException.Reason.NETWORK && error.reason != TalosException.Reason.UNAVAILABLE) throw error
                 awaitLoginRetry(AccountState(SERVICE))
