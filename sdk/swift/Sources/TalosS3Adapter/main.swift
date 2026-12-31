@@ -7,6 +7,7 @@ private struct AdapterInput: Decodable {
     let targetComputer: String
     let alternateComputer: String?
     let sessionId: String
+    let fileId: String?
     let previewId: String?
     let entryPath: String?
     let bearerToken: String
@@ -308,8 +309,9 @@ struct TalosS3Adapter {
         talos: TalosClient, input: AdapterInput, credential: Credential
     ) async throws -> AdapterOutput {
         let gateway = try talos.forComputer(input.targetComputer, credential: credential)
+        guard let fileID = input.fileId else { throw ServiceError.invalidRequest }
         let descriptor = try await gateway.api.filePreviewPrepare(.init(
-            source: .file(fileId: "demo-file", nodeId: .value(input.targetComputer))
+            source: .file(fileId: fileID, nodeId: .value(input.targetComputer))
         ))
 
         let chunk = try await gateway.previewResource(

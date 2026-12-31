@@ -231,7 +231,7 @@ internal object S3ConformanceAdapter {
     ): Pair<Int, JsonObject> {
         val api = gateway.typed
         val descriptor = api.filePreviewPrepare(FilePreviewPrepareRequest(
-            FilePreviewSource.File(input.string("fileId") ?: "demo-file")
+            FilePreviewSource.File(input.required("fileId"))
         ))
         val id = descriptor.previewId
         val path = descriptor.entryPath

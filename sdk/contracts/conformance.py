@@ -912,8 +912,12 @@ def evaluate(
     elif sid == "preview-cancel-and-range":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
-        if not any(r["path"] == "/v1/file-previews" and r["method"] == "POST" for r in product):
-            errs.append("Missing POST /v1/file-previews")
+        if not any(
+            r["path"] == "/v1/file-previews" and r["method"] == "POST"
+            and r["body"].get("source", {}).get("fileId") == scenario["fileId"]
+            for r in product
+        ):
+            errs.append("Expected preview preparation for the selected file")
         if not any(
             r["path"] == "/v1/file-previews/read" and r["status"] == 200
             and r["body"] == {"previewId": scenario["previewId"], "resourcePath": scenario["entryPath"],
@@ -965,6 +969,7 @@ def run_scenario(
         "targetComputer": scenario["targetComputer"],
         "alternateComputer": scenario.get("alternateComputer"),
         "sessionId": scenario["sessionId"],
+        "fileId": scenario.get("fileId"),
         "previewId": scenario.get("previewId"),
         "entryPath": scenario.get("entryPath"),
         "bearerToken": secret,

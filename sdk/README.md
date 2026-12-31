@@ -128,6 +128,12 @@ request ID. Preview compares Range and offset reads and checks cancellation.
 
 ### Extending coverage
 
+Regeneration replaces generator-owned files, including generated test
+drivers. Keep handwritten behavior and scenario definitions in separate
+files. A clean regeneration check detects drift, not edits lost by running
+the generator locally. The SDK parity workflow checks declared capabilities.
+To enforce it at merge time, require its aggregate check in the branch rules.
+
 For a new or changed required remote route, implement the public call in each
 SDK. The mandatory `positive-operations` scenario selects all requirements
 outside explicit `positiveOperations` lists. `positive.py` derives requests

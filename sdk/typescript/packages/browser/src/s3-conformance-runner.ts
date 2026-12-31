@@ -11,6 +11,7 @@ export interface S3ScenarioInput {
   targetComputer: string;
   alternateComputer?: string | null;
   sessionId: string;
+  fileId?: string;
   previewId?: string | null;
   entryPath?: string | null;
   bearerToken: string;
@@ -135,8 +136,9 @@ export async function runS3Scenario(
     case "preview-cancel-and-range": {
       const marker = process.env.TALOS_S3_READ_STARTED;
       if (!marker) return { status: "error", errorCode: "missing_read_marker" };
+      if (!input.fileId) throw new Error("Missing preview source");
       const descriptor = await scoped.files.preview.prepare({
-        source: { kind: "file", fileId: "demo-file" },
+        source: { kind: "file", fileId: input.fileId },
       });
       const readAbort = new AbortController();
       const resource = { previewId: descriptor.previewId, resourcePath: descriptor.entryPath, limit: 16 };

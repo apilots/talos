@@ -28,6 +28,7 @@ struct AdapterInput {
     alternate_computer: Option<String>,
     session_id: String,
     bearer_token: String,
+    file_id: Option<String>,
     expected_event_count: Option<usize>,
     interruption_count: Option<usize>,
     #[serde(default)]
@@ -427,10 +428,13 @@ async fn run_preview_cancel_and_range(
         Err(output) => return *output,
     };
 
+    let Some(file_id) = &input.file_id else {
+        return AdapterOutput::error("missing_file", "Expected a preview source");
+    };
     let descriptor = match client
         .prepare_file_preview(FilePreviewPrepareRequest {
             source: FilePreviewSource::File {
-                file_id: "demo-file".to_string(),
+                file_id: file_id.clone(),
                 node_id: None,
             },
         })
@@ -535,8 +539,9 @@ async fn run_preview_cancel_and_range(
         }
     };
 
+    let expected_range = format!("bytes 0-15/{}", descriptor.metadata.size_bytes);
     if !range_resp.partial
-        || range_resp.content_range.as_deref() != Some("bytes 0-15/38")
+        || range_resp.content_range.as_deref() != Some(expected_range.as_str())
         || range_bytes != 16
         || chunk.as_deref() != Some(range_resp.data.as_ref())
     {

@@ -11,7 +11,7 @@
     "env": {
       "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
       "TALOS_S3_SCENARIO": "Scenario id, or positive-operations for examples and generated flows",
-      "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
+      "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, optional preview fileId, bearerToken (synthetic), and casePayloads resolved from cases.json",
       "TALOS_S3_CASES": "For positive-operations only, operation-to-input map or ordered waves of concurrent {id, op, params} calls.",
       "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by step ID for waves, otherwise operation ID to this JSON file.",
       "TALOS_S3_TIMEOUT_MS": "Per-scenario timeout in milliseconds"
@@ -167,6 +167,7 @@
       "caseRefs": [],
       "targetComputer": "computer-a",
       "sessionId": "demo-session",
+      "fileId": "demo-file",
       "previewId": "demo-preview-1",
       "entryPath": "report.txt",
       "requiredWire": [
@@ -208,8 +209,8 @@
       "targetComputer": "computer-a",
       "sessionId": "session/one",
       "examples": {
-        "messageQueue/list": {"response": {"maxMessages": 10, "messages": [{"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}, {"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}], "revision": 7}},
-        "messageQueue/reorder": {"params": {"sessionId": "session/one", "messageIds": ["b", "tick", "a"]}, "response": {"maxMessages": 10, "messages": [{"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}, {"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}], "revision": 8}}
+        "messageQueue/list": {"response": {"maxMessages": 10, "messages": [{"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}, {"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}], "revision": 7}},
+        "messageQueue/reorder": {"params": {"sessionId": "session/one", "messageIds": ["b", "a", "tick"]}, "response": {"maxMessages": 10, "messages": [{"id": "b", "input": {"content": [{"type": "text", "text": "Summarize"}]}}, {"id": "a", "input": {"content": [{"type": "text", "text": "Review"}]}}, {"id": "tick", "input": {"content": [{"type": "text", "text": "Daily check"}]}, "source": {"type": "loop", "loopId": "daily", "occurrenceId": "first"}}], "revision": 8}}
       }
     },
     {
@@ -248,13 +249,13 @@
     {
       "id": "team-delegations",
       "profiles": ["remote_client"],
-      "description": "Correlate an accepted request with active and queued branches while retaining prior completion evidence.",
+      "description": "Correlate the accepted turn ID with active and queued branches while retaining prior completion evidence.",
       "caseRefs": [],
       "targetComputer": "computer-a",
       "sessionId": "session/one",
       "examples": {
-        "agent/send": {"params": {"agentRef": {"agentId": "agent/one", "nodeId": "computer-a"}, "clientRequestId": "clientRequestId-a", "text": "Compare both options"}},
-        "session/activity": {"params": {"sessionId": "session/one", "action": {"type": "delegations"}}, "response": {"type": "delegations", "items": [{"agentId": "agent/a", "id": "a", "requestId": "requestId-a", "queued": false, "waitingSessionIds": ["session/waiting"]}, {"agentId": "agent/b", "id": "b", "requestId": "requestId-a", "queued": true}], "completedIds": ["previous"]}}
+        "agent/send": {"params": {"agentRef": {"agentId": "agent/one", "nodeId": "computer-a"}, "clientRequestId": "clientRequestId-a", "text": "Compare both options"}, "response": {"messageId": "messageId-a", "requestId": "requestId-a", "sessionId": "session/one", "status": "accepted", "turnId": "turnId-a"}},
+        "session/activity": {"params": {"sessionId": "session/one", "action": {"type": "delegations"}}, "response": {"type": "delegations", "items": [{"agentId": "agent/a", "id": "a", "requestId": "turnId-a", "queued": false, "waitingSessionIds": ["session/waiting"]}, {"agentId": "agent/b", "id": "b", "requestId": "turnId-a", "queued": true}], "completedIds": ["previous"]}}
       }
     }
   ]

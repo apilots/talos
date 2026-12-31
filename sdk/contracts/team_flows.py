@@ -22,7 +22,7 @@ def flows(pairs):
         params = {"agentRef": lead, "clientRequestId": key, "text": text}
         receipt = pairs["agent/send"]["response"] | {
             "sessionId": primary,
-            "requestId": key,
+            "requestId": f"req-{key}",
             "messageId": f"msg-{key}",
             "turnId": f"turn-{key}",
             "status": "accepted",
@@ -49,7 +49,7 @@ def flows(pairs):
     review = {
         "agentId": "reviewer",
         "id": "verify",
-        "requestId": dispatch[2]["requestId"],
+        "requestId": dispatch[2]["turnId"],
         "queued": False,
     }
     write = review | {"agentId": "writer", "id": "edit"}
