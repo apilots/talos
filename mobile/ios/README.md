@@ -12,6 +12,13 @@ and [delivery gates](../../spec/feat-075-talos-mobile/design.md) first.
 
 See the [V8 feature checklist](V8_COVERAGE.md) for per-flow gaps and acceptance targets.
 
+## TestFlight internal builds
+
+Run `python3 scripts/testflight.py local` from this directory to archive an
+unsigned iPhone and iPad Release build and verify its resources without
+provisioning or uploading. See [TestFlight delivery](TESTFLIGHT.md) for
+account setup, signing and the separate upload command.
+
 ## Local device testing
 
 1. Connect an unlocked iPhone or iPad to the Mac and confirm pairing. On the device,
