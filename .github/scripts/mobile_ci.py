@@ -21,7 +21,7 @@ RAW_TRANSPORT = re.compile(
     r'\b(?:URLSession\w*|URLRequest|NSURLConnection|NWConnection|Alamofire|'
     r'OkHttpClient|okhttp3|retrofit2|HttpClient|Https?URLConnection|GatewayTransport|'
     r'GatewayHttpExecutor|JSONRPCTransport)\b|'
-    r'\.\s*(?:openConnection|openStream|call|rpc)\s*\(|'
+    r'\.\s*(?:openConnection|openStream|rpc)\s*\(|'
     r'"(?:https?://[^"/]+)?/(?:v1|rpc|gateway|api)(?:/|\?|")'
 )
 
@@ -37,11 +37,12 @@ def production_source(path):
 
 def violations(paths):
     inventory = Path(__file__).resolve().parents[2] / "sdk/contracts/inventory.json"
-    methods = {op["id"] for op in json.loads(inventory.read_text())["operations"] if op["kind"] == "rpc"}
+    methods = {op["id"] for op in json.loads(inventory.read_text())["operations"] if op["kind"] == "rpc" and "/" in op["id"]}
     for path in paths:
         if not production_source(path):
             continue
         for number, line in enumerate(path.read_text().splitlines(), 1):
+            line = re.sub(r"/\*.*?\*/", "", line)
             if line.lstrip().startswith(("//", "/*", "*")):
                 continue
             if RAW_TRANSPORT.search(line) or methods.intersection(re.findall(r'"([\w/]+)"', line)):

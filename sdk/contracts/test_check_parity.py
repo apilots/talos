@@ -30,7 +30,7 @@ def _make_report(
     sc_ids = scenarios if scenarios is not None else list(bundle["mandatoryScenarios"][profile])
     history = ("GET", "/v1/sessions/demo/history")
     events = ("GET", "/v1/sessions/demo/events")
-    from conformance import DIRECTORY, directory_route
+    from conformance import BEHAVIOR, DIRECTORY, directory_route
     requests = {
         "account-directory": [directory_route(name) for name in DIRECTORY],
         "target-isolation-and-logout": [history, events, ("POST", "/v1/auth/logout")],
@@ -41,8 +41,14 @@ def _make_report(
         "retry-admission": [("POST", "/v1/turns/retry")],
         "supported-relay-discovery": [("GET", "/health"), ("GET", "/v1/capabilities")],
     }
-    from positive import SCENARIO, probes
+    from positive import SCENARIO, examples, probes
     from probe_server import route
+    for scenario in BEHAVIOR["scenarios"]:
+        if "examples" in scenario:
+            requests[scenario["id"]] = [
+                route(bundle["_remote"][op]["http"], case["params"] or {})
+                for op, case in examples(scenario).items()
+            ]
     generated = []
     for op, case in probes().items():
         method, path = route(bundle["_remote"][op]["http"], case["params"] or {})

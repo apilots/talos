@@ -208,7 +208,7 @@
       "targetComputer": "computer-a",
       "sessionId": "session/one",
       "examples": {
-        "turn/input": {"params": {"identity": {"sessionId": "session/one", "turnId": "turnId-a"}, "input": {"type": "userActionResponse", "actionId": "action-a", "response": {"type": "sandboxApproval", "response": "allowOnce"}}}}
+        "turn/input": {"params": {"clientRequestId": "approval-a", "identity": {"sessionId": "session/one", "turnId": "turnId-a"}, "input": {"type": "userActionResponse", "actionId": "action-a", "response": {"type": "sandboxApproval", "response": "allowOnce"}}}}
       }
     },
     {

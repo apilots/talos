@@ -127,26 +127,29 @@ internal class ComputerQueue(private val http: Transport) : QueueGateway {
                     for (part in parts) if (part.jsonObject.required("type") != "text") add(part)
                 }
                 if (content.isEmpty()) fail(INVALID_REQUEST)
-                http.api.messageQueueUpdate(buildJsonObject {
+                val updated = http.api.messageQueueUpdate(buildJsonObject {
                     put("sessionId", sessionId)
                     put("messageId", input.id)
                     putJsonObject("input") { put("content", content) }
                 }).entriesInQueue()
+                if (updated.none { it.user?.id == input.id && it.user.text == action.text.trim() }) fail()
             }
             is QueueAction.Swap -> {
                 val other = users.indexOf(action.neighbor)
                 if (other < 0 || kotlin.math.abs(index - other) != 1) fail(INVALID_REQUEST)
                 // Keep scheduled occurrences in their original slots.
-                http.api.messageQueueReorder(buildJsonObject {
-                    put("sessionId", sessionId)
-                    putJsonArray("messageIds") {
-                        for (row in rows) add(when (row.user) {
-                            input -> action.neighbor.id
-                            action.neighbor -> input.id
-                            else -> row.id
-                        })
+                val order = rows.map { row ->
+                    when (row.user) {
+                        input -> action.neighbor.id
+                        action.neighbor -> input.id
+                        else -> row.id
                     }
+                }
+                val updated = http.api.messageQueueReorder(buildJsonObject {
+                    put("sessionId", sessionId)
+                    putJsonArray("messageIds") { order.forEach { add(it) } }
                 }).entriesInQueue()
+                if (updated.map { it.id } != order) fail()
             }
         }
     }
