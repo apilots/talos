@@ -28,9 +28,9 @@ def fingerprint(task: dict, root: Path = ROOT) -> str:
     if task['kind'] == 'quality':
         # fmt-check and check:repo are repository-wide contracts. Their complete
         # source inputs participate in reuse even when executable tests are scoped.
-        roots.add('talos-rs')
+        roots.update({'talos-rs', 'sdk/rust'})
         if task['frontend']:
-            roots.add('talos-app')
+            roots.update({'talos-app', 'sdk/typescript'})
     paths = subprocess.check_output(['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], cwd=root).decode().split('\0')
     digest = hashlib.sha256(json.dumps(task, sort_keys=True).encode())
     for path in sorted(set(paths) - {''}):

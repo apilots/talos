@@ -79,5 +79,5 @@ fn schema_fixture_path() -> PathBuf {
 
 fn typescript_fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts")
+        .join("../../../../sdk/typescript/packages/core/src/generated/app-protocol.ts")
 }

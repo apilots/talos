@@ -16,7 +16,7 @@ The [private system path](design.md#local-client-authorization) allows these fou
 
 ### Verification of 1.1 and 1.2
 
-- [CLI](../../talos-rs/apps/cli/src/cli_tests.rs), [SDK](../../talos-rs/crates/gateway/sdk/src/connection_tests.rs), [listener](../../talos-rs/crates/gateway/http/src/server/tests/files.rs) and [Service](../../talos-rs/crates/orchestration/service/src/turns/git_placement_tests.rs) cover the four commands, invalid selectors, unavailable paths, busy and denied requests, credential rotation, artifact publication, target eligibility and real Git bindings.
+- [CLI](../../talos-rs/apps/cli/src/cli_tests.rs), [SDK](../../sdk/rust/src/connection_tests.rs), [listener](../../talos-rs/crates/gateway/http/src/server/tests/files.rs) and [Service](../../talos-rs/crates/orchestration/service/src/turns/git_placement_tests.rs) cover the four commands, invalid selectors, unavailable paths, busy and denied requests, credential rotation, artifact publication, target eligibility and real Git bindings.
 - An isolated SharedServer probe used a separate SDK process, a pinned private TLS listener and disposable Git checkouts. List, bind, status and unbind succeeded for both Kernel and Codex ACP Sessions before native startup. A generic Computer request was denied. This tested the Server path locally. Repeat inside the packaged Docker environment at cutover.
 - This baseline predates the native transitions and deferred CLI requests below.
 

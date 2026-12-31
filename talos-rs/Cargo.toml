@@ -59,7 +59,7 @@ members = [
     "crates/orchestration/swarm",
     # Gateway
     "crates/gateway/core",
-    "crates/gateway/sdk",
+    "../sdk/rust",
     "crates/gateway/http",
     "crates/gateway/app-protocol",
     "crates/gateway/app-server",
@@ -207,7 +207,7 @@ talos-llm-openai = { path = "crates/common/llm/openai" }
 talos-config = { path = "crates/infra/config" }
 talos-logging = { path = "crates/infra/logging" }
 talos-storage = { path = "crates/infra/storage" }
-talos-sdk = { path = "crates/gateway/sdk" }
+talos-sdk = { path = "../sdk/rust" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }
 talos-files = { path = "crates/app/talos-files" }

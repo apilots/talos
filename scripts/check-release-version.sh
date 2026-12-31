@@ -9,11 +9,11 @@ deploy/docker/talos-server/.env.example
 deploy/docker/talos-server/docker-compose.yml
 talos-app/desktop/package.json
 talos-app/package.json
-talos-app/ts-sdk/package.json
-talos-app/ts-sdk/packages/app-server/package.json
-talos-app/ts-sdk/packages/app-server/src/stdio.ts
-talos-app/ts-sdk/packages/browser/package.json
-talos-app/ts-sdk/packages/core/package.json
+sdk/typescript/package.json
+sdk/typescript/packages/app-server/package.json
+sdk/typescript/packages/app-server/src/stdio.ts
+sdk/typescript/packages/browser/package.json
+sdk/typescript/packages/core/package.json
 talos-app/web/package.json
 talos-rs/Cargo.toml
 talos-rs/Cargo.lock
@@ -82,11 +82,11 @@ PY
   assert_package_version "talos-app/package.json" "${VERSION}"
   assert_package_version "talos-app/web/package.json" "${VERSION}"
   assert_package_version "talos-app/desktop/package.json" "${VERSION}"
-  assert_package_version "talos-app/ts-sdk/package.json" "${VERSION}"
-  assert_package_version "talos-app/ts-sdk/packages/core/package.json" "${VERSION}"
-  assert_package_version "talos-app/ts-sdk/packages/browser/package.json" "${VERSION}"
-  assert_package_version "talos-app/ts-sdk/packages/app-server/package.json" "${VERSION}"
-  assert_file_contains "talos-app/ts-sdk/packages/app-server/src/stdio.ts" \
+  assert_package_version "sdk/typescript/package.json" "${VERSION}"
+  assert_package_version "sdk/typescript/packages/core/package.json" "${VERSION}"
+  assert_package_version "sdk/typescript/packages/browser/package.json" "${VERSION}"
+  assert_package_version "sdk/typescript/packages/app-server/package.json" "${VERSION}"
+  assert_file_contains "sdk/typescript/packages/app-server/src/stdio.ts" \
     "version: this.options.clientVersion ?? \"${VERSION}\""
   local docker_tag="${TAG}"
   if [[ "${metadata_only}" == true && "${VERSION}" == *-SNAPSHOT ]]; then

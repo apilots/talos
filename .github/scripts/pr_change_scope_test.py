@@ -40,7 +40,7 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertEqual(set(isolated['categories']['server']['scenarios']['include'][0]['binaries']), {'test_client', 'mockllm', 'sandbox'})
         for path in ('talos-e2e/scripts/gateway_contract.py',
                      'talos-rs/apps/app-server-test-client/src/gateway_contract.rs',
-                     'talos-rs/crates/gateway/sdk/src/contract.rs'):
+                     'sdk/rust/src/contract.rs'):
             tasks = plan([path, script])['categories']['server']['scenarios']['include']
             cases = [c for task in tasks for c in task['cases'] if c.startswith('25_gateway_contracts/')]
             self.assertEqual(len(cases), 4, path)
@@ -89,7 +89,7 @@ class ChangeScopeTests(unittest.TestCase):
         session_task = next(task for task in selected['categories']['server']['scenarios']['include']
                             if '24_automation/01_session_automation.sh' in task['cases'])
         self.assertFalse(session_task['chrome'])
-        self.assertIn(AUTOMATION_WEB_TARGET, impact(['talos-app/ts-sdk/packages/core/src/adapters.ts']).targets['webui'])
+        self.assertIn(AUTOMATION_WEB_TARGET, impact(['sdk/typescript/packages/core/src/adapters.ts']).targets['webui'])
 
     def test_automation_cli_selects_real_process_acceptance_and_binaries(self):
         for path in ['talos-rs/apps/cli/src/automation.rs',
@@ -225,7 +225,7 @@ class ChangeScopeTests(unittest.TestCase):
 
     def test_private_attachment_selects_the_real_hosts(self):
         for path in ('talos-rs/apps/cli/src/lib.rs',
-                     'talos-rs/crates/gateway/sdk/src/connection.rs',
+                     'sdk/rust/src/connection.rs',
                      'talos-rs/crates/app/talos-base/src/local_gateway.rs',
                      'talos-rs/crates/app/talos-base/src/desktop_cloud.rs',
                      'talos-rs/crates/app/talos-base/src/server_routing.rs',
@@ -340,13 +340,13 @@ class ChangeScopeTests(unittest.TestCase):
     def test_frontend_dependencies_expand_consumers_without_rust_tests(self):
         graph = frontend_graph()
         self.assertIn('talos-web', graph.closure({'@talos/sdk-core'}, reverse=True))
-        result = impact(['talos-app/ts-sdk/packages/core/src/client.ts'])
+        result = impact(['sdk/typescript/packages/core/src/client.ts'])
         self.assertIn('talos-desktop', result.frontend)
         self.assertFalse(result.rust or result.installer)
         self.assertIn('case:20_browser_workspace/03_desktop_browser', result.targets['desktop'])
 
-        for path in ('talos-app/ts-sdk/packages/core/src/client.ts',
-                     'talos-app/ts-sdk/packages/app-server/src/stdio.ts',
+        for path in ('sdk/typescript/packages/core/src/client.ts',
+                     'sdk/typescript/packages/app-server/src/stdio.ts',
                      'talos-rs/crates/gateway/app-server/src/lib.rs'):
             tasks = plan([path])['categories']['server']['scenarios']['include']
             [task] = [task for task in tasks if '09_app_server/sdk_stdio.sh' in task['cases']]
@@ -552,7 +552,7 @@ class ChangeScopeTests(unittest.TestCase):
             shutil.copytree(ROOT / 'talos-e2e/scenarios', root / 'talos-e2e/scenarios')
             (root / 'talos-e2e/scripts').mkdir(parents=True)
             shutil.copyfile(ROOT / 'talos-e2e/scripts/runner.py', root / 'talos-e2e/scripts/runner.py')
-            for name in ('talos-rs', 'talos-app'):
+            for name in ('talos-rs', 'talos-app', 'sdk'):
                 (root / name).symlink_to(ROOT / name)
             for decl in root.glob('talos-e2e/scenarios/*/requirements.json'):
                 group = decl.parent.name[:2]

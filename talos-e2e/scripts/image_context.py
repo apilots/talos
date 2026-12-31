@@ -12,6 +12,8 @@ def prepare_context(repo, destination):
     paths = {Path(raw.decode()) for raw in listed.split(b'\0') if raw}
     for path in sorted(paths):
         if (path.parts[0] not in ('talos-rs', 'talos-app', 'conf')
+                and not path.is_relative_to('sdk/rust')
+                and not path.is_relative_to('sdk/typescript')
                 and not path.is_relative_to('build/runtime/browser')
                 and not path.is_relative_to('build/container')
                 and not path.is_relative_to('build/plugins')

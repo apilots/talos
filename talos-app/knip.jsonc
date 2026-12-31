@@ -13,7 +13,7 @@
     "web": {
       "project": ["src/**/*.{ts,tsx,css}"]
     },
-    "ts-sdk/packages/browser": { "entry": ["src/s3-conformance-runner.ts"] },
-    "ts-sdk/packages/*": {}
+    "../sdk/typescript/packages/browser": { "entry": ["src/s3-conformance-runner.ts"] },
+    "../sdk/typescript/packages/*": {}
   }
 }

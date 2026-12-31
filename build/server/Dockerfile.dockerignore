@@ -17,6 +17,13 @@
 !talos/conf/**
 !talos/talos-app/
 !talos/talos-app/**
+!talos/sdk/
+!talos/sdk/rust/
+!talos/sdk/rust/**
+!talos/sdk/typescript/
+!talos/sdk/typescript/**
+talos/sdk/typescript/**/dist/
+talos/sdk/typescript/**/node_modules/
 !talos/talos-rs/
 !talos/talos-rs/**
 

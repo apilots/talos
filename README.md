@@ -29,7 +29,7 @@
 - Built-in tools, Skills, MCP server plugins, policy, and sandbox execution
 - Parent-child subagent collaboration through the same runtime dispatch path
 - SDK-first access and shared domain semantics across Web, Desktop, TUI, and gateways
-- Capability parity as the required contract for TypeScript, Rust, and embedded SDK evolution
+- [Shared SDK architecture](sdk/README.md) and capability checks for Rust, TypeScript, Swift and Kotlin
 
 ## Architecture and repository
 

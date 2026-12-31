@@ -11,7 +11,7 @@ Use this index to find the contract for the area you are changing. The
 - [Domain model](architecture/DOMAIN_MODEL.md): identity, Workspace scope, binding, and lifecycle vocabulary
 - [Runtime architecture](architecture/RUNTIME_ARCHITECTURE.md): session, turn, agent, subagent, and tool execution
 - [Memory architecture](architecture/MEMORY_ARCHITECTURE.md): source documents, projections, reflection, and context limits
-- [Client architecture](architecture/CLIENT_ARCHITECTURE.md): Web, Desktop, TUI, SDK, and gateway boundaries
+- [SDK architecture](../sdk/README.md): Web, Desktop, TUI, SDK, and gateway boundaries
 - [Error handling](development/DEVELOPMENT.md#error-handling): public error projection and reporting ownership
 
 ## Reference

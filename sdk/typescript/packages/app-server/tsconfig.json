@@ -1,5 +1,5 @@
 {
-  "extends": "../../../tsconfig.base.json",
+  "extends": "../../../../talos-app/tsconfig.base.json",
   "compilerOptions": {
     "rootDir": "src",
     "lib": ["ES2022", "DOM"],

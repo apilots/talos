@@ -4,8 +4,8 @@ use std::path::PathBuf;
 fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let schema_path = manifest_dir.join("schemas/app-protocol.schema.json");
-    let ts_path = manifest_dir
-        .join("../../../../talos-app/ts-sdk/packages/core/src/generated/app-protocol.ts");
+    let ts_path =
+        manifest_dir.join("../../../../sdk/typescript/packages/core/src/generated/app-protocol.ts");
     let inventory_path = manifest_dir.join("../../../../sdk/contracts/inventory.json");
 
     fs::create_dir_all(schema_path.parent().expect("schema parent should exist"))
