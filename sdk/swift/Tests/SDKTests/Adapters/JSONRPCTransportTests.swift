@@ -78,7 +78,7 @@ private struct Channel {
 @Test func rpcRejectsProtocolErrorsAndEOF() async throws {
     var channel = Channel()
     let rpc = channel.rpc
-    let call = Task { try await rpc.call("config/delete", params: .object([:])) }
+    let call = Task { try await rpc.call("config/get", params: .object([:])) }
     _ = await channel.output.next()
     channel.send(#"{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"private"}}"#)
     await #expect(throws: JSONRPCError.protocolError(code: -32001)) { try await call.value }

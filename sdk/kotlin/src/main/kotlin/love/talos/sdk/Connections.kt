@@ -1,6 +1,5 @@
 package love.talos.sdk
 
-import love.talos.sdk.generated.CloudLoginClientKind
 import love.talos.sdk.generated.CloudLoginStartRequest
 import love.talos.sdk.generated.GatewayPaths
 import kotlinx.serialization.Serializable
@@ -128,8 +127,6 @@ internal class Connections(
             negotiateAndPin(caps, config)
         }
     }
-
-    override suspend fun startLogin() = startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "Talos Android"))
 
     override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt {
         val result = root.api.authLoginStart(wire.encodeToJsonElement(request).jsonObject)

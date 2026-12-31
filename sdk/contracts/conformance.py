@@ -18,12 +18,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import positive
+import stateful
 from probe_server import ProbeServer
 from check_parity import compute_bundle_info
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
-BEHAVIOR = json.loads((HERE / "behavior.json").read_text())
+BEHAVIOR = stateful.expand(json.loads((HERE / "behavior.json").read_text()))
 CASES = {
     case["case"]: case["value"]
     for case in json.loads((HERE / "cases.json").read_text())
@@ -168,21 +169,19 @@ def make_timeline_active_turn(
 
 
 def make_recovery(
-    scenario_id: str, session_id: str, after_event_id: str | None, admitted: bool
+    scenario_id: str, session_id: str, after_event_id: str | None, admitted: bool, page=None
 ) -> dict:
     rec = json.loads(json.dumps(CASES["empty-recovery"]))
     if after_event_id:
         rec["replay"]["cursorStatus"] = "current"
-    if scenario_id == "history-and-timeline-resume":
-        rec["activeTurn"] = make_timeline_active_turn(
-            session_id, "ev_00000000000000000002", BASE_TS + 2
-        )
-        rec["replay"]["events"] = [
-            make_timeline_event(1, session_id),
-            make_timeline_event(2, session_id),
-        ]
-        rec["replay"]["highWaterMarkEventId"] = "ev_00000000000000000002"
-        rec["replay"]["lastEventSeq"] = 2
+    if scenario_id == "history-and-timeline-resume" and page is not None:
+        _, events, high, next_cursor = page
+        rec["activeTurn"] = make_timeline_active_turn(session_id, stateful.event_id(high), BASE_TS + high)
+        replay = rec["replay"]
+        replay.update(events=[make_timeline_event(seq, session_id) for seq in events],
+                      highWaterMarkEventId=stateful.event_id(high), lastEventSeq=high)
+        if next_cursor:
+            replay["nextCursor"] = next_cursor
     elif scenario_id == "write-uncertain-reconcile" and admitted:
         rec["activeTurn"] = make_timeline_active_turn(
             session_id, "ev_00000000000000000001", BASE_TS + 1
@@ -290,8 +289,13 @@ class FixtureState:
     def __init__(
         self, scenario: dict, secret: str, allow_rust_rpc: bool = False
     ) -> None:
-        self.scenario = scenario
-        self.probe = ProbeServer(INVENTORY) if scenario["id"] == positive.SCENARIO else None
+        self.scenario = dict(scenario, id=stateful.RESUME) if "streams" in scenario else scenario
+        self.pages = iter(scenario.get("pages", []))
+        self.probe = (
+            ProbeServer(INVENTORY, scenario)
+            if scenario["id"] == positive.SCENARIO or "examples" in scenario or "steps" in scenario
+            else None
+        )
         self.secret = secret
         self.allow_rust_rpc = allow_rust_rpc
         self.lock = threading.Lock()
@@ -313,6 +317,10 @@ class FixtureState:
         self.preview_read_done.set()
         self.preview_read_in_flight = 0
         self.preview_cancel_observed = False
+
+    def next_page(self):
+        with self.lock:
+            return next(self.pages, None)
 
     def record(
         self,
@@ -473,13 +481,11 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                         with state.lock:
                             state.sse_disconnected = True
                 elif sid == "history-and-timeline-resume":
-                    after = query.get("after_event_id")
-                    if attempt == 1 and after in (None, "", INITIAL_STABLE_EVENT_ID):
-                        self.wfile.write(sse_frame(make_timeline_event(1, sess)))
-                        self.wfile.flush()
-                    elif after == "ev_00000000000000000002":
-                        self.wfile.write(sse_frame(make_timeline_event(3, sess)))
-                        self.wfile.flush()
+                    streams = state.scenario["streams"]
+                    if attempt <= len(streams):
+                        for seq in streams[attempt - 1]:
+                            self.wfile.write(sse_frame(make_timeline_event(seq, sess)))
+                            self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:
@@ -537,7 +543,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 if params.get("sessionId") != sess or (after_id is not None and not isinstance(after_id, str)):
                     state.record("POST", path, query, dict(self.headers), body, 400, True)
                     return self._send(400, api_err("invalidRequest", "Invalid timeline/recover params"))
-                rec = make_recovery(sid, sess, after_id, state.start_count >= 1)
+                rec = make_recovery(sid, sess, after_id, state.start_count >= 1, state.next_page())
                 state.record("POST", path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(rec))
             if rpc_method == "session/active_turn":
@@ -633,7 +639,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 return self._stream_sse(sid, sess, query)
 
             if path == f"/v1/sessions/{sess}/timeline/recovery" and method == "GET":
-                rec = make_recovery(sid, sess, query.get("after_event_id"), state.start_count >= 1)
+                rec = make_recovery(sid, sess, query.get("after_event_id"), state.start_count >= 1, state.next_page())
                 state.record(method, path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(rec))
 
@@ -761,7 +767,7 @@ def evaluate(
     allow_rust_rpc: bool = False,
 ) -> list[str]:
     errs: list[str] = []
-    sid = scenario["id"]
+    sid = stateful.RESUME if "streams" in scenario else scenario["id"]
     sess = scenario["sessionId"]
     target = scenario["targetComputer"]
     if leaked:
@@ -769,7 +775,7 @@ def evaluate(
     if result.get("status") == "unavailable":
         errs.append("Unavailable stub is forbidden for required S3 scenario")
 
-    if sid == positive.SCENARIO:
+    if state and state.probe:
         return errs
 
     product = [
@@ -778,6 +784,10 @@ def evaluate(
         if r["path"].startswith(PRODUCT_PREFIXES)
         or r["path"] == "/v1/app/request"
     ]
+    if "streams" in scenario or sid == "write-uncertain-reconcile":
+        issue = stateful.check_reads(scenario, trace, allow_rust_rpc)
+        if issue:
+            errs.append(issue)
     for req in product:
         if req["computer"] != target:
             errs.append(
@@ -845,42 +855,6 @@ def evaluate(
     elif sid == "history-and-timeline-resume":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
-        has_history = any(
-            (r["path"] == f"/v1/sessions/{sess}/history" and r["method"] == "GET" and r["status"] == 200)
-            or (
-                _is_rust_rpc(r, "session/history", allow_rust_rpc)
-                and r["body"]["params"].get("sessionId") == sess
-                and r["status"] == 200
-            )
-            for r in product
-        )
-        if not has_history:
-            errs.append("Missing GET /history")
-        has_recovery = any(
-            (
-                r["path"] == f"/v1/sessions/{sess}/timeline/recovery"
-                and r["method"] == "GET"
-                and r["query"].get("after_event_id") == "ev_00000000000000000001"
-                and r["status"] == 200
-            )
-            or (
-                _is_rust_rpc(r, "timeline/recover", allow_rust_rpc)
-                and r["body"]["params"].get("sessionId") == sess
-                and r["body"]["params"].get("afterEventId") == "ev_00000000000000000001"
-                and r["status"] == 200
-            )
-            for r in product
-        )
-        if not has_recovery:
-            errs.append("Missing recovery call with after_event_id=ev_00000000000000000001")
-        if not any(
-            r["path"] == f"/v1/sessions/{sess}/events"
-            and r["method"] == "GET"
-            and r["query"].get("after_event_id") == "ev_00000000000000000002"
-            and (not allow_rust_rpc or "text/event-stream" in r["headers"].get("accept", ""))
-            for r in product
-        ):
-            errs.append("Missing resumed SSE with after_event_id=ev_00000000000000000002")
         if result.get("receivedEventIds") != scenario["expectedEventIds"]:
             errs.append(
                 f"Event sequence mismatch: {result.get('receivedEventIds')!r} "
@@ -929,17 +903,6 @@ def evaluate(
             if result.get("turnId") != CASES["accepted-is-not-completed"]["turnId"]:
                 errs.append("Expected the accepted project turn ID")
             return errs
-        has_reconcile = any(
-            r["status"] == 200 and (
-                (r["path"] == f"/v1/sessions/{sess}/active-turn" and r["method"] == "GET")
-                or (_is_rust_rpc(r, "session/active_turn", allow_rust_rpc) and r["body"]["params"].get("sessionId") == sess)
-            )
-            for r in product
-        )
-        if not has_reconcile:
-            errs.append(
-                "Missing reconciliation read (/active-turn or /timeline/recovery) after lost write response"
-            )
         if (
             result.get("writeUncertain") is not True
             or result.get("reconciledTurnId") != scenario["expectedTurnId"]
@@ -949,8 +912,13 @@ def evaluate(
     elif sid == "preview-cancel-and-range":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
-        if not any(r["path"] == "/v1/file-previews" and r["method"] == "POST" for r in product):
-            errs.append("Missing POST /v1/file-previews")
+        if not any(
+            r["path"] == "/v1/file-previews" and r["method"] == "POST"
+            and isinstance(r["body"], dict) and isinstance(r["body"].get("source"), dict)
+            and r["body"]["source"].get("fileId") == scenario["fileId"]
+            for r in product
+        ):
+            errs.append("Expected preview preparation for the selected file")
         if not any(
             r["path"] == "/v1/file-previews/read" and r["status"] == 200
             and r["body"] == {"previewId": scenario["previewId"], "resourcePath": scenario["entryPath"],
@@ -1002,17 +970,21 @@ def run_scenario(
         "targetComputer": scenario["targetComputer"],
         "alternateComputer": scenario.get("alternateComputer"),
         "sessionId": scenario["sessionId"],
+        "fileId": scenario.get("fileId"),
         "previewId": scenario.get("previewId"),
         "entryPath": scenario.get("entryPath"),
         "bearerToken": secret,
         "casePayloads": {ref: CASES[ref] for ref in scenario.get("caseRefs", [])},
     }
+    if "streams" in scenario:
+        payload.update(expectedEventCount=len(scenario["expectedEventIds"]),
+                       interruptionCount=len(scenario["streams"]) - 1)
     if scenario["id"] == "account-directory":
         payload["casePayloads"] = {name: params for name, (params, _) in DIRECTORY.items()}
     env = {
         **os.environ,
         "TALOS_S3_ORIGIN": origin,
-        "TALOS_S3_SCENARIO": scenario["id"],
+        "TALOS_S3_SCENARIO": positive.SCENARIO if state.probe else state.scenario["id"],
         "TALOS_S3_INPUT": json.dumps(payload),
         "TALOS_S3_TIMEOUT_MS": str(int(timeout_s * 1000)),
     }
@@ -1083,7 +1055,8 @@ def validate_fixture_schemas() -> None:
         ("AuthLogoutResponse", {"success": True}),
         ("SessionHistoryResponse", make_history("target-isolation-and-logout")),
         ("SessionHistoryResponse", make_history("history-and-timeline-resume")),
-        ("RecoverTimelineResponse", make_recovery("history-and-timeline-resume", "demo-session", "ev_00000000000000000001", False)),
+        *(("RecoverTimelineResponse", make_recovery(stateful.RESUME, "demo-session", page[0], False, page))
+          for scenario in BEHAVIOR["scenarios"] for page in scenario.get("pages", [])),
         ("RecoverTimelineResponse", make_recovery("write-uncertain-reconcile", "demo-session", None, True)),
         ("SessionActiveTurnResponse", make_active_turn("demo-session", True)),
         ("SessionActiveTurnResponse", make_active_turn("demo-session", True, INITIAL_STABLE_EVENT_ID, 0)),

@@ -42,7 +42,6 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | computer/rename | computerRename | RenameComputerRequest | NodeInfo | PATCH /v1/computers/{nodeId}/name |
 | computer/rotateCredential | computerRotateCredential | RotateCredentialRequest | NodeCredential | POST /v1/computers/{nodeId}/credential |
 | computer/setStatus | computerSetStatus | SetComputerStatusRequest | NodeInfo | PUT /v1/computers/{nodeId}/status |
-| config/delete | configDelete | ConfigDeleteRequest | ConfigDeleteResponse | POST /v1/app/request |
 | config/get | configGet | ConfigGetRequest | ConfigResponse | Dedicated HTTP |
 | config/reload | configReload | ConfigReloadRequest | ConfigReloadResponse | POST /v1/config/reload |
 | config/update | configUpdate | ConfigUpdateRequest | ConfigResponse | Dedicated HTTP |

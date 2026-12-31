@@ -96,6 +96,8 @@ internal class ComputerGateway(
 
     override fun observe(sessionId: String) = timeline(sessionId).observe()
 
+    override fun observeTimelineCursors(sessionId: String) = timeline(sessionId).cursors()
+
     override fun observePrimary(sessionId: String) = timeline(sessionId).observe(keepListening = true)
 
     private fun timeline(sessionId: String): Timeline {

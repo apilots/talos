@@ -38,11 +38,81 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
         return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    private static func editQueue(_ text: String = "Hi", swapped: Bool = false) -> String {
+        let file = #"{"id":"q","input":{"content":[{"type":"text","text":"\#(text)"},{"type":"file","fileId":"f"}]}}"#
+        let skill = #"{"id":"n","input":{"content":[{"type":"skillSelection","name":"goal","path":"p"}]}}"#
+        let rows = swapped ? [skill, scheduled, file] : [file, scheduled, skill]
+        return #"{"revision":2,"maxMessages":10,"messages":[\#(rows.joined(separator: ","))]}"#
+    }
+    private static let scheduled = #"""
+    {"id":"loop","source":{"type":"loop","loopId":"l","occurrenceId":"o"},"input":{"content":[{"type":"text","text":"Auto"}]}}
+    """#
+
+    private func management(_ url: URL) throws -> String {
+        func json(_ value: some Encodable) throws -> String {
+            String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
+        }
+        var row = Wire.SessionListEntry(createdAt: 1000, hasActiveTurn: true, id: "s", lastActivity: 2500,
+            messageCount: 1, modelSelection: .init(modelRef: .init(id: "m", provider: "test")),
+            nodeId: "mac", pinned: true, projectId: .value("p"), providerKind: .kernel, sessionKind: .standard,
+            sourceProvider: .http, sourceType: .http, title: "Chat",
+            usage: .init(context: .value(.init(contextWindowTokens: 128000, effectivePromptBudgetTokens: 120000,
+                                            measuredAt: 1000, usedTokens: 4200)),
+                         tokens: .init(input_tokens: 8, output_tokens: 2, total_tokens: 10)), userId: "user")
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let file = Wire.FileInfo(createdAt: 2, fileId: "file", metadata: [:], mimeType: "text/plain",
+                originalFilename: "notes.txt", scope: .project(projectId: "p"), sizeBytes: 10, tags: [], updatedAt: 3)
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/v1/sessions") where query.contains(.init(name: "nodeId", value: "mac"))
+            && query.contains(.init(name: "pinned", value: "true")) && query.contains(.init(name: "projectId", value: "p")):
+            if query.contains(.init(name: "after", value: "more")) {
+                var next = row
+                next.id = "other"
+                var member = row
+                member.id = "member"
+                member.boundAgentId = .value("agent")
+                return try json(Wire.SessionListResponse(sessions: [row, member, next]))
+            }
+            return try json(Wire.SessionListResponse(nextCursor: .value("more"), sessions: [row]))
+        case ("GET", "/v1/sessions/s") where url.query == "passive=true",
+             ("POST", "/v1/sessions/s/clear"), ("POST", "/v1/sessions/s/compact"):
+            return try json(["session": row])
+        case ("PATCH", "/v1/sessions/s"):
+            let body = jsonBody()
+            row.title = body?["title"] as? String ?? row.title
+            row.pinned = body?["pinned"] as? Bool ?? row.pinned
+            return try json(["session": row])
+        case ("POST", "/v1/sessions/s/fork"):
+            let body = jsonBody()
+            guard body?["atTurnId"] as? String == "t", body?["requestId"] as? String == "req"
+            else { throw ServiceError.invalidRequest }
+            row.id = "child"
+            return try json(row)
+        case ("DELETE", "/v1/sessions/child"):
+            return try json(Wire.SessionDeleteResponse(success: true))
+        case ("GET", "/v1/files") where url.query == "sessionId=s&attachmentsOnly=true&limit=50":
+            return try json(Wire.FileListResponse(data: [file], nextCursor: .value("more")))
+        case ("GET", "/v1/artifacts") where url.query == "sessionId=s&cursor=more&limit=50":
+            let saved = Wire.ArtifactInfo(artifactId: "a", createdAt: 2, file: .value(file), media: [],
+                origin: .init(sessionId: .value("s")), producer: .sessionPublish, projectState: .linked,
+                revision: 1, status: .saved, title: .value("Notes"))
+            var deleted = saved
+            deleted.artifactId = "b"
+            deleted.status = .deleted
+            deleted.file = .absent
+            return try json(Wire.ArtifactListResponse(data: [deleted, saved]))
+        default: throw ServiceError.invalidRequest
+        }
+    }
+
     override func startLoading() {
         guard let url = request.url, request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture",
               request.value(forHTTPHeaderField: "x-talos-computer") == "mac" else { return reject() }
         let payload: String
         switch (request.httpMethod, url.path) {
+        case _ where url.host == "management.test":
+            guard let response = try? management(url) else { return reject() }
+            payload = response
         case ("POST", "/v1/git/checkout/read"):
             guard let source = jsonBody()?["source"] as? [String: String],
                   source == ["kind": "project", "projectId": "p"] else { return reject() }
@@ -87,12 +157,34 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
             payload = Self.history
         case ("GET", "/v1/sessions/s/history") where url.query == "sort=desc&limit=20&cursor=before%2B":
             payload = Self.history.replacingOccurrences(of: #""data":["#, with: #""nextCursor":"older","data":["#)
+        case ("GET", "/v1/config/sessionMessageSendPolicy") where url.query == "nodeId=mac":
+            payload = #"{"type":"sessionMessageSendPolicy","policy":"queue"}"#
+        case ("GET", "/v1/models") where url.query == "nodeId=mac&providerKind=kernel":
+            payload = #"{"models":[]}"#
+        case ("POST", "/v1/message-queue/list") where url.host == "editing.test":
+            payload = Self.editQueue()
+        case ("POST", "/v1/message-queue/update"):
+            guard let body = jsonBody(), body["messageId"] as? String == "q",
+                  let input = body["input"] as? [String: Any],
+                  input["content"] as? [[String: String]] == [["type":"text","text":"New"],["type":"file","fileId":"f"]]
+            else { return reject() }
+            payload = Self.editQueue("New")
+        case ("POST", "/v1/message-queue/reorder"):
+            guard jsonBody()?["messageIds"] as? [String] == ["n", "loop", "q"] else { return reject() }
+            payload = Self.editQueue(swapped: true)
+        case ("POST", "/v1/message-queue/start"):
+            guard jsonBody()?["messageId"] as? String == "q" else { return reject() }
+            payload = #"{"requestId":"r","sessionId":"s","turnId":"new","status":"accepted"}"#
+        case ("POST", "/v1/turns/input") where url.host == "editing.test":
+            guard let body = jsonBody(), let id = body["clientRequestId"] as? String,
+                  let input = body["input"] as? [String: String], input["messageId"] == "q" else { return reject() }
+            payload = #"{"identity":{"sessionId":"s","turnId":"t"},"requestId":"\#(id)","messageId":"q"}"#
         case ("POST", "/v1/message-queue/list"), ("POST", "/v1/message-queue/add"):
-            payload = #"{"revision":1,"maxMessages":10,"messages":[{"id":"q","input":{"content":[{"type":"text","text":"Hi"}]}}]}"#
+            payload = #"{"revision":1,"maxMessages":10,"messages":[\#(Self.scheduled),{"id":"q","input":{"content":[{"type":"text","text":"Hi"}]}}]}"#
         case ("POST", "/v1/message-queue/delete"):
             guard let fields = jsonBody() as? [String: String],
                   fields == ["sessionId": "s", "messageId": "q"] else { return reject() }
-            payload = #"{"revision":2,"maxMessages":10,"messages":[]}"#
+            payload = #"{"revision":2,"maxMessages":10,"messages":[\#(Self.scheduled)]}"#
         case ("POST", "/v1/turns/input/withdraw"):
             guard let body = jsonBody(), body["identity"] as? [String: String] == ["sessionId": "s", "turnId": "t"],
                   body["messageId"] as? String == "a", body["clientRequestId"] as? String == "op" else { return reject() }
@@ -175,6 +267,42 @@ struct GatewayClientTests {
         #expect(page.olderCursor == "older")
         #expect(page.historyGeneration == 3)
         #expect(page.messages.map(\.text) == ["Hi"])
+    }
+
+    @Test func projectSessionManagementAndFiles() async throws {
+        let client = service(host: "management.test")
+        let pinned = try await client.pinnedSessions(projectID: "p")
+        #expect(pinned.map(\.id) == ["s", "other"])
+        let actions = try await client.actions(sessionID: "s", projectID: "p")
+        #expect(actions == SessionActionState(title: "Chat", pinned: true, canFork: true,
+            contextWindowTokens: 128000, contextUsedTokens: 4200, sessionTotalTokens: 10))
+        let renamed = try await client.renameSession("  New  ", sessionID: "s", projectID: "p")
+        #expect(renamed == "New")
+        try await client.setPinned(false, sessionID: "s")
+        let child = try await client.fork(sessionID: "s", projectID: "p", turnID: "t", requestID: "req")
+        #expect(child == "child")
+        try await client.deleteSession(sessionID: child)
+        try await client.changeContext(.compact, sessionID: "s", projectID: "p")
+        try await client.changeContext(.clear, sessionID: "s", projectID: "p")
+        let files = try await client.sessionFiles(.uploads, sessionID: "s", projectID: "p", cursor: nil)
+        #expect(files.nextCursor == "more")
+        #expect(files.items.first?.file.projectID == "p")
+        let page = try await client.sessionFiles(.published, sessionID: "s", projectID: "p", cursor: "more")
+        #expect(page.items.compactMap { $0.title } == ["Notes"])
+    }
+
+    @Test func queueActionsPreserveAttachmentsAndScheduledSlots() async throws {
+        let client = service(host: "editing.test")
+        let options = try await client.followUpOptions(provider: "kernel")
+        #expect(options.route == .queue && options.canSteer)
+        let items = try await client.userQueuedInputs(sessionID: "s")
+        #expect(items.map(\.canSteer) == [true, false])
+        let first = QueuedInput(id: "q", text: "Hi")
+        let second = QueuedInput(id: "n", text: "")
+        #expect(items.map(\.input) == [first, second])
+        for action in [UserQueueAction.edit(" New "), .swap(second), .start, .steer(turnID: "t")] {
+            try await client.changeQueuedInput(sessionID: "s", input: first, action: action)
+        }
     }
 
     @Test func followUpsAreBoundToTheActiveTurnAndCannotStartAnother() async throws {

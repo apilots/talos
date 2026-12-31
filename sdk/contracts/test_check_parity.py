@@ -15,6 +15,7 @@ REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import check_parity  # noqa: E402
+import stateful  # noqa: E402
 
 
 def _make_report(
@@ -30,19 +31,39 @@ def _make_report(
     sc_ids = scenarios if scenarios is not None else list(bundle["mandatoryScenarios"][profile])
     history = ("GET", "/v1/sessions/demo/history")
     events = ("GET", "/v1/sessions/demo/events")
-    from conformance import DIRECTORY, directory_route
+    from conformance import BEHAVIOR, DIRECTORY, directory_route
     requests = {
         "account-directory": [directory_route(name) for name in DIRECTORY],
         "target-isolation-and-logout": [history, events, ("POST", "/v1/auth/logout")],
-        "history-and-timeline-resume": [history, events, ("GET", "/v1/sessions/demo/timeline/recovery")],
         "project-turn-admission": [("POST", "/v1/turns/start")],
-        "write-uncertain-reconcile": [("GET", "/v1/sessions/demo/active-turn")],
         "preview-cancel-and-range": [("POST", "/v1/file-previews"), ("POST", "/v1/file-previews/read"), ("GET", "/v1/file-previews/resources/demo/report.txt"), ("POST", "/v1/file-previews/close")],
         "retry-admission": [("POST", "/v1/turns/retry")],
         "supported-relay-discovery": [("GET", "/health"), ("GET", "/v1/capabilities")],
     }
-    from positive import SCENARIO, probes
+    from positive import SCENARIO, examples, probes
     from probe_server import route
+    traces = {}
+    for scenario in BEHAVIOR["scenarios"]:
+        if scenario["id"] in bundle["_recovery"]:
+            trace = []
+            for op, status, cursor in stateful.expected_reads(scenario["id"]):
+                method, path = route(bundle["_remote"][op]["http"], {"sessionId": scenario["sessionId"]})
+                query = {"after_event_id": cursor} if cursor else {}
+                trace.append(dict(method=method, path=path, status=status, query=query,
+                                  headers={"accept": "text/event-stream"}))
+            traces[scenario["id"]] = trace
+        if "steps" in scenario:
+            trace = []
+            for wave in scenario["steps"]:
+                for op, params, _ in wave:
+                    method, path = route(bundle["_flowRoutes"][op]["http"], params)
+                    trace.append(dict(method=method, path=path, status=200, body={"method": op, "params": params}))
+            traces[scenario["id"]] = trace
+        if "examples" in scenario:
+            requests[scenario["id"]] = [
+                route(bundle["_remote"][op]["http"], case["params"] or {})
+                for op, case in examples(scenario).items()
+            ]
     generated = []
     for op, case in probes().items():
         method, path = route(bundle["_remote"][op]["http"], case["params"] or {})
@@ -53,6 +74,9 @@ def _make_report(
             if path == "/v1/app/request":
                 event["body"] = {"method": op, "params": case["params"]}
             generated.append(event)
+    traces[SCENARIO] = generated
+    for sid, calls in requests.items():
+        traces[sid] = [dict(method=m, path=p, status=206 if "/resources/" in p else 200) for m, p in calls]
     report = {
         "contractVersion": bundle["contractVersion"],
         "protocol": bundle["protocol"],
@@ -68,8 +92,8 @@ def _make_report(
         "generatedAt": generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "passed": True,
         "results": [
-            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(generated) if sid == SCENARIO else len(requests.get(sid, [])),
-             "trace": generated if sid == SCENARIO else [{"method": m, "path": p, "status": 206 if "/resources/" in p else 200} for m, p in requests.get(sid, [])]}
+            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(traces.get(sid, [])),
+             "trace": traces.get(sid, [])}
             for sid in sc_ids
         ],
     }
@@ -141,17 +165,30 @@ class TestAggregateEvidence(unittest.TestCase):
             now=self.now,
         )
 
+    def test_explicit_retirement_preserves_remaining_scenario_evidence(self) -> None:
+        prior = {"scenarios": [{"id": "read", "positiveOperations": ["legacy/read", "item/read"]}]}
+        current = {"item/read": {}}
+        bundle = {
+            "_remote": current,
+            "_positive": {"read": ["item/read"]},
+            "_retired": check_parity._retired_operations({"retiredOperations": {"legacy/read": "Replaced by item/read"}}),
+            "statefulScenarios": [],
+        }
+        errors = []
+        check_parity._compare_requirements(current | {"legacy/read": {}}, prior, bundle, errors)
+        self.assertEqual(errors, [])
+
     def test_current_contract_and_successful_special_transports(self) -> None:
         errors = []
         check_parity._compare_base(REPO_ROOT, "HEAD", self.bundle, errors)
         self.assertEqual(errors, [])
         trace = [
             {"method": "POST", "path": "/v1/app/request", "status": 200,
-             "body": {"method": "config/delete", "params": {"nodeId": "mac", "path": "webSearch"}}},
+             "body": {"method": "swarm/list", "params": {"sessionId": "demo"}}},
             {"method": "GET", "path": "/v1/desktop/stream", "status": 101},
             {"method": "GET", "path": "/v1/file-previews/resources/demo/path/report.txt", "status": 206},
         ]
-        for operation in ("config/delete", "transfer/appRequest", "stream/desktop", "transfer/filePreviewResource"):
+        for operation in ("transfer/appRequest", "stream/desktop", "transfer/filePreviewResource"):
             spec = self.bundle["_remote"][operation]
             self.assertTrue(check_parity._observed_transport(operation, spec, trace, "swift"), operation)
 
@@ -191,8 +228,11 @@ class TestAggregateEvidence(unittest.TestCase):
             )
             self.assertTrue(res["passed"], res["errors"])
             for target in res["targets"].values():
+                self.assertEqual(target["statefulScenarios"], sorted(self.bundle["statefulScenarios"]))
                 self.assertEqual(target["positiveOperations"]["discovery/capabilities"],
                                  {"supported-relay-discovery": "GET /v1/capabilities"})
+                self.assertEqual(target["positiveOperations"]["transfer/appRequest"],
+                                 {"swarm-confirm-plan": "http_rpc_dispatch"})
             self.assertTrue(res["targets"]["typescript:web:remote_client"]["compatibleOlderClient"])
             self.assertEqual(len(res["exclusions"]), 1)
 

@@ -37,16 +37,15 @@ impl AppServerClient {
         let token = config.access_token.clone();
         let computer = config.computer_id.clone();
         let manager = ComputerConnectionManager::new(config, transport.clone(), device)?;
-        let mut client = Self::from_http_client(
-            transport.control_client(),
+        Ok(Self::from_http(ComputerHttpTransport {
+            client: transport.control_client(),
+            routes: Some(Arc::new(RoutedComputer { manager, transport })),
             origin,
-            token,
-            Some(computer),
-            HttpAuthMode::ExplicitUser,
-        );
-        client.computer_http.as_mut().expect("HTTP client").routes =
-            Some(Arc::new(RoutedComputer { manager, transport }));
-        Ok(client)
+            access_token: token,
+            computer_id: Some(computer),
+            auth_mode: HttpAuthMode::ExplicitUser,
+            tasks: Default::default(),
+        }))
     }
 
     /// Dispatch a decoded product operation without accepting caller-provided

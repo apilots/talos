@@ -13,6 +13,15 @@ from ci_plan import plan, scenario_task, task_roots
 
 
 class ChangeScopeTests(unittest.TestCase):
+    def test_sdk_scope_tracks_contracts_and_build_inputs(self):
+        for path in ('sdk/contracts/behavior.json', 'sdk/swift/Package.swift', 'sdk/kotlin/build.gradle.kts',
+                     'sdk/rust/src/lib.rs', 'sdk/typescript/packages/core/src/client.ts',
+                     'talos-rs/crates/gateway/app-protocol/src/manifest.rs', 'talos-rs/crates/common/types/src/lib.rs',
+                     'talos-app/pnpm-lock.yaml', '.github/workflows/sdk-parity.yml'):
+            self.assertTrue(should_run('sdk', [path]), path)
+        self.assertFalse(should_run('sdk', ['sdk/README.md', 'mobile/ios/View.swift', 'mobile/android/View.kt',
+                                            'talos-app/web/src/App.tsx', 'talos-rs/apps/tui/src/main.rs']))
+
     def test_mockllm_helper_and_rust_changes_select_harness_and_consumers(self):
         for path in ('talos-rs/crates/common/llm/mock/python/mockllm.py',
                      'talos-rs/crates/common/llm/mock/src/lib.rs'):

@@ -41,7 +41,6 @@ import Testing
     try await probe.check("computer/rename", GatewayAPI.computerRename)
     try await probe.check("computer/rotateCredential", GatewayAPI.computerRotateCredential)
     try await probe.check("computer/setStatus", GatewayAPI.computerSetStatus)
-    try await probe.check("config/delete", GatewayAPI.configDelete)
     try await probe.check("config/get", GatewayAPI.configGet)
     try await probe.check("config/reload", GatewayAPI.configReload)
     try await probe.check("config/update", GatewayAPI.configUpdate)

@@ -20,7 +20,7 @@ internal fun sessionParams(id: String, passive: Boolean = false): JsonObject {
     }
 }
 
-private val PATH_PARAM_PATTERN = Regex("\\{([^}]+)}")
+private val PATH_PARAM_PATTERN = Regex("\\{([^}]+)\\}")
 
 internal class GatewayHttpExecutor(
     private val http: Transport,

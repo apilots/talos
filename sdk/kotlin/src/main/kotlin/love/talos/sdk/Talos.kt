@@ -1,6 +1,7 @@
 package love.talos.sdk
 
 import kotlinx.coroutines.flow.Flow
+import love.talos.sdk.generated.CloudLoginClientKind
 import love.talos.sdk.generated.CloudLoginStartRequest
 import love.talos.sdk.generated.GatewayHttpBindings
 import java.io.IOException
@@ -11,7 +12,8 @@ import love.talos.sdk.generated.GatewayPaths
 
 interface Talos {
     suspend fun checkService()
-    suspend fun startLogin(): LoginAttempt
+    suspend fun startLogin(): LoginAttempt = startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "Talos Kotlin"))
+    suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt = fail(TalosException.Reason.UNAVAILABLE)
     suspend fun pollLogin(loginId: String): LoginResult
     suspend fun cancelLogin(loginId: String)
     suspend fun verify(credential: Credential): Credential
@@ -20,12 +22,12 @@ interface Talos {
     fun gateway(credential: Credential, nodeId: String): Gateway
 
     companion object {
-        fun production(): Talos = Connections()
+        fun production(): Talos = TalosClient.production()
     }
 }
 
 interface TalosClient : Talos {
-    suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt
+    override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt
     suspend fun health(): JsonObject
     suspend fun capabilities(): JsonObject
     suspend fun mcpOauthCallback(state: String, code: String? = null, error: String? = null,
@@ -108,6 +110,8 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
 }
 
 interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway {
+    /** New event IDs applied after the baseline, including each record applied during replay. */
+    fun observeTimelineCursors(sessionId: String): Flow<String>
     val typed: TypedGateway get() = TypedGateway(this)
 }
 

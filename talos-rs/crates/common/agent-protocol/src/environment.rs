@@ -51,7 +51,6 @@ macro_rules! for_each_environment_method {
             // Config
             (get_config, (talos_types::ConfigGetRequest), talos_types::ConfigResponse, (|_: &talos_types::ConfigGetRequest| false))
             (update_config, (talos_types::ConfigUpdateRequest), talos_types::ConfigResponse, (|params: &talos_types::ConfigUpdateRequest| params.value.requires_runtime_reload()))
-            (delete_config, (talos_types::ConfigDeleteRequest), talos_types::ConfigDeleteResponse, (|_: &talos_types::ConfigDeleteRequest| true))
             (reload_config, (talos_types::ConfigReloadRequest), talos_types::ConfigReloadResponse, (|_: &talos_types::ConfigReloadRequest| true))
             // Desktop
             (desktop_open, (talos_types::DesktopSessionOpen), (), (|_: &talos_types::DesktopSessionOpen| false))

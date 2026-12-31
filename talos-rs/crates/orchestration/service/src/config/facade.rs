@@ -46,22 +46,6 @@ impl TalosService {
             .update_config(crate::access::environment_context(actor), request)
             .await
     }
-    pub async fn delete_config(
-        &self,
-        actor: &Actor,
-        mut request: ConfigDeleteRequest,
-    ) -> TalosResult<ConfigDeleteResponse> {
-        let node = request
-            .node_id
-            .take()
-            .unwrap_or_else(|| LOCAL_COMPUTER_ID.to_owned());
-        let node = self.resolve_computer_node(actor, &node).await?;
-        let _guard = self.execution_gate.for_key(&node).write_owned().await;
-        let environment = self.local_environment(actor, Some(&node)).await?;
-        environment
-            .delete_config(crate::access::environment_context(actor), request)
-            .await
-    }
     pub async fn reload_config(
         &self,
         actor: &Actor,

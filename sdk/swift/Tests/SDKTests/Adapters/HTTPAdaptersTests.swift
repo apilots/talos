@@ -30,14 +30,6 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sample")
             echo = ["projects": []]
         }
-        if parts.percentEncodedPath == "/v1/app/request",
-           let body = echo["body"] as? [String: Any], body["method"] as? String == "config/delete" {
-            #expect(request.httpMethod == "POST")
-            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer example")
-            #expect(request.value(forHTTPHeaderField: "x-talos-computer") == "mac")
-            #expect(body["params"] as? [String: String] == ["nodeId": "mac", "path": "webSearch"])
-            echo = ["success": true]
-        }
         if parts.percentEncodedPath == "/v1/llm" {
             #expect(parts.percentEncodedQuery == "nodeId=mac")
             if request.httpMethod == "PUT" {
@@ -102,8 +94,6 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
     #expect(put["route"] == .string("PUT /v1/config"))
     #expect(put["body"] == config)
     #expect(put["query"] == .string("nodeId=mac"))
-    let deleted = try await client.api.configDelete(.init(path: "webSearch"))
-    #expect(deleted.success)
     guard case .llm(let read, _, _, _) = try await client.getLLM(),
           case .llm(let saved, _, _, _) = try await client.updateLLM(.init(model: "sample")) else {
         Issue.record("Unexpected LLM response")
@@ -130,7 +120,7 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
     #expect(status["query"] == .string("login_id=a%2Bb"))
     let cancel = try await http.specialOperation("auth/login/cancel", params: fields)
     #expect(cancel["body"] == .object(fields))
-    for method in ["config/delete", "auth/session/read", "auth/session/clear"] {
+    for method in ["auth/session/read", "auth/session/clear"] {
         await #expect(throws: GatewayTransportError.unsupported(method)) {
             try await http.specialOperation(method, params: [:])
         }

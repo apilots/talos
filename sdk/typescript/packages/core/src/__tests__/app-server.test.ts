@@ -179,7 +179,6 @@ describe("AppServerClient", () => {
     await client.listProjects({});
     await client.getLlmConfig();
     await client.updateLlmConfig(testLlmConfig);
-    await client.configDelete("webSearch");
     await client.createProject({ name: "Talos", directory: "/tmp/talos" });
     await client.patchProject({ project_id: "project-1", name: "Talos Core" });
     await client.recoverTimeline({
@@ -243,7 +242,6 @@ describe("AppServerClient", () => {
           value: { type: "llm", value: testLlmConfig },
         },
       },
-      { method: "config/delete", params: { path: "webSearch" } },
       { method: "project/create", params: { name: "Talos", directory: "/tmp/talos" } },
       { method: "project/patch", params: { project_id: "project-1", name: "Talos Core" } },
       {

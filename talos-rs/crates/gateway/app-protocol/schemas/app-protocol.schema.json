@@ -7318,24 +7318,6 @@
           "properties": {
             "method": {
               "enum": [
-                "config/delete"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/ConfigDeleteRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "config/reload"
               ],
               "type": "string"
@@ -8687,34 +8669,6 @@
       },
       "required": [
         "versions"
-      ],
-      "type": "object"
-    },
-    "ConfigDeleteRequest": {
-      "properties": {
-        "nodeId": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path"
-      ],
-      "type": "object"
-    },
-    "ConfigDeleteResponse": {
-      "properties": {
-        "success": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "success"
       ],
       "type": "object"
     },
@@ -10945,9 +10899,6 @@
         "computer/setStatus": {
           "$ref": "#/definitions/NodeInfo"
         },
-        "config/delete": {
-          "$ref": "#/definitions/ConfigDeleteResponse"
-        },
         "config/get": {
           "$ref": "#/definitions/ConfigResponse"
         },
@@ -11301,7 +11252,6 @@
         "computer/rename",
         "computer/rotateCredential",
         "computer/setStatus",
-        "config/delete",
         "config/get",
         "config/reload",
         "config/update",
@@ -25357,9 +25307,6 @@
     "computer_list_response": {
       "$ref": "#/definitions/ComputerListResponse"
     },
-    "config_delete_response": {
-      "$ref": "#/definitions/ConfigDeleteResponse"
-    },
     "config_reload_response": {
       "$ref": "#/definitions/ConfigReloadResponse"
     },
@@ -25797,7 +25744,6 @@
     "cloud_login_status_response",
     "collaboration_tool_result",
     "computer_list_response",
-    "config_delete_response",
     "config_reload_response",
     "config_response",
     "created_node",

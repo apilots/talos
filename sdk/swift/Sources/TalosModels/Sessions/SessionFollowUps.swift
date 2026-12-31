@@ -27,3 +27,26 @@ public protocol FollowUpServing: Sendable {
     func deleteQueuedInput(sessionID: String, messageID: String) async throws -> [QueuedInput]
     func followUp(_ request: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt
 }
+
+public struct UserQueueItem: Sendable {
+    public let input: QueuedInput
+    public let canSteer: Bool
+
+    public init(input: QueuedInput, canSteer: Bool) {
+        self.input = input
+        self.canSteer = canSteer
+    }
+}
+
+public enum UserQueueAction: Sendable, Equatable {
+    case edit(String)
+    case swap(QueuedInput)
+    case steer(turnID: String)
+    case start
+}
+
+public protocol UserQueueControlling: Sendable {
+    func followUpOptions(provider: String) async throws -> (route: FollowUpRoute, canSteer: Bool)
+    func userQueuedInputs(sessionID: String) async throws -> [UserQueueItem]
+    func changeQueuedInput(sessionID: String, input: QueuedInput, action: UserQueueAction) async throws
+}

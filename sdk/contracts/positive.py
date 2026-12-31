@@ -50,7 +50,6 @@ VALUES = {
 FIELDS = {
     ("SubagentRef", "path"): "/root/reviewer",
     ("SubagentRef", "sessionId"): "child-a",
-    ("ConfigDeleteRequest", "path"): "llm",
 }
 OPTIONAL = {
     "nodeId",
@@ -123,12 +122,35 @@ def pairs():
     }
 
 
+def examples(scenario):
+    """Use the same native operation drivers for named business examples."""
+    generated = set(operations())
+    cases = {}
+    for op, fields in scenario["examples"].items():
+        if op not in generated or op not in pairs() or not fields or fields.keys() - {"params", "response"}:
+            raise ValueError(f"Invalid generated example {scenario['id']}: {op}")
+        cases[op] = pairs()[op] | fields
+    if not cases:
+        raise ValueError(f"Empty example set {scenario['id']}")
+    return cases
+
+
 def validate():
     from jsonschema import Draft7Validator
 
     defs = wire_definitions()
     requests, results = rpc_signatures(defs)
-    for op, case in pairs().items():
+    scenarios = json.loads((HERE / "behavior.json").read_text())["scenarios"]
+    import stateful
+
+    cases = list(pairs().items())
+    for flow in stateful.flows().values():
+        for wave in flow:
+            cases.extend((op, dict(params=params, response=response)) for op, params, response in wave)
+    for scenario in scenarios:
+        if "examples" in scenario:
+            cases.extend(examples(scenario).items())
+    for op, case in cases:
         for field, spec in (("params", requests[op]), ("response", results[op])):
             Draft7Validator({"definitions": defs, "allOf": [spec]}).validate(
                 case[field]
@@ -136,7 +158,7 @@ def validate():
     Draft7Validator({"definitions": defs, "$ref": "#/definitions/LlmConfig"}).validate(
         probes()["transfer/llmConfigWrite"]["params"]
     )
-    print(f"Validated {len(requests)} generated RPC pairs")
+    print(f"Validated {len(cases)} generated RPC pairs")
 
 
 def probes():

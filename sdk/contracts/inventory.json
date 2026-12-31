@@ -5,12 +5,12 @@
     "minor": 6
   },
   "fixtureVersion": "1",
-  "digest": "sha256:0fee57d44e4a8dba1dcc6d3fd6003b949a997c3e9c24e3fa6f6a52e823b6b0ea",
+  "digest": "sha256:918f8075a13a1ac27888f9fcaf24376e175d24a8c4a5059b61ea77822ef7852c",
   "counts": {
-    "totalOperations": 151,
-    "rpcOperations": 142,
+    "totalOperations": 150,
+    "rpcOperations": 141,
     "generatedHttpRoutes": 106,
-    "manualHttpRoutes": 26,
+    "manualHttpRoutes": 25,
     "explicitNonRpcOperations": 9
   },
   "profiles": {
@@ -1193,38 +1193,6 @@
         "mode": "json",
         "scope": "root",
         "source": "generated",
-        "supportsRange": false
-      }
-    },
-    {
-      "id": "config/delete",
-      "kind": "rpc",
-      "transports": [
-        "in_process",
-        "json_rpc_stdio",
-        "http_rpc_dispatch"
-      ],
-      "profiles": {
-        "remote_client": "required",
-        "local_ipc": "required",
-        "embedded": "required"
-      },
-      "rpc": {
-        "variant": "ConfigDelete",
-        "rustMethod": "delete_config",
-        "requestType": "ConfigDeleteRequest",
-        "responseType": "ConfigDeleteResponse",
-        "paramDefault": "obj",
-        "transferLane": "normal",
-        "targetBinding": "opt_node_id",
-        "transportOnly": false
-      },
-      "http": {
-        "verb": "POST",
-        "path": "/v1/app/request",
-        "mode": "json",
-        "scope": "computer",
-        "source": "rpc_dispatch",
         "supportsRange": false
       }
     },

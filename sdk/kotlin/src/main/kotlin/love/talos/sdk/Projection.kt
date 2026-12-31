@@ -155,8 +155,7 @@ internal class Projection private constructor(
                 ordered.lastOrNull()?.primaryCompletion(receipts),
                 maxOf(active?.lastEventSeq ?: 0L, stable),
                 when {
-                    newerReturn -> page.lastStableEventId
-                    active?.lastEventSeq == 0L -> null
+                    newerReturn || active?.lastEventSeq == 0L -> page.lastStableEventId
                     else -> active?.lastEventId ?: page.lastStableEventId
                 },
             )

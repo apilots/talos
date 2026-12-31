@@ -3,8 +3,8 @@ use std::sync::Arc;
 use talos_config::{ConfigStore, WebSearchProviderRuntimeConfig, WebSearchToolConfig};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{
-    ConfigDeleteRequest, ConfigDeleteResponse, ConfigGetRequest, ConfigPath, ConfigReloadRequest,
-    ConfigReloadResponse, ConfigResponse, ConfigUpdateRequest, ConfigValue,
+    ConfigGetRequest, ConfigPath, ConfigReloadRequest, ConfigReloadResponse, ConfigResponse,
+    ConfigUpdateRequest, ConfigValue,
 };
 use tokio::sync::RwLock;
 
@@ -131,14 +131,6 @@ impl ConfigService {
         }
     }
 
-    pub fn delete_config(&self, request: ConfigDeleteRequest) -> TalosResult<ConfigDeleteResponse> {
-        Self::validate_delete_path(&request.path)?;
-        Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "config delete is not supported for llm".to_string(),
-        ))
-    }
-
     pub async fn reload_config(
         &self,
         _request: ConfigReloadRequest,
@@ -157,16 +149,6 @@ impl ConfigService {
     /// Builds the composition-root replacement before config persistence.
     fn prepare_reload(&self, trigger: ConfigReloadTrigger) -> TalosResult<ConfigReloadPlan> {
         (self.reload_hook)(trigger)
-    }
-
-    fn validate_delete_path(path: &str) -> TalosResult<()> {
-        match path {
-            "" | "llm" | "webSearch" => Ok(()),
-            other => Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("unsupported config path: {}", other),
-            )),
-        }
     }
 }
 
