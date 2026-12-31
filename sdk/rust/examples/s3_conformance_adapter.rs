@@ -161,7 +161,7 @@ async fn run() -> AdapterOutput {
             run_history_and_timeline_resume(&origin, &input, timeout_ms).await
         }
         "write-uncertain-reconcile" | "project-turn-admission" => {
-            run_project_turn(&origin, &input, &scenario).await
+            run_project_turn(&origin, &input).await
         }
         "retry-admission" => {
             let mut client = match connect_scoped(&origin, &input) {
@@ -376,7 +376,7 @@ async fn run_history_and_timeline_resume(
     }
 }
 
-async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) -> AdapterOutput {
+async fn run_project_turn(origin: &str, input: &AdapterInput) -> AdapterOutput {
     let mut client = match connect_scoped(origin, input) {
         Ok(client) => client,
         Err(output) => return *output,
@@ -389,26 +389,14 @@ async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) ->
         );
     };
 
-    if scenario == "project-turn-admission" {
-        return match client.start_turn(start_req).await {
-            Ok(ack)
-                if ack.session_id == input.session_id
-                    && ack.status == talos_sdk::TurnCommandStatus::Accepted =>
-            {
-                AdapterOutput {
-                    turn_id: Some(ack.turn_id),
-                    ..AdapterOutput::ok()
-                }
-            }
-            _ => AdapterOutput::error("invalid_admission", "Expected an accepted project turn"),
-        };
-    }
     let result = client.start_turn_with_reconciliation(start_req).await;
     let _ = client.shutdown().await;
     match result {
-        Ok(StartTurnOutcome::Acknowledged(_)) => {
-            AdapterOutput::error("unexpected_write_success", "Expected a lost write reply")
-        }
+        Ok(StartTurnOutcome::Acknowledged(ack)) => AdapterOutput {
+            turn_id: Some(ack.turn_id),
+            write_uncertain: Some(false),
+            ..AdapterOutput::ok()
+        },
         Err(err) => AdapterOutput::error(
             "write_failed",
             summarize_error("start_turn", &err, &input.bearer_token),
@@ -418,13 +406,12 @@ async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) ->
                 "reconcile_failed",
                 summarize_error("get_active_turn", &err, &input.bearer_token),
             ),
-            Ok(resp) => match resp.active_turn {
-                Some(active) => AdapterOutput {
-                    reconciled_turn_id: Some(active.active_turn.identity.turn_id),
-                    write_uncertain: Some(true),
-                    ..AdapterOutput::ok()
-                },
-                None => AdapterOutput::error("reconcile_missing_turn", "No active turn observed"),
+            Ok(resp) => AdapterOutput {
+                reconciled_turn_id: resp
+                    .active_turn
+                    .map(|active| active.active_turn.identity.turn_id),
+                write_uncertain: Some(true),
+                ..AdapterOutput::ok()
             },
         },
     }

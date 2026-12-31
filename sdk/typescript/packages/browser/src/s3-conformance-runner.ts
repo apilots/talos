@@ -121,20 +121,14 @@ export async function runS3Scenario(
         : { status: "error", errorCode: "invalid_admission" };
     }
 
-    case "project-turn-admission": {
-      const ack = await scoped.turns.start(input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest);
-      return ack.status === "accepted" && ack.sessionId === input.sessionId
-        ? { status: "ok", turnId: ack.turnId }
-        : { status: "error", errorCode: "invalid_admission" };
-    }
-
+    case "project-turn-admission":
     case "write-uncertain-reconcile": {
       const startRequest = input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest;
       const result = await scoped.startTurnWithReconciliation(startRequest);
       return {
         status: "ok",
         writeUncertain: result.uncertain,
-        reconciledTurnId: result.uncertain ? result.activeTurn?.identity.turnId : result.admission.turnId,
+        ...(result.uncertain ? { reconciledTurnId: result.activeTurn?.identity.turnId } : { turnId: result.admission.turnId }),
       };
     }
 

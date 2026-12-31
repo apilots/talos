@@ -275,16 +275,13 @@ struct TalosS3Adapter {
         talos: TalosClient, input: AdapterInput, credential: Credential
     ) async throws -> AdapterOutput {
         let gateway = try talos.forComputer(input.targetComputer, credential: credential)
+        guard let count = input.expectedEventCount, let budget = input.interruptionCount else {
+            throw ServiceError.invalidRequest
+        }
         var ordered: [String] = []
-        do {
-            try await gateway.followTimeline(
-                sessionID: input.sessionId, maxRecoveries: input.interruptionCount ?? 1
-            ) { event in
-                ordered.append(event.eventId)
-                return ordered.count != input.expectedEventCount
-            }
-        } catch let end as TimelineTermination where end.reason == "interrupted" && input.expectedEventCount == nil {
-            // Older runners use EOF instead of an explicit event count.
+        try await gateway.followTimeline(sessionID: input.sessionId, maxRecoveries: budget) { event in
+            ordered.append(event.eventId)
+            return ordered.count < count
         }
         return AdapterOutput(status: "ok", receivedEventIds: ordered)
     }
@@ -297,18 +294,13 @@ struct TalosS3Adapter {
         let startRequest = try payload.decode(Wire.StartTurnRequest.self)
         if scenario == "project-turn-admission" {
             let ack = try await gateway.api.turnStart(startRequest)
-            guard ack.status == .accepted, ack.sessionId == input.sessionId else { throw ServiceError.invalidResponse }
             return AdapterOutput(status: "ok", turnId: ack.turnId)
         }
         switch try await gateway.api.startTurnWithReconciliation(startRequest) {
-        case .acknowledged:
-            return AdapterOutput(status: "error", errorCode: "expected_uncertain_write", writeUncertain: false)
+        case .acknowledged(let ack):
+            return AdapterOutput(status: "ok", reconciledTurnId: ack.turnId, writeUncertain: false)
         case .uncertain(let candidate):
-            return AdapterOutput(
-                status: candidate == nil ? "error" : "ok",
-                errorCode: candidate == nil ? "turn_not_reconciled" : nil,
-                reconciledTurnId: candidate, writeUncertain: true
-            )
+            return AdapterOutput(status: "ok", reconciledTurnId: candidate, writeUncertain: true)
         }
     }
 

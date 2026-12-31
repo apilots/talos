@@ -18,9 +18,7 @@ suspend fun GatewayClient.startTurnWithReconciliation(request: StartTurnRequest)
     val ack = try {
         api.turnStart(request)
     } catch (error: TalosException) {
-        if (error.reason != TalosException.Reason.NETWORK && error.reason != TalosException.Reason.UNAVAILABLE) {
-            throw error
-        }
+        if (error.reason != TalosException.Reason.NETWORK) throw error
         val active = api.sessionActiveTurn(SessionActiveTurnRequest(request.sessionId)).activeTurn
         if (active != null) Identity(active.identity.sessionId, active.identity.turnId).checked(request.sessionId)
         return TurnStartResult.Uncertain(error, active)

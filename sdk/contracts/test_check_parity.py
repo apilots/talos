@@ -15,6 +15,7 @@ REPO_ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
 import check_parity  # noqa: E402
+import stateful  # noqa: E402
 
 
 def _make_report(
@@ -34,9 +35,7 @@ def _make_report(
     requests = {
         "account-directory": [directory_route(name) for name in DIRECTORY],
         "target-isolation-and-logout": [history, events, ("POST", "/v1/auth/logout")],
-        "history-and-timeline-resume": [history, events, ("GET", "/v1/sessions/demo/timeline/recovery")],
         "project-turn-admission": [("POST", "/v1/turns/start")],
-        "write-uncertain-reconcile": [("GET", "/v1/sessions/demo/active-turn")],
         "preview-cancel-and-range": [("POST", "/v1/file-previews"), ("POST", "/v1/file-previews/read"), ("GET", "/v1/file-previews/resources/demo/report.txt"), ("POST", "/v1/file-previews/close")],
         "retry-admission": [("POST", "/v1/turns/retry")],
         "supported-relay-discovery": [("GET", "/health"), ("GET", "/v1/capabilities")],
@@ -45,8 +44,14 @@ def _make_report(
     from probe_server import route
     traces = {}
     for scenario in BEHAVIOR["scenarios"]:
-        if "streams" in scenario:
-            requests[scenario["id"]] = requests["history-and-timeline-resume"]
+        if scenario["id"] in bundle["_recovery"]:
+            trace = []
+            for op, status, cursor in stateful.expected_reads(scenario["id"]):
+                method, path = route(bundle["_remote"][op]["http"], {"sessionId": scenario["sessionId"]})
+                query = {"after_event_id": cursor} if cursor else {}
+                trace.append(dict(method=method, path=path, status=status, query=query,
+                                  headers={"accept": "text/event-stream"}))
+            traces[scenario["id"]] = trace
         if "steps" in scenario:
             trace = []
             for wave in scenario["steps"]:

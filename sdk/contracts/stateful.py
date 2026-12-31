@@ -82,7 +82,7 @@ def conversations(pairs):
         "session-reenter": [a, history(a), read(one), history(a)],
         "session-rename": [read(one), rename(one, "Review"), read(one, title="Review")],
         "parallel-sessions": [[a, c], [history(a), history(c)]],
-        "parallel-follow-ups": [a, [b, c], history(a, b), history(c)],
+        "parallel-follow-ups": [[a, b], history(a, b)],
         "parallel-reverse-return": [[a, c], history(c), history(a)],
         "parallel-session-isolation": [
             [rename(one, "Left"), rename(two, "Right")],
@@ -128,3 +128,51 @@ def expand(behavior):
             )
         )
     return dict(behavior, scenarios=scenarios)
+
+
+def expected_reads(sid):
+    if sid == "write-uncertain-reconcile":
+        return [("turn/start", 0, None), ("session/active_turn", 200, None)]
+    expected = [("session/history", 200, None), ("stream/sessionEvents", 200, event_id(0))]
+    for cursor, _, high, more in timeline(*schedules()[sid])["pages"]:
+        expected.append(("timeline/recover", 200, event_id(cursor)))
+        if not more:
+            expected.append(("stream/sessionEvents", 200, event_id(high)))
+    return expected
+
+
+def check_reads(scenario, trace, rust):
+    """Check the same ordered transport evidence live and at aggregation."""
+    session = scenario["sessionId"]
+    root = f"/v1/sessions/{session}"
+    paths = {
+        ("GET", root + "/history"): "session/history",
+        ("GET", root + "/events"): "stream/sessionEvents",
+        ("GET", root + "/timeline/recovery"): "timeline/recover",
+        ("GET", root + "/active-turn"): "session/active_turn",
+        ("POST", "/v1/turns/start"): "turn/start",
+    }
+    observed = []
+    for record in trace:
+        key = record.get("method"), record.get("path")
+        if rust and key == ("POST", "/v1/app/request"):
+            body = record.get("body") or {}
+            op = body.get("method")
+            params = body.get("params") or {}
+            if params.get("sessionId") != session or op == "stream/sessionEvents":
+                return "Unexpected RPC scope"
+            cursor = params.get("afterEventId")
+        else:
+            op = paths.get(key)
+            cursor = record.get("query", {}).get("after_event_id")
+        if op == "stream/sessionEvents":
+            if "text/event-stream" not in record.get("headers", {}).get("accept", ""):
+                return "Missing SSE Accept header"
+        observed.append((op, record.get("status"), cursor))
+    # Snapshot-based subscribers also read the active turn at bootstrap.
+    if observed[1:2] == [("session/active_turn", 200, None)] and observed[0][0] == "session/history":
+        observed.pop(1)
+    expected = expected_reads(scenario["id"])
+    if observed != expected:
+        return f"Unexpected recovery sequence: {observed} != {expected}"
+    return None

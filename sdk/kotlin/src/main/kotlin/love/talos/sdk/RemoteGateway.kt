@@ -100,9 +100,10 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
             closeWhenIdle, closeOnTerminal, limit).transform { frame ->
             val data = decode<JsonObject>(frame.data)
             if (frame.event == "subscription/terminated") {
-                if ("sessionId" in data && data.required("sessionId") != sessionId) fail()
-                val reason = data.required("reason")
-                if (reason != "completed") throw TalosException(TalosException.Reason.UNAVAILABLE, reason)
+                val reason = http.terminationReason(data, sessionId)
+                if (reason != "completed" && reason != "session_deleted") {
+                    throw TalosException(TalosException.Reason.UNAVAILABLE, reason)
+                }
                 return@transform
             }
             if (frame.event.startsWith("timeline/")) {

@@ -384,6 +384,8 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
         "mandatoryScenarios": mandatory_by_profile,
         "inventorySummary": inv_info["summary"],
         "_operations": inv_info["operations"],
+        "_recovery": {sc["id"]: sc for sc in behavior["scenarios"]
+                      if "streams" in sc or sc["id"] == "write-uncertain-reconcile"},
         "_flowRoutes": {op["id"]: op for op in parsed["sdk/contracts/inventory.json"]["operations"] if op["id"] in stateful.operations()},
         "_remote": remote,
         "_positive": positive,
@@ -816,6 +818,10 @@ def aggregate_reports(
             passed_scenarios.append(sid)
             if prof == "remote_client":
                 trace = res.get("trace")
+                if sid in bundle["_recovery"]:
+                    issue = stateful.check_reads(bundle["_recovery"][sid], trace or [], lang == "rust")
+                    if issue:
+                        errors.append(f"{target_key}: {sid} {issue}")
                 if sid in stateful.flows():
                     pending = list(trace or [])
                     for wave in stateful.flows()[sid]:

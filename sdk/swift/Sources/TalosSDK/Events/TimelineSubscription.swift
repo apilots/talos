@@ -15,6 +15,11 @@ public struct TimelineTermination: Error, Equatable, Sendable, Decodable {
     public let reason: String
     public let message: String
     public let error: GatewayValue?
+
+    var canRecover: Bool {
+        ["interrupted", "lagged", "slow_consumer"].contains(reason)
+            && (error == nil || error?["code"]?.string == "serviceUnavailable")
+    }
 }
 
 public struct TimelineSubscription: Sendable {
@@ -90,7 +95,7 @@ struct TimelineSink: Sendable {
         switch method {
         case "subscription/terminated":
             guard let end = try? value.decode(TimelineTermination.self) else { throw ServiceError.invalidResponse }
-            if end.reason == "completed" { return false }
+            if end.error == nil, end.reason == "completed" || end.reason == "session_deleted" { return false }
             throw end
         case "session/activeTurnChanged":
             struct Status: Decodable {

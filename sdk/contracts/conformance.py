@@ -174,7 +174,7 @@ def make_recovery(
     rec = json.loads(json.dumps(CASES["empty-recovery"]))
     if after_event_id:
         rec["replay"]["cursorStatus"] = "current"
-    if scenario_id == "history-and-timeline-resume":
+    if scenario_id == "history-and-timeline-resume" and page is not None:
         _, events, high, more = page
         rec["activeTurn"] = make_timeline_active_turn(session_id, stateful.event_id(high), BASE_TS + high)
         replay = rec["replay"]
@@ -317,6 +317,10 @@ class FixtureState:
         self.preview_read_done.set()
         self.preview_read_in_flight = 0
         self.preview_cancel_observed = False
+
+    def next_page(self):
+        with self.lock:
+            return next(self.pages, None)
 
     def record(
         self,
@@ -539,7 +543,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 if params.get("sessionId") != sess or (after_id is not None and not isinstance(after_id, str)):
                     state.record("POST", path, query, dict(self.headers), body, 400, True)
                     return self._send(400, api_err("invalidRequest", "Invalid timeline/recover params"))
-                rec = make_recovery(sid, sess, after_id, state.start_count >= 1, next(state.pages, None))
+                rec = make_recovery(sid, sess, after_id, state.start_count >= 1, state.next_page())
                 state.record("POST", path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(rec))
             if rpc_method == "session/active_turn":
@@ -635,7 +639,7 @@ def start_fixture_server(state: FixtureState) -> tuple[ThreadingHTTPServer, str]
                 return self._stream_sse(sid, sess, query)
 
             if path == f"/v1/sessions/{sess}/timeline/recovery" and method == "GET":
-                rec = make_recovery(sid, sess, query.get("after_event_id"), state.start_count >= 1, next(state.pages, None))
+                rec = make_recovery(sid, sess, query.get("after_event_id"), state.start_count >= 1, state.next_page())
                 state.record(method, path, query, dict(self.headers), body, 200, True)
                 return self._send(200, api_ok(rec))
 
@@ -780,6 +784,10 @@ def evaluate(
         if r["path"].startswith(PRODUCT_PREFIXES)
         or r["path"] == "/v1/app/request"
     ]
+    if "streams" in scenario or sid == "write-uncertain-reconcile":
+        issue = stateful.check_reads(scenario, product, allow_rust_rpc)
+        if issue:
+            errs.append(issue)
     for req in product:
         if req["computer"] != target:
             errs.append(
@@ -847,32 +855,6 @@ def evaluate(
     elif sid == "history-and-timeline-resume":
         if result.get("status") != "ok":
             errs.append(f"Expected status ok, got {result.get('status')!r}")
-        has_history = any(
-            (r["path"] == f"/v1/sessions/{sess}/history" and r["method"] == "GET" and r["status"] == 200)
-            or (
-                _is_rust_rpc(r, "session/history", allow_rust_rpc)
-                and r["body"]["params"].get("sessionId") == sess
-                and r["status"] == 200
-            )
-            for r in product
-        )
-        if not has_history:
-            errs.append("Missing GET /history")
-        calls = []
-        for r in product:
-            if r["path"] == f"/v1/sessions/{sess}/timeline/recovery":
-                calls.append(("recover", r["query"].get("after_event_id")))
-            elif _is_rust_rpc(r, "timeline/recover", allow_rust_rpc) and r["body"]["params"]["sessionId"] == sess:
-                calls.append(("recover", r["body"]["params"].get("afterEventId")))
-            elif r["path"] == f"/v1/sessions/{sess}/events":
-                calls.append(("stream", r["query"].get("after_event_id") or INITIAL_STABLE_EVENT_ID))
-        expected = [("stream", INITIAL_STABLE_EVENT_ID)]
-        for cursor, _, high, more in scenario["pages"]:
-            expected.append(("recover", stateful.event_id(cursor)))
-            if not more:
-                expected.append(("stream", stateful.event_id(high)))
-        if calls != expected:
-            errs.append(f"Timeline cursors: {calls} != {expected}")
         if result.get("receivedEventIds") != scenario["expectedEventIds"]:
             errs.append(
                 f"Event sequence mismatch: {result.get('receivedEventIds')!r} "
@@ -921,17 +903,6 @@ def evaluate(
             if result.get("turnId") != CASES["accepted-is-not-completed"]["turnId"]:
                 errs.append("Expected the accepted project turn ID")
             return errs
-        reads = sum(
-            r["status"] == 200 and (
-                (r["path"] == f"/v1/sessions/{sess}/active-turn" and r["method"] == "GET")
-                or (_is_rust_rpc(r, "session/active_turn", allow_rust_rpc) and r["body"]["params"].get("sessionId") == sess)
-            )
-            for r in product
-        )
-        if reads != 1 or len(product) != 2 or product[0] not in starts:
-            errs.append(
-                "Expected a single active-turn read after the lost write response"
-            )
         if (
             result.get("writeUncertain") is not True
             or result.get("reconciledTurnId") != scenario["expectedTurnId"]

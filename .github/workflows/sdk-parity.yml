@@ -213,7 +213,8 @@ jobs:
               report = json.load(f)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               for target, data in report["targets"].items():
-                  print(f"- {target} — {len(data['statefulScenarios'])} stateful scenarios passed", file=summary)
+                  if "statefulScenarios" in data:
+                      print(f"- {target} — {len(data['statefulScenarios'])} stateful scenarios passed", file=summary)
           PY
       - name: Upload aggregated S3 parity report
         if: always()

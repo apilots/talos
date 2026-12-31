@@ -42,7 +42,8 @@ this client, including streams on other Computers.
   an explicit retry with identical arguments. Never treat admission as
   completion.
   For typed requests, `startTurnWithReconciliation(request)` submits once.
-  On a network or availability error it reads the session's active turn.
+  If the reply is lost in transit, it reads the session's active turn.
+  Explicit HTTP and API errors propagate without a follow-up request.
   `TurnStartResult.Uncertain` carries the original error and a possible
   matching turn. Verify the match against history before retrying.
 - `stop` targets the exact active turn. A cancelled observation only closes
@@ -80,8 +81,9 @@ to verify generated sources without rewriting them.
   client message ID and the full `AgentUserInput` JSON object. Reuse both IDs
   for the same admission attempt.
 - Collect `sessionEvents` for raw SSE records, optionally filtered to a turn.
-  Store the last timeline event ID for resumption. A non-completed terminal
-  event raises a `TalosException` with the termination reason. Stream closure alone
+  Store the last timeline event ID for resumption. Completion and session deletion
+  end the stream cleanly unless the server reports an error. Other
+  terminations raise a `TalosException`. Stream closure alone
   does not establish turn completion.
 - `desktopStream` takes a `DesktopOpenRequest` and an outgoing flow of binary
   media frames. Each collection requests a fresh grant and redeems it on

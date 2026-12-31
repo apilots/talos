@@ -58,6 +58,7 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         var attempts = 0
         var cursorExpired = false
         while (state.running || keepListening) {
+            var termination: String? = null
             var reload = false
             val after = if (cursorExpired) null else state.cursor
             http.events(sessionId, after)
@@ -73,7 +74,10 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 }
                 .takeWhile { frame ->
                     when {
-                        frame.event == "subscription/terminated" -> return@takeWhile false
+                        frame.event == "subscription/terminated" -> {
+                            termination = http.terminationReason(decode(frame.data), sessionId)
+                            return@takeWhile false
+                        }
                         frame.event.startsWith("timeline/") -> {
                             val change = state.applyAndAdvance(decode<Record>(frame.data), advance)
                             when (change) {
@@ -93,6 +97,11 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                     !reload
                 }.collect()
 
+            if (termination == "session_deleted") return
+            if (termination == "completed") {
+                if (!keepListening) return
+                reload = state.running
+            }
             if (reload) {
                 state = load()
                 attempts = 0

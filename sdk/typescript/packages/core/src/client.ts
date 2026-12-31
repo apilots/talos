@@ -649,10 +649,12 @@ export class TalosClient {
   ): Promise<void> {
     const lifetime = AbortSignal.any([signal, (this.routeRoot ?? this).streamLifetime.signal]);
     if (lifetime.aborted) return;
-    let cursor = (await this.sessions.historyById(sessionId)).lastStableEventId ?? undefined;
+    const history = await this.sessions.history({ sessionId, sort: "desc", cursor: null, limit: null });
+    let cursor = history.lastStableEventId ?? undefined;
     let completed = false;
     let delivering = false;
-    let sequence = -1;
+    const boundary = cursor?.match(/^ev_(\d+)$/);
+    let sequence = history.data.reduce((n, turn) => Math.max(n, turn.completedEventSeq), boundary ? Number(boundary[1]) : -1);
     const deliver = (event: AppProtocol.TimelineEvent) => {
       if (lifetime.aborted || event.eventSeq <= sequence || event.eventId === cursor) return;
       delivering = true;
@@ -669,7 +671,9 @@ export class TalosClient {
         });
       } catch (error) {
         if (lifetime.aborted) return;
-        const interrupted = error instanceof TalosStreamTerminatedError && error.reason === "interrupted";
+        const interrupted = error instanceof TalosStreamTerminatedError &&
+          ["interrupted", "lagged", "slow_consumer"].includes(error.reason) &&
+          (!error.error || error.error.code === "serviceUnavailable");
         if (delivering || (!interrupted && !(error instanceof TypeError)) || attempt >= maxRecoveries) throw error;
       }
       if (lifetime.aborted || completed) return;
@@ -694,10 +698,17 @@ export class TalosClient {
   async startTurnWithReconciliation(request: AppProtocol.StartTurnRequest) {
     const lifetime = (this.routeRoot ?? this).streamLifetime.signal;
     try {
-      return { uncertain: false as const, admission: await this.turns.start(request) };
+      const admission = await this.turns.start(request);
+      if (admission.sessionId !== request.sessionId || !admission.turnId.trim()) {
+        throw new Error("Invalid turn admission");
+      }
+      return { uncertain: false as const, admission };
     } catch (error) {
       if (lifetime.aborted || !(error instanceof TypeError)) throw error;
       const { activeTurn } = await this.sessions.activeTurnById(request.sessionId);
+      if (activeTurn && (activeTurn.identity.sessionId !== request.sessionId || !activeTurn.identity.turnId.trim())) {
+        throw new Error("Invalid active turn identity");
+      }
       return { uncertain: true as const, activeTurn };
     }
   }
@@ -787,7 +798,8 @@ export class TalosClient {
           }
           const terminated = normalizeSubscriptionTerminatedEvent(payload);
           if (terminated) {
-            if (terminated.reason === "completed") {
+            if (!terminated.error && (terminated.reason === "completed" ||
+                (options?.onCompleted && terminated.reason === "session_deleted"))) {
               options?.onCompleted?.();
               return;
             }

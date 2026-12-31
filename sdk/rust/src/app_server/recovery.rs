@@ -1,5 +1,6 @@
 //! Recovery for session-scoped remote clients.
 
+use std::collections::HashSet;
 use std::error::Error;
 
 use futures_util::{stream::BoxStream, StreamExt};
@@ -76,6 +77,17 @@ impl AppServerClient {
                 limit: None,
             })
             .await?;
+        let boundary = history
+            .last_stable_event_id
+            .clone()
+            .and_then(|id| talos_types::TimelineEventId::from(id).event_seq().ok());
+        let last_seq = boundary.max(
+            history
+                .data
+                .iter()
+                .map(|turn| turn.completed_event_seq)
+                .max(),
+        );
         let request = SubscribeTimelineRequest {
             session_id,
             since_event_id: history.last_stable_event_id.clone(),
@@ -91,7 +103,8 @@ impl AppServerClient {
                 client: self,
                 request,
                 remaining: max_recoveries,
-                last_seq: None,
+                last_seq,
+                cursors: HashSet::new(),
                 stage: Stage::Live(messages.boxed()),
                 replay: Vec::new().into_iter(),
             },
@@ -111,6 +124,7 @@ pub struct ResumableTimeline<'a> {
     request: SubscribeTimelineRequest,
     remaining: usize,
     last_seq: Option<i64>,
+    cursors: HashSet<String>,
     stage: Stage,
     replay: std::vec::IntoIter<TimelineEvent>,
 }
@@ -156,7 +170,10 @@ impl ResumableTimeline<'_> {
     }
 
     fn advance(&mut self, event: &TimelineEvent) -> bool {
-        if self.last_seq.is_some_and(|seq| event.event_seq <= seq) {
+        if self.last_seq.is_some_and(|seq| event.event_seq <= seq)
+            || self.request.since_event_id.as_ref() == Some(&event.event_id)
+                && matches!(self.stage, Stage::Live(_))
+        {
             return false;
         }
         self.last_seq = Some(event.event_seq);
@@ -175,6 +192,7 @@ impl ResumableTimeline<'_> {
                         .is_none_or(|err| err.code == ErrorCode::ServiceUnavailable) =>
             {
                 self.remaining -= 1;
+                self.cursors.extend(self.request.since_event_id.clone());
                 self.stage = Stage::Recover;
                 Ok(())
             }
@@ -196,7 +214,8 @@ impl ResumableTimeline<'_> {
             .await?
             .replay;
         if let Some(next) = page.next_cursor {
-            if self.request.since_event_id.as_ref() == Some(&next) {
+            if next.trim().is_empty() || !self.cursors.insert(next.clone()) {
+                self.stage = Stage::Ended;
                 return Err(TalosError::internal(
                     "Timeline recovery cursor did not advance.",
                 ));
@@ -207,6 +226,7 @@ impl ResumableTimeline<'_> {
                 .high_water_mark_event_id
                 .or_else(|| page.events.last().map(|event| event.event_id.clone()))
                 .or_else(|| self.request.since_event_id.take());
+            self.cursors.clear();
             self.stage = Stage::Reopen;
         }
         self.replay = page.events.into_iter();

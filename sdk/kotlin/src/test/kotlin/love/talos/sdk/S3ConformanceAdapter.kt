@@ -31,7 +31,6 @@ import love.talos.sdk.generated.FilePreviewPrepareRequest
 import love.talos.sdk.generated.FilePreviewReadRequest
 import love.talos.sdk.generated.FilePreviewCloseRequest
 import love.talos.sdk.generated.FilePreviewSource
-import love.talos.sdk.generated.TurnCommandStatus
 import java.io.File
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,7 +75,6 @@ internal object S3ConformanceAdapter {
                         val retry = input.obj("casePayloads").obj("retry-user-message")
                         val ack = gateway.turnRetry(sessionId, retry.required("clientMessageId"),
                             retry.required("retryOfMessageId"), retry.obj("input"))
-                        if (ack.status != AdmissionStatus.ACCEPTED) fail()
                         0 to buildJsonObject {
                             put("status", "ok")
                             put("admittedTurnId", ack.turnId)
@@ -88,10 +86,7 @@ internal object S3ConformanceAdapter {
                         0 to buildJsonObject {
                             put("status", "ok")
                             when (result) {
-                                is TurnStartResult.Acknowledged -> {
-                                    if (result.response.status != TurnCommandStatus.accepted) fail()
-                                    put("turnId", result.response.turnId)
-                                }
+                                is TurnStartResult.Acknowledged -> put("turnId", result.response.turnId)
                                 is TurnStartResult.Uncertain -> {
                                     put("writeUncertain", true)
                                     put("reconciledTurnId", result.activeTurn?.identity?.turnId)

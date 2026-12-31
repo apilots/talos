@@ -12,9 +12,11 @@ extension GatewayClient {
         guard maxRecoveries >= 0 else { throw ServiceError.invalidRequest }
         var cursor = afterEventID
         if cursor == nil {
-            cursor = try await api.sessionHistory(.init(sessionId: sessionID)).lastStableEventId.value
+            let history = try await api.sessionHistory(.init(sessionId: sessionID, sort: .value(.desc)))
+            cursor = history.lastStableEventId.value
         }
-        var sequence: Int64?
+        // Seed the boundary even if the first stream closes before delivering a record.
+        var sequence = cursor.flatMap { $0.hasPrefix("ev_") ? Int64($0.dropFirst(3)) : nil }
         func apply(_ record: Wire.TimelineEvent) async throws -> Bool {
             try Task.checkCancellation()
             try record.validateSession(sessionID)
@@ -29,7 +31,7 @@ extension GatewayClient {
         var remaining = maxRecoveries
         while true {
             try Task.checkCancellation()
-            let subscription = try subscribeTimeline(sessionID: sessionID, sinceEventID: cursor)
+            let subscription = try subscribeTimeline(sessionID: sessionID, sinceEventID: cursor, closeWhenIdle: false)
             do {
                 for try await notification in subscription.events {
                     if case .timeline(_, let event) = notification, try await !apply(event) {
@@ -39,16 +41,18 @@ extension GatewayClient {
                 }
                 try Task.checkCancellation()
                 return
-            } catch let end as TimelineTermination where remaining > 0 && end.reason == "interrupted" {
+            } catch let end as TimelineTermination where remaining > 0 && end.canRecover {
                 remaining -= 1
             } catch ServiceError.network where remaining > 0 {
                 remaining -= 1
             }
+            // Pagination tokens can differ from the last delivered event ID.
+            var page = cursor
+            var visited = Set([page].compactMap { $0 })
             while true {
                 try Task.checkCancellation()
-                let previous = cursor
                 let replay = try await api.timelineRecover(.init(
-                    afterEventId: cursor.map(GatewayField.value) ?? .absent, sessionId: sessionID
+                    afterEventId: page.map(GatewayField.value) ?? .absent, sessionId: sessionID
                 )).replay
                 for event in replay.events {
                     if try await !apply(event) { return }
@@ -57,7 +61,8 @@ extension GatewayClient {
                     cursor = replay.highWaterMarkEventId.value ?? cursor
                     break
                 }
-                guard next != previous, next == cursor else { throw ServiceError.invalidResponse }
+                guard !next.isEmpty, visited.insert(next).inserted else { throw ServiceError.invalidResponse }
+                page = next
             }
         }
     }
