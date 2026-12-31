@@ -372,16 +372,6 @@ impl NodeEnvironment for Manager {
             self.config()?.update_config(params).await
         })
     }
-    fn delete_config(
-        &self,
-        context: EnvironmentContext,
-        params: ConfigDeleteRequest,
-    ) -> AgentFuture<'_, TalosResult<ConfigDeleteResponse>> {
-        Box::pin(async move {
-            actor(&context)?;
-            self.config()?.delete_config(params)
-        })
-    }
     fn reload_config(
         &self,
         context: EnvironmentContext,

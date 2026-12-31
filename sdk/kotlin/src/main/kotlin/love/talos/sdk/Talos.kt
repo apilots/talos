@@ -107,6 +107,8 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
 }
 
 interface GatewayClient : Gateway, GatewayHttpBindings, RemoteGateway {
+    /** New event IDs applied after the baseline, including each record applied during replay. */
+    fun observeTimelineCursors(sessionId: String): Flow<String>
     val typed: TypedGateway get() = TypedGateway(this)
 }
 

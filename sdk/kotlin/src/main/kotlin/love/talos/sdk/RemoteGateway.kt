@@ -1,7 +1,6 @@
 package love.talos.sdk
 
 import love.talos.sdk.generated.GatewayPaths
-import love.talos.sdk.generated.ConfigDeleteResponse
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -23,7 +22,6 @@ interface RemoteGateway {
 
     suspend fun configGet(path: String): JsonObject
     suspend fun configUpdate(value: JsonObject): JsonObject
-    suspend fun configDelete(path: String): Boolean
 
     fun sessionEvents(sessionId: String, afterEventId: String? = null, turnId: String? = null,
                       closeWhenIdle: Boolean? = null, closeOnTerminal: Boolean? = null,
@@ -87,11 +85,6 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
             .also { if (it.required("type") != type) fail() }
     }
 
-    override suspend fun configDelete(path: String): Boolean {
-        if (path.isBlank()) fail(INVALID_REQUEST)
-        return http.api.configDelete(buildJsonObject { put("path", path) }).read<ConfigDeleteResponse>().success
-    }
-
     override fun sessionEvents(sessionId: String, afterEventId: String?, turnId: String?, closeWhenIdle: Boolean?,
                                closeOnTerminal: Boolean?, limit: Int?): Flow<SessionEvent> {
         if (!sessionId.validComponent() || afterEventId?.isBlank() == true || turnId?.isBlank() == true ||
@@ -100,9 +93,10 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
             closeWhenIdle, closeOnTerminal, limit).transform { frame ->
             val data = decode<JsonObject>(frame.data)
             if (frame.event == "subscription/terminated") {
-                if ("sessionId" in data && data.required("sessionId") != sessionId) fail()
-                val reason = data.required("reason")
-                if (reason != "completed") throw TalosException(TalosException.Reason.UNAVAILABLE, reason)
+                val reason = http.terminationReason(data, sessionId)
+                if (reason != "completed" && reason != "session_deleted") {
+                    throw TalosException(TalosException.Reason.UNAVAILABLE, reason)
+                }
                 return@transform
             }
             if (frame.event.startsWith("timeline/")) {

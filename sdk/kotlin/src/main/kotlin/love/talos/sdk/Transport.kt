@@ -286,6 +286,21 @@ internal class Transport(
         }
     }
 
+    fun terminationReason(data: JsonObject, sessionId: String): String {
+        if ("sessionId" in data && data.required("sessionId") != sessionId) fail()
+        val reason = data.required("reason")
+        val code = when (data["error"]) {
+            null, JsonNull -> null
+            else -> data.obj("error").required("code")
+        }
+        when (reason) {
+            "completed", "session_deleted" -> if (code == null) return reason
+            "interrupted", "lagged", "slow_consumer" -> if (code == null || code == "serviceUnavailable") return reason
+        }
+        if (code != null) httpFailure(200, code)
+        throw TalosException(UNAVAILABLE, reason)
+    }
+
     private fun httpFailure(status: Int, code: String?): Nothing = throw TalosException(
         when {
             status == 401 -> UNAUTHORIZED

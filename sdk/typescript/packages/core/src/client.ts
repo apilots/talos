@@ -44,6 +44,7 @@ export interface SessionEventStreamOptions {
   closeOnTerminal?: boolean;
   turnId?: string;
   onOpen?: () => void;
+  onCompleted?: () => void;
   onAutomationChanged?: (notification: AppProtocol.AutomationChangedNotification) => void;
   onMessageQueueChanged?: (notification: AppProtocol.MessageQueueChangedNotification) => void;
   onActiveTurnChanged?: (notification: AppProtocol.SessionActiveTurnChangedNotification) => void;
@@ -75,7 +76,7 @@ export interface GatewayHealth {
   cloud_auth_url: string | null;
 }
 
-type DispatchMethod = Extract<keyof GatewayRpcMethodMap, "config/delete" | `swarm/${string}`>;
+type DispatchMethod = Extract<keyof GatewayRpcMethodMap, `swarm/${string}`>;
 
 export class TalosClient {
   private streamLifetime = new AbortController();
@@ -290,8 +291,6 @@ export class TalosClient {
 
   config = {
     reload: (target: { nodeId?: string } = {}) => this.httpCall("config/reload", target),
-    delete: (path: AppProtocol.ConfigPath, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigDeleteResponse> =>
-      this.appRequest("config/delete", { path, ...target }),
     get: (path: AppProtocol.ConfigPath = "llm", target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
       this.getQueryJson(`/v1/config/${path}`, this.withComputer(target)),
     update: (value: AppProtocol.ConfigValue, target: { nodeId?: string } = {}): Promise<AppProtocol.ConfigResponse> =>
@@ -558,7 +557,7 @@ export class TalosClient {
     params: GatewayRpcMethodMap[M]["params"],
   ): Promise<GatewayRpcMethodMap[M]["result"]> =>
     this.jsonRequest("POST", "/v1/app/request", {
-      method, params: method === "config/delete" ? this.withComputer(params) : params,
+      method, params,
     });
 
   swarm = createSwarmClient(this.appRequest);
@@ -638,6 +637,79 @@ export class TalosClient {
   automation = createAutomationRpc(this.httpCall);
   builtinJobs = createBuiltinJobRpc(this.httpCall);
   messageQueue = createMessageQueueRpc(this.httpCall);
+
+  /** Observe from the durable history boundary. Close the subscription by aborting the signal. */
+  async observeTimeline(
+    sessionId: string,
+    onEvent: (event: AppProtocol.TimelineEvent) => void,
+    signal: AbortSignal,
+    maxRecoveries = 3,
+  ): Promise<void> {
+    const lifetime = AbortSignal.any([signal, (this.routeRoot ?? this).streamLifetime.signal]);
+    if (lifetime.aborted) return;
+    const history = await this.sessions.history({ sessionId, sort: "desc", cursor: null, limit: null });
+    let cursor = history.lastStableEventId ?? undefined;
+    let completed = false;
+    let delivering = false;
+    const boundary = cursor?.match(/^ev_(\d+)$/);
+    let sequence = history.data.reduce((n, turn) => Math.max(n, turn.completedEventSeq), boundary ? Number(boundary[1]) : -1);
+    const deliver = (event: AppProtocol.TimelineEvent) => {
+      if (lifetime.aborted || event.eventSeq <= sequence || event.eventId === cursor) return;
+      delivering = true;
+      onEvent(event);
+      delivering = false;
+      sequence = event.eventSeq;
+      cursor = event.eventId;
+    };
+    for (let attempt = 0; !lifetime.aborted; attempt++) {
+      try {
+        await this.turns.events(sessionId, cursor, deliver, lifetime, {
+          persistent: true,
+          onCompleted: () => { completed = true; },
+        });
+      } catch (error) {
+        if (lifetime.aborted) return;
+        const interrupted = error instanceof TalosStreamTerminatedError &&
+          ["interrupted", "lagged", "slow_consumer"].includes(error.reason) &&
+          (!error.error || error.error.code === "serviceUnavailable");
+        if (delivering || (!interrupted && !(error instanceof TypeError)) || attempt >= maxRecoveries) throw error;
+      }
+      if (lifetime.aborted || completed) return;
+      if (attempt >= maxRecoveries) throw new Error("Timeline recovery limit reached");
+      const pages = new Set(cursor ? [cursor] : []);
+      let page = cursor;
+      while (!lifetime.aborted) {
+        const { replay } = await this.sessions.recoverTimelineById(sessionId, page);
+        for (const event of replay.events) deliver(event);
+        if (replay.nextCursor == null) {
+          cursor = replay.highWaterMarkEventId ?? cursor;
+          break;
+        }
+        if (!replay.nextCursor || pages.has(replay.nextCursor)) throw new Error("Invalid timeline cursor");
+        pages.add(replay.nextCursor);
+        page = replay.nextCursor;
+      }
+    }
+  }
+
+  /** After a transport interruption, expose the current candidate without resending the write. */
+  async startTurnWithReconciliation(request: AppProtocol.StartTurnRequest) {
+    const lifetime = (this.routeRoot ?? this).streamLifetime.signal;
+    try {
+      const admission = await this.turns.start(request);
+      if (admission.sessionId !== request.sessionId || !admission.turnId.trim()) {
+        throw new Error("Invalid turn admission");
+      }
+      return { uncertain: false as const, admission };
+    } catch (error) {
+      if (lifetime.aborted || !(error instanceof TypeError)) throw error;
+      const { activeTurn } = await this.sessions.activeTurnById(request.sessionId);
+      if (activeTurn && (activeTurn.identity.sessionId !== request.sessionId || !activeTurn.identity.turnId.trim())) {
+        throw new Error("Invalid active turn identity");
+      }
+      return { uncertain: true as const, activeTurn };
+    }
+  }
 
   turns = {
     withdrawInput: (request: AppProtocol.WithdrawTurnInputRequest) =>
@@ -724,7 +796,11 @@ export class TalosClient {
           }
           const terminated = normalizeSubscriptionTerminatedEvent(payload);
           if (terminated) {
-            if (terminated.reason === "completed") return;
+            if (!terminated.error && (terminated.reason === "completed" ||
+                (options?.onCompleted && terminated.reason === "session_deleted"))) {
+              options?.onCompleted?.();
+              return;
+            }
             throw new TalosStreamTerminatedError(terminated);
           }
           onEvent(parseTimelineEvent(payload));
