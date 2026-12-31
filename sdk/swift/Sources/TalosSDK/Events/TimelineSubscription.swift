@@ -15,6 +15,11 @@ public struct TimelineTermination: Error, Equatable, Sendable, Decodable {
     public let reason: String
     public let message: String
     public let error: GatewayValue?
+
+    var canRecover: Bool {
+        ["interrupted", "lagged", "slow_consumer"].contains(reason)
+            && (error == nil || error?["code"]?.string == "serviceUnavailable")
+    }
 }
 
 public struct TimelineSubscription: Sendable {
@@ -90,7 +95,7 @@ struct TimelineSink: Sendable {
         switch method {
         case "subscription/terminated":
             guard let end = try? value.decode(TimelineTermination.self) else { throw ServiceError.invalidResponse }
-            if end.reason == "completed" { return false }
+            if end.error == nil, end.reason == "completed" || end.reason == "session_deleted" { return false }
             throw end
         case "session/activeTurnChanged":
             struct Status: Decodable {
@@ -111,15 +116,10 @@ struct TimelineSink: Sendable {
             }
             notification = .messageQueueChanged(revision: revision)
         case let name where name.hasPrefix("timeline/"):
-            guard let record = try? value.decode(Wire.TimelineEvent.self), !record.eventId.isEmpty else {
+            guard let record = try? value.decode(Wire.TimelineEvent.self) else {
                 throw ServiceError.invalidResponse
             }
-            let identity: Wire.AgentTurnRef
-            switch record.event {
-            case .agent(let event): identity = event.identity
-            case .systemNotice(let notice): identity = notice.identity
-            }
-            guard identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
+            try record.validateSession(sessionID)
             notification = .timeline(method: name, record: record)
         default: return true
         }
@@ -132,4 +132,15 @@ struct TimelineSink: Sendable {
     }
 
     static let interrupted = TimelineTermination(reason: "interrupted", message: "Timeline stream closed.", error: nil)
+}
+
+extension Wire.TimelineEvent {
+    func validateSession(_ sessionID: String) throws {
+        let identity: Wire.AgentTurnRef
+        switch event {
+        case .agent(let event): identity = event.identity
+        case .systemNotice(let notice): identity = notice.identity
+        }
+        guard !eventId.isEmpty, identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
+    }
 }

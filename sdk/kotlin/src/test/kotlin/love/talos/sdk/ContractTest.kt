@@ -389,7 +389,7 @@ class ContractTest {
         val first = completed(1, ack)
         val second = completed(2, result)
         // A clean idle EOF must not turn the send button into a retry indicator.
-        stream("event: subscription/terminated\ndata: {}\n\n")
+        stream("event: subscription/terminated\ndata: {\"reason\":\"completed\",\"message\":\"Done\"}\n\n")
         success(fixture("empty-history"))
         success(idle)
         stream("event: timeline/systemNotice\ndata: $ack\n\n")

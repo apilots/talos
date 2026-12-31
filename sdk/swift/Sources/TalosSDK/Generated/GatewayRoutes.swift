@@ -53,7 +53,6 @@ extension GatewayRoute {
     static func computerSetStatus(_ id: String) throws -> GatewayRoute {
         GatewayRoute("PUT", "/v1/computers/\(try GatewayClient.component(id))/status", .json, .root)
     }
-    static let configDelete = GatewayRoute("POST", "/v1/app/request", .rpcDispatch, .computer)
     static let configReload = GatewayRoute("POST", "/v1/config/reload", .query, .computer)
     static let desktopOpen = GatewayRoute("POST", "/v1/desktop/open", .json, .computer)
     static func fileDelete(_ id: String) throws -> GatewayRoute {
@@ -212,7 +211,6 @@ extension GatewayRoute {
         case "computer/rename": return try .computerRename(try resolve("nodeId"))
         case "computer/rotateCredential": return try .computerRotateCredential(try resolve("nodeId"))
         case "computer/setStatus": return try .computerSetStatus(try resolve("nodeId"))
-        case "config/delete": return .configDelete
         case "config/reload": return .configReload
         case "desktop/open": return .desktopOpen
         case "file/delete": return try .fileDelete(try resolve("fileId"))

@@ -50,7 +50,6 @@ VALUES = {
 FIELDS = {
     ("SubagentRef", "path"): "/root/reviewer",
     ("SubagentRef", "sessionId"): "child-a",
-    ("ConfigDeleteRequest", "path"): "llm",
 }
 OPTIONAL = {
     "nodeId",
@@ -142,7 +141,12 @@ def validate():
     defs = wire_definitions()
     requests, results = rpc_signatures(defs)
     scenarios = json.loads((HERE / "behavior.json").read_text())["scenarios"]
+    import stateful
+
     cases = list(pairs().items())
+    for flow in stateful.flows().values():
+        for wave in flow:
+            cases.extend((op, dict(params=params, response=response)) for op, params, response in wave)
     for scenario in scenarios:
         if "examples" in scenario:
             cases.extend(examples(scenario).items())

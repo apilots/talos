@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import positive as generator
+import stateful
 from wire_schema import referenced_types, rpc_signatures
 
 HERE = Path(__file__).resolve().parent
@@ -256,6 +257,16 @@ def _positive_cases(behavior: dict) -> dict[str, list[str]]:
     }
 
 
+def _retired_operations(behavior: dict) -> set[str]:
+    retired = behavior.get("retiredOperations", {})
+    if not isinstance(retired, dict):
+        raise ParityError("retiredOperations must be a JSON object")
+    for op, reason in retired.items():
+        if not op.strip() or not isinstance(reason, str) or not reason.strip():
+            raise ParityError("Each retired operation needs an ID and a reason")
+    return set(retired)
+
+
 def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None:
     """Protect existing evidence and require shared cases for new or changed remote routes."""
     def git(*args: str) -> str:
@@ -276,17 +287,24 @@ def _compare_base(repo: Path, rev: str, bundle: dict, errors: list[str]) -> None
         return json.loads(git("show", f"{base}:{path}"))
 
     previous = _remote_requirements(previous_file(inventory), previous_file(SCHEMA), previous_file(ENUM_FIELDS))
-    previous_cases = _positive_cases(previous_file(behavior))
+    _compare_requirements(previous, previous_file(behavior), bundle, errors)
+
+
+def _compare_requirements(previous: dict, prior: dict, bundle: dict, errors: list[str]) -> None:
+    previous_cases = _positive_cases(prior)
+    for sid in sorted(set(prior.get("statefulScenarios", [])) - set(bundle["statefulScenarios"])):
+        errors.append(f"Removed stateful scenario: {sid}")
     current = bundle["_remote"]
     cases = bundle["_positive"]
     covered = {op for ids in cases.values() for op in ids}
-    for op in sorted(previous.keys() - current.keys()):
+    retired = bundle["_retired"] - _retired_operations(prior)
+    for op in sorted(previous.keys() - current.keys() - retired):
         errors.append(f"Removed or downgraded remote_client requirement: {op}")
     for op, spec in current.items():
         if previous.get(op) != spec and op not in covered:
             errors.append(f"New or changed remote_client operation needs shared positive evidence: {op}")
     for sid, ids in previous_cases.items():
-        for op in sorted(set(ids) - set(cases.get(sid, []))):
+        for op in sorted(set(ids) - set(cases.get(sid, [])) - retired):
             errors.append(f"Lost remote_client evidence for {op} in {sid}")
 
 
@@ -344,13 +362,28 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
         hasher.update(raw)
         hasher.update(b"\n")
 
+    behavior = stateful.expand(parsed["sdk/contracts/behavior.json"])
+    names = behavior["statefulScenarios"]
+    if sorted(names) != sorted([*stateful.flows(), *stateful.schedules(), "write-uncertain-reconcile"]):
+        raise ParityError("Stateful scenario manifest differs from generated schedules")
+    hasher.update(json.dumps(behavior, sort_keys=True, separators=(",", ":")).encode())
     inv_info = _validate_inventory(parsed["sdk/contracts/inventory.json"], rust_version)
     contract_version, protocol, all_scenarios, mandatory_by_profile = _mandatory_scenarios_by_profile(
-        parsed["sdk/contracts/behavior.json"], inv_info["profiles"]
+        behavior, inv_info["profiles"]
     )
+    retired = _retired_operations(behavior)
+    if active := retired.intersection(inv_info["operations"]):
+        raise ParityError(f"Retired operations still in inventory: {sorted(active)}")
     remote = _remote_requirements(parsed["sdk/contracts/inventory.json"], parsed[SCHEMA], parsed[ENUM_FIELDS])
-    positive = _positive_cases(parsed["sdk/contracts/behavior.json"])
+    positive = _positive_cases(behavior)
     positive[generator.SCENARIO] = generator.remaining(parsed["sdk/contracts/inventory.json"], parsed["sdk/contracts/behavior.json"])
+    flow_routes = {op["id"]: op for op in parsed["sdk/contracts/inventory.json"]["operations"] if op["id"] in stateful.operations()}
+    # Verify the shared dispatch channel on the flows that use RPC-only routes.
+    positive[generator.SCENARIO].remove("transfer/appRequest")
+    for sid, waves in stateful.flows().items():
+        if any(flow_routes[op]["http"]["source"] == "rpc_dispatch"
+               for wave in waves for op, _, _ in wave):
+            positive.setdefault(sid, []).append("transfer/appRequest")
     for sid, ids in positive.items():
         if (sid not in mandatory_by_profile["remote_client"] or not isinstance(ids, list) or not ids
                 or not all(isinstance(op, str) and op in remote for op in ids) or len(set(ids)) != len(ids)):
@@ -371,10 +404,15 @@ def compute_bundle_info(repo_root: Path, source_rev: str | None = None) -> dict[
         "files": file_digests,
         "profiles": inv_info["profiles"],
         "allScenarios": all_scenarios,
+        "statefulScenarios": names,
         "mandatoryScenarios": mandatory_by_profile,
         "inventorySummary": inv_info["summary"],
         "_operations": inv_info["operations"],
+        "_recovery": {sc["id"]: sc for sc in behavior["scenarios"]
+                      if "streams" in sc or sc["id"] == "write-uncertain-reconcile"},
+        "_flowRoutes": flow_routes,
         "_remote": remote,
+        "_retired": retired,
         "_positive": positive,
     }
 
@@ -805,6 +843,24 @@ def aggregate_reports(
             passed_scenarios.append(sid)
             if prof == "remote_client":
                 trace = res.get("trace")
+                if sid in bundle["_recovery"]:
+                    issue = stateful.check_reads(bundle["_recovery"][sid], trace or [], lang == "rust")
+                    if issue:
+                        errors.append(f"{target_key}: {sid} {issue}")
+                if sid in stateful.flows():
+                    pending = list(trace or [])
+                    for wave in stateful.flows()[sid]:
+                        calls, pending = pending[:len(wave)], pending[len(wave):]
+                        for op, _, _ in wave:
+                            spec = bundle["_flowRoutes"][op]
+                            for call in calls:
+                                if _observed_transport(op, spec, [call], lang):
+                                    calls.remove(call)
+                                    break
+                            else:
+                                errors.append(f"{target_key}: {sid} missing ordered call {op}")
+                    if pending:
+                        errors.append(f"{target_key}: {sid} has unexpected calls")
                 for op in bundle["_positive"].get(sid, []):
                     transport = _observed_transport(
                         op, bundle["_remote"][op], trace if isinstance(trace, list) else [], lang
@@ -838,6 +894,9 @@ def aggregate_reports(
         if prof == "remote_client":
             if set(bundle["_remote"]) != set(evidence):
                 errors.append(f"{target_key}: incomplete operation evidence")
+            targets_summary[target_key]["statefulScenarios"] = sorted(
+                set(passed_scenarios).intersection(bundle["statefulScenarios"])
+            )
             targets_summary[target_key]["positiveOperations"] = evidence
             targets_summary[target_key]["unverifiedRequiredOperations"] = sorted(
                 bundle["_remote"].keys() - evidence.keys()

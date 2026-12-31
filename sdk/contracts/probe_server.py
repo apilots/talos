@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import re
+import threading
 from email.parser import BytesParser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -161,9 +162,35 @@ def route_key(method, path):
     return method, tuple(unquote(segment) for segment in path.split("/"))
 
 
+def wire_query(fields):
+    return {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in fields.items()}
+
+
 class ProbeServer:
     def __init__(self, inventory, scenario):
-        self.cases = examples(scenario) if "examples" in scenario else probes()
+        self.waves = []
+        self.condition = threading.Condition()
+        self.current = 0
+        self.target = scenario["targetComputer"]
+        self.ops = {}
+        self.predecessors = {}
+        self.replied = set()
+        if "steps" in scenario:
+            self.cases = {}
+            for wave in scenario["steps"]:
+                calls = []
+                for op, params, response in wave:
+                    key = f"s{len(self.cases)}"
+                    calls.append({"id": key, "op": op, "params": params})
+                    self.cases[key] = {"params": params, "response": response}
+                    self.ops[key] = op
+                # Release parallel calls in reverse declaration order. This also
+                # exercises association by call identity rather than arrival index.
+                for left, right in zip(calls, calls[1:]):
+                    self.predecessors[left["id"]] = right["id"]
+                self.waves.append(calls)
+        else:
+            self.cases = examples(scenario) if "examples" in scenario else probes()
         self.defs = wire_definitions()
         self.requests, _ = rpc_signatures(self.defs)
         self.requests["transfer/llmConfigWrite"] = {"$ref": "#/definitions/LlmConfig"}
@@ -174,21 +201,55 @@ class ProbeServer:
         self.wire_cases = dict(self.cases)
         if "stream/desktop" in self.cases:
             self.wire_cases["desktop/open"] = pairs()["desktop/open"]
-        for op, case in self.wire_cases.items():
+        for key_id, case in self.wire_cases.items():
+            op = self.ops.get(key_id, key_id)
             h = inventory[op]["http"]
             if h["source"] != "rpc_dispatch":
                 key = route_key(*route(h, case["params"] or {}))
-                if key in self.routes:
+                if key in self.routes and self.routes[key] != op:
                     raise ValueError(f"Ambiguous HTTP sample {key}")
                 self.routes[key] = op
 
     def prepare(self, env, folder):
         path = Path(folder) / "cases.json"
         path.write_text(
-            json.dumps({n: c["params"] for n, c in self.cases.items()}, sort_keys=True)
+            json.dumps(self.waves or {n: c["params"] for n, c in self.cases.items()}, sort_keys=True)
         )
         self.results = Path(folder) / "results.json"
         env.update(TALOS_S3_CASES=str(path), TALOS_S3_RESULTS=str(self.results))
+
+    def claim(self, op, rpc, body, route_id, query):
+        # A response cannot unblock a sequential client pretending to be concurrent.
+        with self.condition:
+            if self.current >= len(self.waves):
+                return None
+            index = self.current
+            wave = self.waves[index]
+            for call in wave:
+                key = call["id"]
+                if key in self.seen or call["op"] != op:
+                    continue
+                if rpc:
+                    if not matches(call["params"], body.get("params")):
+                        continue
+                elif route_key(*route(self.inventory[op]["http"], call["params"])) != route_id:
+                    continue
+                elif len(wave) > 1:
+                    fields, expected, spec = rest_input(op, self.inventory[op]["http"], call["params"],
+                                                   self.target, self.requests[op], self.defs)
+                    if wire_query(fields) != query or not matches(expected, body, spec, self.defs):
+                        continue
+                self.seen.add(key)
+                if all(c["id"] in self.seen for c in wave):
+                    self.current += 1
+                    self.condition.notify_all()
+                elif not self.condition.wait_for(lambda: self.current != index, timeout=5):
+                    self.errors.append(f"Missing concurrency in wave {index}")
+                previous = self.predecessors.get(key)
+                if previous and not self.condition.wait_for(lambda: previous in self.replied, timeout=5):
+                    self.errors.append(f"Missing response for {previous}")
+                return key
+            return None
 
     def serve(self, h, state, origin_path, query, success):
         method = h.command
@@ -199,11 +260,12 @@ class ProbeServer:
             if rpc and isinstance(body, dict)
             else self.routes.get(route_key(method, origin_path))
         )
-        if op not in self.wire_cases:
-            with state.lock:
-                self.errors.append("Unexpected operation or route")
+        key = self.claim(op, rpc, body, route_key(method, origin_path), query) if self.waves else op
+        if key not in self.wire_cases:
+            with self.condition:
+                self.errors.append(f"Unexpected operation or route: {op} at wave {self.current}")
             return h._send(404, b"{}")
-        case = self.wire_cases[op]
+        case = self.wire_cases[key]
         params = case["params"]
         headers = dict(h.headers)
         valid = h.headers.get("Authorization") == "Bearer " + state.secret
@@ -214,16 +276,16 @@ class ProbeServer:
                 or "x-talos-computer" in h.headers
                 or query != {"streamId": grant["streamId"]}
             ):
-                with state.lock:
+                with self.condition:
                     self.errors.append("Unexpected desktop headers or stream ID")
                 return h._send(400, b"{}")
             try:
                 desktop(h, {"ticket": grant["ticket"], "accessToken": state.secret})
             except (ValueError, OSError, KeyError):
-                with state.lock:
+                with self.condition:
                     self.errors.append("Invalid desktop admission")
                 return
-            with state.lock:
+            with self.condition:
                 self.seen.add(op)
             state.record(method, origin_path, query, headers, None, 101, False)
             h.wfile.write(b"\x82\x03\x01\x02\x03")
@@ -232,7 +294,7 @@ class ProbeServer:
             not valid
             or h.headers.get("x-talos-computer") != state.scenario["targetComputer"]
         ):
-            with state.lock:
+            with self.condition:
                 self.errors.append(f"{op}: wrong credential or target")
         spec = self.requests.get(op, {})
         if rpc:
@@ -248,22 +310,24 @@ class ProbeServer:
                 self.defs,
             )
             value = body
-        if {
-            k: str(v).lower() if isinstance(v, bool) else str(v)
-            for k, v in expected_query.items()
-        } != query or not matches(
+        if wire_query(expected_query) != query or not matches(
             expected,
             value,
             spec,
             self.defs,
             strict="examples" in state.scenario,
         ):
-            with state.lock:
+            with self.condition:
                 self.errors.append(f"{op}: parameter mismatch")
-        with state.lock:
-            self.seen.add(op)
+        if not self.waves:
+            with self.condition:
+                self.seen.add(op)
         state.record(method, origin_path, query, headers, body, 200, valid)
-        return h._send(200, success(case["response"]))
+        h._send(200, success(case["response"]))
+        if self.waves:
+            with self.condition:
+                self.replied.add(key)
+                self.condition.notify_all()
 
     def finish(self, origin):
         results = json.loads(self.results.read_text()) if self.results.exists() else {}

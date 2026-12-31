@@ -354,14 +354,6 @@ extension GatewaySchema {
             }
         }
     }
-    public struct ConfigDeleteRequest: Codable, Sendable {
-        public var nodeId: GatewayField<String>
-        public var path: String
-        public init(nodeId: GatewayField<String> = .absent, path: String) {
-            self.nodeId = nodeId
-            self.path = path
-        }
-    }
     public struct ConfigReloadRequest: Codable, Sendable {
         public var nodeId: GatewayField<String>
         public init(nodeId: GatewayField<String> = .absent) {

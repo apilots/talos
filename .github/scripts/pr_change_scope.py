@@ -13,8 +13,8 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCOPES = ("rust", "frontend", "pr-e2e", "tui-install", "ci")
-from ci_impact import impact, is_document
+SCOPES = ("rust", "frontend", "pr-e2e", "tui-install", "ci", "sdk")
+from ci_impact import impact, is_document, rust_graph
 
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-SNAPSHOT|-[1-9][0-9]*)?"
 VERSION_PATTERNS = {
@@ -29,6 +29,21 @@ VERSION_PATTERNS = {
 def should_run(scope: str, paths: list[str], *, product_only: bool = False) -> bool:
     if product_only:
         paths = [p for p in paths if p.startswith(("talos-rs/", "talos-app/", "sdk/rust/", "sdk/typescript/", "conf/")) or p == "justfile"]
+    if scope == "sdk":
+        graph = rust_graph()
+        inputs = graph.closure({"talos-sdk", "talos-app-protocol"})
+        shared = {
+            "justfile", "talos-rs/Cargo.toml", "talos-rs/Cargo.lock",
+            "talos-app/package.json", "talos-app/pnpm-lock.yaml", "talos-app/pnpm-workspace.yaml",
+            "talos-app/tsconfig.base.json", "talos-app/.npmrc",
+            ".github/ci-toolchain.env", ".github/release-toolchain.env",
+            ".github/scripts/ci_install_apt.sh", ".github/scripts/ci_impact.py",
+            ".github/scripts/pr_change_scope.py", ".github/workflows/sdk-parity.yml",
+        }
+        return any(
+            path in shared or path.startswith(("sdk/", "talos-rs/.cargo/")) or graph.owner(path) in inputs
+            for path in paths if not is_document(path)
+        )
     selected = impact(paths)
     return {"rust": bool(selected.rust), "frontend": bool(selected.frontend),
             "pr-e2e": any(selected.targets.values()) or selected.harness,

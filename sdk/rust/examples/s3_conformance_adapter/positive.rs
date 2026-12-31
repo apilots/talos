@@ -26,15 +26,52 @@ pub(super) async fn run(origin: &str, input: &AdapterInput) -> AdapterOutput {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct Step {
+    id: String,
+    op: String,
+    params: Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Cases {
+    Independent(BTreeMap<String, Value>),
+    Waves(Vec<Vec<Step>>),
+}
+
 async fn run_cases(client: &mut AppServerClient) -> ProbeResult<()> {
-    let cases: BTreeMap<String, Value> =
-        serde_json::from_slice(&fs::read(env::var("TALOS_S3_CASES")?)?)?;
+    let cases: Cases = serde_json::from_slice(&fs::read(env::var("TALOS_S3_CASES")?)?)?;
+    let waves = match cases {
+        Cases::Independent(operations) => operations
+            .into_iter()
+            .map(|(op, params)| {
+                vec![Step {
+                    id: op.clone(),
+                    op,
+                    params,
+                }]
+            })
+            .collect(),
+        Cases::Waves(waves) => waves,
+    };
     let mut results = BTreeMap::new();
-    for (name, params) in cases {
-        let result = invoke(client, &name, params)
-            .await
-            .map_err(|err| format!("{name}: {err}"))?;
-        results.insert(name, result);
+    let mut peers = Vec::new();
+    for wave in waves {
+        while peers.len() + 1 < wave.len() {
+            peers.push(client.try_clone_http()?);
+        }
+        let handles = std::iter::once(&mut *client).chain(&mut peers);
+        let calls = wave
+            .into_iter()
+            .zip(handles)
+            .map(|(step, handle)| async move {
+                let value = invoke(handle, &step.op, step.params)
+                    .await
+                    .map_err(|err| format!("{}: {err}", step.id))?;
+                Ok::<_, String>((step.id, value))
+            });
+        results.extend(futures_util::future::try_join_all(calls).await?);
     }
     fs::write(env::var("TALOS_S3_RESULTS")?, serde_json::to_vec(&results)?)?;
     Ok(())

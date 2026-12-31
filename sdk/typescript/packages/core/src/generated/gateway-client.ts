@@ -95,7 +95,6 @@ interface GatewayRpcResults {
   "model/list": AppProtocol.ModelListResponse;
   "config/get": AppProtocol.ConfigResponse;
   "config/update": AppProtocol.ConfigResponse;
-  "config/delete": AppProtocol.ConfigDeleteResponse;
   "config/reload": AppProtocol.ConfigReloadResponse;
   "artifact/publish": AppProtocol.ArtifactPublishResponse;
   "artifact/list": AppProtocol.ArtifactListResponse;
@@ -665,10 +664,6 @@ export abstract class GeneratedGatewayClient {
 
   updateConfig(request: GatewayRpcMethodMap["config/update"]["params"]) {
     return this.call("config/update", request);
-  }
-
-  deleteConfig(request: GatewayRpcMethodMap["config/delete"]["params"]) {
-    return this.call("config/delete", request);
   }
 
   reloadConfig(request: GatewayRpcMethodMap["config/reload"]["params"] = {}) {

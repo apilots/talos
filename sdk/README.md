@@ -13,6 +13,17 @@ each operation by profile, scope and transport.
 | [Swift](swift/README.md) | iOS and iPadOS | Swift Package Manager |
 | [Kotlin](kotlin/README.md) | Android and JVM | Gradle |
 
+## Five SDK principles
+
+1. The Gateway protocol owns wire semantics. Keep one manifest and schema.
+2. Generate typed methods, request and response models, and mechanical bindings.
+3. Implement transport, cancellation, retries, cursor recovery and state in each
+   native SDK. Keep platform presentation and product policy in the application.
+4. Specify observable behavior once as shared positive scenarios. Test adapters
+   invoke public SDK methods and record observations only.
+5. Require matching scenario coverage and versioned evidence from all four SDKs
+   in CI. Update the contract, bindings and implementations together.
+
 ## Client ownership
 
 The product selects a connection and identifies the computer that owns a session.
@@ -112,10 +123,16 @@ request ID. Preview compares Range and offset reads and checks cancellation.
   target. Any gap fails aggregation. Coverage establishes a successful path
   per required operation, not every argument variant or backend behavior.
 - The adapter suite exercises synthetic loopback credentials and server data.
-  In particular, the native configuration deletion tests verify request shape
-  and response decoding. The current configuration service rejects deletion.
 
 ### Extending coverage
+
+Regeneration replaces generator-owned files, including generated test
+drivers. Keep handwritten behavior and scenario definitions in separate
+files. A clean regeneration check detects drift, not edits lost by running
+the generator locally. The SDK parity workflow checks declared capabilities.
+The main branch requires the aggregate check. Unrelated changes skip the
+SDK jobs. SDK, protocol, shared build input and workflow changes run all four
+targets. Manual dispatch always runs the suite.
 
 For a new or changed required remote route, implement the public call in each
 SDK. The mandatory `positive-operations` scenario selects all requirements
@@ -138,11 +155,36 @@ target, credentials, payload and results. An RPC dispatch also exercises
 New transports need explicit probes. Keep ordering, streaming and stateful
 checks in named scenarios. Retain platform tests for distinct local behavior.
 
+### Stateful positive scenarios
+
+[The generator](contracts/stateful.py) expands the `statefulScenarios` manifest
+at run time. Define a flow once as ordered RPC triples (operation, input,
+expected decoded value). Reuse fields across steps for identities and revisions.
+A nested list starts a concurrent wave. The fixture holds responses until all
+members arrive. Independent calls have distinct step IDs even for the same
+operation. The runner checks requests and decoded snapshots for every step.
+Fixture values are fixed before the run and only inputs reach the drivers.
+
+Stream schedules alternate live events with replay pages. The oracle checks the
+actual recovery cursors and ordered events. A lost write response permits one
+active-turn read. An observed turn is a candidate, never proof of admission.
+No adapter may advance a cursor, deduplicate, retry, synthesize a business
+result or change an SDK state. Keep native tests for platform-specific behavior.
+
+The aggregate binds the expanded schedules to the bundle digest and checks
+ordered wire evidence. These checks cover the declared schedules. Server
+persistence, model decisions and application presentation still need integration
+tests. Run the commands in [SDK parity CI](../.github/workflows/sdk-parity.yml)
+to reproduce the suite.
+
 Pull requests compare the aggregate with the target commit via `--base-rev`.
 Once the base has a contract, removing or downgrading a required operation,
 losing an existing operation/scenario pair, or adding or changing a required
 inventory entry without shared evidence fails the check. A protocol change
-that retires a requirement must explicitly revise the policy in review.
+that retires a requirement must remove the operation from the inventory
+and record its ID and rationale in `retiredOperations` in the same review.
+Only newly recorded retirements count against the base revision. Downgrades
+and loss of coverage for retained operations still fail the check.
 The RPC wire digest includes all reachable request and response definitions,
 including nested fields and enum spelling overrides. Documentation edits are
 ignored. A changed digest needs positive operation evidence. Reviewers must

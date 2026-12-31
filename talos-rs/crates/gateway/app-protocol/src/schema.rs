@@ -200,7 +200,6 @@ pub struct AppProtocolSchemaRoot {
     pub fs_directory_create_response: talos_types::FsDirectoryCreateResponse,
     pub model_list_response: talos_types::ModelListResponse,
     pub config_response: talos_types::ConfigResponse,
-    pub config_delete_response: talos_types::ConfigDeleteResponse,
     pub config_reload_response: talos_types::ConfigReloadResponse,
     pub memory_file_list_response: talos_types::MemoryFileListResponse,
     pub memory_file_read_response: talos_types::MemoryFileReadResponse,
@@ -493,8 +492,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ConfigGetRequest>());
     output.push_str(&export::<talos_types::ConfigUpdateRequest>());
     output.push_str(&export::<talos_types::ConfigResponse>());
-    output.push_str(&export::<talos_types::ConfigDeleteRequest>());
-    output.push_str(&export::<talos_types::ConfigDeleteResponse>());
     output.push_str(&export::<talos_types::ConfigReloadRequest>());
     output.push_str(&export::<talos_types::ConfigReloadResponse>());
     output.push_str(&export::<talos_types::ConfigValue>());

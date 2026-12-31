@@ -267,9 +267,6 @@ extension GatewayAPI {
     public func configUpdate(_ request: Wire.ConfigUpdateRequest) async throws -> Wire.ConfigResponse {
         try await transport.call("config/update", params: try GatewayValue.encode(request)).decode(Wire.ConfigResponse.self)
     }
-    public func configDelete(_ request: Wire.ConfigDeleteRequest) async throws -> Wire.ConfigDeleteResponse {
-        try await transport.call("config/delete", params: try GatewayValue.encode(request)).decode(Wire.ConfigDeleteResponse.self)
-    }
     public func configReload(_ request: Wire.ConfigReloadRequest) async throws -> Wire.ConfigReloadResponse {
         try await transport.call("config/reload", params: try GatewayValue.encode(request)).decode(Wire.ConfigReloadResponse.self)
     }

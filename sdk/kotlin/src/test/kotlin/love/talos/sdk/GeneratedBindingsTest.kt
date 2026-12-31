@@ -152,18 +152,6 @@ class GeneratedBindingsTest {
         assertEquals("steer", gateway.configUpdate(value).required("policy"))
         val update = scopedRequest("PUT", "/v1/config?nodeId=demo-mac")
         assertEquals(value, decode<JsonObject>(update.body.readUtf8()))
-
-        // Tests the HTTP dispatch contract only. The current service rejects config deletion.
-        enqueueSuccess("""{"success":true}""")
-        assertTrue(gateway.configDelete("webSearch"))
-        val delete = scopedRequest("POST", "/v1/app/request")
-        assertEquals(buildJsonObject {
-            put("method", "config/delete")
-            putJsonObject("params") {
-                put("nodeId", "demo-mac")
-                put("path", "webSearch")
-            }
-        }, decode<JsonObject>(delete.body.readUtf8()))
     }
 
     @Test
