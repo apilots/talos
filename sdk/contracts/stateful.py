@@ -169,9 +169,8 @@ def check_reads(scenario, trace, rust):
             if "text/event-stream" not in record.get("headers", {}).get("accept", ""):
                 return "Missing SSE Accept header"
         observed.append((op, record.get("status"), cursor))
-    # Snapshot-based subscribers also read the active turn at bootstrap.
-    if observed[1:2] == [("session/active_turn", 200, None)] and observed[0][0] == "session/history":
-        observed.pop(1)
+    # The durable subscription starts at completed history. Reading the live
+    # snapshot here previously skipped the unseen prefix of an in-flight turn.
     expected = expected_reads(scenario["id"])
     if observed != expected:
         return f"Unexpected recovery sequence: {observed} != {expected}"

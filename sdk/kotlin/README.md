@@ -33,8 +33,9 @@ this client, including streams on other Computers.
   is in seconds. Only animate fresh transitions after loading the baseline.
   On interruption, start a new collection to rebuild from server state.
   Use `observeTimelineCursors(sessionId)` for IDs of newly applied records
-  after the baseline, including individual records from replay pages.
-  This stream skips duplicates and ends when the session becomes idle.
+  after the stable history boundary, including replayed records. An active
+  snapshot never advances this subscription. Cancel collection when done.
+  Explicit completion or session deletion ends the stream.
 - Generate and persist the session ID, request ID and text and files before
   `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
   permission defaults. Continuations omit the provider. A transport error

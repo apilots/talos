@@ -10,7 +10,11 @@ import love.talos.sdk.TalosException.Reason.UNAVAILABLE
 import kotlin.random.Random
 
 @Serializable
-private class Replay(val events: List<Record>, val nextCursor: String? = null)
+private class Replay(
+    val events: List<Record>,
+    val nextCursor: String? = null,
+    val highWaterMarkEventId: String? = null,
+)
 
 internal class Timeline(private val http: Transport, private val sessionId: String) {
     private suspend fun history(cursor: String? = null): History {
@@ -45,57 +49,102 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
     }.distinctUntilChanged().flowOn(Dispatchers.Default))
 
     fun cursors(): Flow<String> = http.subscription(flow<String> {
-        follow(keepListening = false, publish = { _, _ -> }, advance = { emit(it) })
+        // A live snapshot may include records the stream consumer has never received.
+        // Bootstrap only from completed history, regardless of the active turn's position.
+        val baseline = history()
+        var cursor = baseline.lastStableEventId
+        var sequence = maxOf(baseline.data.maxOfOrNull { it.completedEventSeq } ?: 0L,
+            cursor?.takeIf { it.startsWith("ev_") }?.drop(3)?.toLongOrNull() ?: 0L)
+
+        suspend fun deliver(record: Record) {
+            record.event.obj("data").obj("identity").read<Identity>().checked(sessionId)
+            if (record.eventId.isBlank()) fail()
+            if (record.eventSeq <= sequence || record.eventId == cursor) return
+            emit(record.eventId)
+            sequence = record.eventSeq
+            cursor = record.eventId
+        }
+
+        var recoveries = 0
+        while (true) {
+            val end = readStream(cursor, closeWhenIdle = false) { record ->
+                deliver(record)
+                true
+            }
+            if (end == "completed" || end == "session_deleted") break
+            if (++recoveries > 3) fail(NETWORK)
+            replay(cursor).collect { page ->
+                page.events.forEach { deliver(it) }
+                if (page.nextCursor == null) cursor = page.highWaterMarkEventId ?: cursor
+            }
+        }
     }.flowOn(Dispatchers.Default))
+
+    // Snapshot observers reload on invalidation. Durable consumers only advance
+    // when a record is delivered, never on an out-of-band state notification.
+    private suspend fun readStream(
+        after: String?,
+        closeWhenIdle: Boolean? = null,
+        expired: (() -> Unit)? = null,
+        invalidate: (() -> Unit)? = null,
+        accept: suspend (Record) -> Boolean,
+    ): String? {
+        var termination: String? = null
+        http.events(sessionId, after, closeWhenIdle = closeWhenIdle)
+            .catch { error ->
+                if (error !is TalosException) throw error
+                when {
+                    error.cursorExpired -> if (after != null && expired != null) expired() else throw error
+                    error.reason != NETWORK && error.reason != UNAVAILABLE -> throw error
+                }
+            }
+            .takeWhile { frame ->
+                when {
+                    frame.event == "subscription/terminated" -> {
+                        termination = http.terminationReason(decode(frame.data), sessionId)
+                        false
+                    }
+                    frame.event.startsWith("timeline/") -> accept(decode(frame.data))
+                    invalidate != null && frame.event in setOf(
+                        "session/activeTurnChanged", "automation/changed", "messageQueue/changed"
+                    ) -> {
+                        invalidate()
+                        false
+                    }
+                    else -> true
+                }
+            }.collect()
+        return termination
+    }
 
     private suspend fun follow(
         keepListening: Boolean,
         publish: suspend (Projection, Boolean) -> Unit,
-        advance: suspend (String) -> Unit = {},
     ) {
         var state = load()
         publish(state, false)
         var attempts = 0
         var cursorExpired = false
         while (state.running || keepListening) {
-            var termination: String? = null
             var reload = false
             val after = if (cursorExpired) null else state.cursor
-            http.events(sessionId, after)
-                .catch { error ->
-                    if (error !is TalosException) throw error
-                    when {
-                        error.cursorExpired && after != null -> {
-                            cursorExpired = true
-                            reload = true
-                        }
-                        error.reason != NETWORK && error.reason != UNAVAILABLE -> throw error
+            val termination = readStream(
+                after,
+                expired = { cursorExpired = true; reload = true },
+                invalidate = { reload = true },
+            ) { record ->
+                when (state.apply(record)) {
+                    Change.GAP -> return@readStream false
+                    Change.RELOAD -> reload = true
+                    Change.PUBLISH -> {
+                        attempts = 0
+                        cursorExpired = false
+                        publish(state, false)
                     }
+                    Change.IGNORE -> Unit
                 }
-                .takeWhile { frame ->
-                    when {
-                        frame.event == "subscription/terminated" -> {
-                            termination = http.terminationReason(decode(frame.data), sessionId)
-                            return@takeWhile false
-                        }
-                        frame.event.startsWith("timeline/") -> {
-                            val change = state.applyAndAdvance(decode<Record>(frame.data), advance)
-                            when (change) {
-                                Change.GAP -> return@takeWhile false
-                                Change.RELOAD -> reload = true
-                                Change.PUBLISH -> {
-                                    attempts = 0
-                                    cursorExpired = false
-                                    publish(state, false)
-                                }
-                                Change.IGNORE -> Unit
-                            }
-                        }
-                        frame.event in setOf("session/activeTurnChanged", "automation/changed", "messageQueue/changed") ->
-                            reload = true
-                    }
-                    !reload
-                }.collect()
+                !reload
+            }
 
             if (termination == "session_deleted") return
             if (termination == "completed") {
@@ -120,7 +169,10 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                 delay((250L shl (attempts - 1)) + Random.nextLong(150))
                 state = try {
                     val previous = state.sequence
-                    recover(state, advance).also { if (it.sequence > previous) attempts = 0 }
+                    val reloadNeeded = replay(state.cursor).anyPageNeedsReload(state)
+                    val next = if (reloadNeeded) load() else state
+                    if (next.sequence > previous) attempts = 0
+                    next
                 } catch (error: TalosException) {
                     if (!error.cursorExpired) throw error
                     cursorExpired = true
@@ -131,29 +183,26 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         }
     }
 
-    private suspend fun Projection.applyAndAdvance(record: Record, advance: suspend (String) -> Unit): Change {
-        val previous = sequence
-        val change = apply(record)
-        // An unrendered notice can advance the cursor even when it doesn't change the snapshot.
-        if (sequence > previous) advance(record.eventId)
-        return change
-    }
+    private suspend fun Flow<Replay>.anyPageNeedsReload(state: Projection): Boolean =
+        firstOrNull { page ->
+            page.events.any { record ->
+                when (state.apply(record)) {
+                    Change.GAP, Change.RELOAD -> true
+                    else -> false
+                }
+            }
+        } != null
 
-    private suspend fun recover(state: Projection, advance: suspend (String) -> Unit): Projection {
-        var cursor = state.cursor
+    private fun replay(after: String?): Flow<Replay> = flow {
+        var cursor = after
         val seen = mutableSetOf<String>()
+        if (after != null) seen.add(after)
         do {
             val query = queryParams("sessionId" to sessionId, "afterEventId" to cursor, "replayLimit" to "100")
             val page = http.api.timelineRecover(query).obj("replay").read<Replay>()
-            for (record in page.events) {
-                when (state.applyAndAdvance(record, advance)) {
-                    Change.GAP, Change.RELOAD -> return load()
-                    else -> Unit
-                }
-            }
+            emit(page)
             cursor = page.nextCursor
             if (cursor != null && (cursor.isBlank() || !seen.add(cursor))) fail()
         } while (cursor != null)
-        return state
     }
 }
