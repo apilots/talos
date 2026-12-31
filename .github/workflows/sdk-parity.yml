@@ -2,14 +2,6 @@ name: CI · SDK parity
 
 on:
   workflow_dispatch:
-    inputs:
-      gate_mode:
-        description: Parity gate mode (developer smoke matrix vs Stage 7 release full matrix)
-        type: choice
-        default: developer
-        options:
-          - developer
-          - release
   pull_request:
     paths:
       - justfile
@@ -84,10 +76,12 @@ jobs:
           python3 -B -m unittest sdk/kotlin/scripts/test_generate_gateway_bindings.py
       - name: Test Rust protocol and SDK crates
         run: just test -p talos-app-protocol -p talos-sdk
-      - name: Typecheck and test TypeScript SDK core
+      - name: Typecheck and test TypeScript core and browser SDKs
         run: |
           pnpm --dir talos-app --filter @talos/sdk-core typecheck
           pnpm --dir talos-app --filter @talos/sdk-core test
+          pnpm --dir talos-app --filter @talos/sdk-browser typecheck
+          pnpm --dir talos-app --filter @talos/sdk-browser test
       - name: Run Rust remote SDK behavior checks
         run: |
           mkdir -p output/s3-reports
@@ -186,7 +180,7 @@ jobs:
           retention-days: 3
 
   s3-parity-report:
-    name: S3 parity · aggregate report (${{ inputs.gate_mode || 'developer' }})
+    name: S3 parity · aggregate report (developer)
     needs:
       - contracts-and-regen
       - swift-sdk
@@ -203,7 +197,7 @@ jobs:
           path: output/s3-reports
       - name: Aggregate and validate S3 parity report
         env:
-          GATE_MODE: ${{ inputs.gate_mode || 'developer' }}
+          GATE_MODE: developer
           EXPECTED_REV: ${{ github.sha }}
         run: |
           set -euo pipefail
