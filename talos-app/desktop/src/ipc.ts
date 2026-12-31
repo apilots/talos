@@ -4,6 +4,8 @@ import type { AppIconDesktopBridge } from "../../shared/app-icons";
 import type { DesktopUpdateBridge } from "../../shared/desktop-updates";
 
 export const TALOS_IPC = {
+  routeDevice: "talos:route-device",
+  routeNetworkChanged: "talos:route-network-changed",
   updateSettings: "talos:update-settings",
   updateCheck: "talos:update-check",
   updateInstall: "talos:update-install",
@@ -38,6 +40,7 @@ export type {  TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 
 export interface TalosDesktopBridge extends AppIconDesktopBridge, DesktopUpdateBridge {
+  routeDevice(importHosts: boolean): Promise<string | null>;
   preview: import("@talos/sdk-app-server/desktop").DesktopPreviewBridge;
   browserWorkspace: import("@talos/sdk-app-server/desktop").DesktopBrowserBridge;
   browserImport: import("@talos/sdk-app-server/desktop").DesktopBrowserImportBridge;

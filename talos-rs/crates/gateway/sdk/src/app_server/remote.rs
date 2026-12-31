@@ -117,7 +117,7 @@ impl AppServerClient {
         let http = self.remote_http()?;
         let url = http.origin.join("v1/capabilities").map_err(http_error)?;
         let response = http
-            .send_authorized(
+            .send_control(
                 http.client
                     .get(url)
                     .bearer_auth(&http.access_token)

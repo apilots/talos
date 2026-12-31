@@ -65,6 +65,9 @@ pub struct ConnectionsSession {
     node_id: String,
     shutdown: CancellationToken,
     leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+    route_state_hints: watch::Receiver<Option<u64>>,
+    #[cfg(feature = "relay-client")]
+    pinned_route_mode: crate::connector_supervisor::PinnedRouteModeSlot,
     task: JoinHandle<Option<ConnectionAuth>>,
 }
 
@@ -77,18 +80,23 @@ impl ConnectionsSession {
         let node_id = credential.node_id.clone();
         let shutdown = CancellationToken::new();
         let (leases_tx, leases) = watch::channel(None);
+        let (hints_tx, route_state_hints) = watch::channel(None);
         let task = tokio::spawn(run_session(
             client.clone(),
             credential,
             system_info,
             shutdown.clone(),
             leases_tx,
+            hints_tx,
         ));
         Self {
             client,
             node_id,
             shutdown,
             leases,
+            route_state_hints,
+            #[cfg(feature = "relay-client")]
+            pinned_route_mode: std::sync::Arc::new(std::sync::Mutex::new(None)),
             task,
         }
     }
@@ -103,6 +111,22 @@ impl ConnectionsSession {
 
     pub fn lease_updates(&self) -> watch::Receiver<Option<ConnectionLeaseUpdate>> {
         self.leases.clone()
+    }
+
+    /// Watch optional desired route-state revision hints received on heartbeat
+    /// response headers (`x-talos-route-state-revision`).
+    pub fn route_state_hints(&self) -> watch::Receiver<Option<u64>> {
+        self.route_state_hints.clone()
+    }
+
+    #[cfg(feature = "relay-client")]
+    pub(crate) fn pinned_route_mode(&self) -> crate::connector_supervisor::PinnedRouteModeSlot {
+        std::sync::Arc::clone(&self.pinned_route_mode)
+    }
+
+    #[cfg(feature = "relay-client")]
+    pub(crate) fn product_stop(&self) -> CancellationToken {
+        self.shutdown.child_token()
     }
 
     pub fn is_connected(&self) -> bool {
@@ -170,10 +194,19 @@ async fn run_session(
     system_info: Option<NodeSystemInfo>,
     shutdown: CancellationToken,
     leases_tx: watch::Sender<Option<ConnectionLeaseUpdate>>,
+    hints_tx: watch::Sender<Option<u64>>,
 ) -> Option<ConnectionAuth> {
-    let active_lease =
-        run_registered(&client, &credential, &system_info, &shutdown, &leases_tx).await;
+    let active_lease = run_registered(
+        &client,
+        &credential,
+        &system_info,
+        &shutdown,
+        &leases_tx,
+        &hints_tx,
+    )
+    .await;
     leases_tx.send_replace(None);
+    hints_tx.send_replace(None);
     active_lease
 }
 
@@ -183,8 +216,10 @@ async fn run_registered(
     system_info: &Option<NodeSystemInfo>,
     shutdown: &CancellationToken,
     leases_tx: &watch::Sender<Option<ConnectionLeaseUpdate>>,
+    hints_tx: &watch::Sender<Option<u64>>,
 ) -> Option<ConnectionAuth> {
     'registered: loop {
+        hints_tx.send_replace(None);
         let registered = register_until_success(client, credential, system_info, shutdown).await?;
         let mut update = ConnectionLeaseUpdate {
             auth: ConnectionAuth {
@@ -225,7 +260,7 @@ async fn run_registered(
                         }
                         result = tokio::time::timeout_at(
                             local_deadline,
-                            client.heartbeat(&update.auth, NodeHealth::Healthy),
+                            client.heartbeat_with_route_hint(&update.auth, NodeHealth::Healthy),
                         ) => result.unwrap_or_else(|_| {
                             Err(TalosError::new(
                                 ErrorCode::ResourceExpired,
@@ -234,7 +269,10 @@ async fn run_registered(
                         }),
                     };
                     match result {
-                        Ok(hb) => {
+                        Ok((hb, route_hint)) => {
+                            if let Some(hint) = route_hint {
+                                hints_tx.send_replace(Some(hint));
+                            }
                             if hb.lease_expires_at != update.lease_expires_at {
                                 update.lease_expires_at = hb.lease_expires_at;
                                 local_deadline = local_expiry_instant(update.lease_expires_at);

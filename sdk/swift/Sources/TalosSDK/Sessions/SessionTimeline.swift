@@ -45,7 +45,13 @@ extension GatewayClient {
                         output: AsyncThrowingStream<SessionSnapshot, Error>.Continuation) async throws {
         let sessionID = state.sessionID
         let query = cursor.map { [URLQueryItem(name: "after_event_id", value: $0)] } ?? []
-        for try await event in http.events(path, query: query) {
+        let frames: AsyncThrowingStream<ServerEvent, Error>
+        if let routeManager {
+            frames = try await routeManager.subscribeEvents(sessionID: sessionID, query: query)
+        } else {
+            frames = http.events(path, query: query)
+        }
+        for try await event in frames {
             try Task.checkCancellation()
             if event.event == "subscription/terminated" { break }
             if event.event == "session/activeTurnChanged" || event.event == "messageQueue/changed"

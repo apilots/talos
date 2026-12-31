@@ -1,3 +1,4 @@
+import { RouteDeviceSettings } from "./RouteDeviceSettings";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Box, Folder, MessageSquare, TrendingUp } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -68,6 +69,7 @@ export function SettingsProfileSection({
   return (
     <div className="mx-auto max-w-[960px]">
       <ProfileIdentity accountTypeLabel={accountTypeLabel} avatarLabel={avatarLabel} displayName={displayName(connection.authUsername)} openMode={connection.authStatus === "open"} username={connection.authUsername} />
+      <RouteDeviceSettings connection={connection} />
       <ProfileStatsStrip stats={stats} />
       <ProfileActivityHeatmap
         activity={profile.dailyUsage
@@ -102,6 +104,7 @@ function ProfileShell({
   return (
     <div className="mx-auto max-w-[960px]">
       <ProfileIdentity accountTypeLabel={accountTypeLabel} avatarLabel={avatarLabel} displayName={displayName(connection.authUsername)} openMode={connection.authStatus === "open"} username={connection.authUsername} />
+      <RouteDeviceSettings connection={connection} />
       <p className="mx-auto mt-10 max-w-[760px] rounded-[var(--radius-control)] border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">{message}</p>
     </div>
   );

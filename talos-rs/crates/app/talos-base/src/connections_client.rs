@@ -1,5 +1,9 @@
 //! JSON-over-HTTPS Computer connection lifecycle client for Talos Connections.
 
+mod enrolled;
+pub use enrolled::computer_client;
+pub(crate) use enrolled::PROFILE_ENV;
+
 use std::{path::Path, time::Duration};
 
 use serde::{de::DeserializeOwned, Serialize};
@@ -102,7 +106,18 @@ impl ConnectionsClient {
         lease: &ConnectionAuth,
         health: NodeHealth,
     ) -> TalosResult<ConnectionHeartbeatResponse> {
-        self.post_json(
+        let (response, _hint) = self.heartbeat_with_route_hint(lease, health).await?;
+        Ok(response)
+    }
+
+    /// Send the strict P9 heartbeat body and also extract the optional
+    /// `x-talos-route-state-revision` response header hint without changing wire JSON.
+    pub async fn heartbeat_with_route_hint(
+        &self,
+        lease: &ConnectionAuth,
+        health: NodeHealth,
+    ) -> TalosResult<(ConnectionHeartbeatResponse, Option<u64>)> {
+        self.post_json_with_hint(
             PATH_CONNECTION_HEARTBEAT,
             lease,
             Some(&ConnectionHeartbeatRequest { health }),
@@ -266,6 +281,16 @@ impl ConnectionsClient {
         auth: &ConnectionAuth,
         body: Option<&Req>,
     ) -> TalosResult<Resp> {
+        let (data, _hint) = self.post_json_with_hint(path, auth, body).await?;
+        Ok(data)
+    }
+
+    async fn post_json_with_hint<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        path: &str,
+        auth: &ConnectionAuth,
+        body: Option<&Req>,
+    ) -> TalosResult<(Resp, Option<u64>)> {
         if auth.node_id.trim().is_empty() || auth.token.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::Unauthenticated,
@@ -282,21 +307,34 @@ impl ConnectionsClient {
         if let Some(payload) = body {
             builder = builder.json(payload);
         }
-        send_api_request(builder).await
+        send_api_request_with_hint(builder).await
     }
 }
 
 async fn send_api_request<Resp: DeserializeOwned>(
     builder: reqwest::RequestBuilder,
 ) -> TalosResult<Resp> {
+    let (data, _hint) = send_api_request_with_hint(builder).await?;
+    Ok(data)
+}
+
+async fn send_api_request_with_hint<Resp: DeserializeOwned>(
+    builder: reqwest::RequestBuilder,
+) -> TalosResult<(Resp, Option<u64>)> {
     let response = builder.send().await.map_err(transport_error)?;
     let status = response.status();
+    let route_state_hint = response
+        .headers()
+        .get(talos_types::computer_routes::HEADER_ROUTE_STATE_HINT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|&rev| rev > 0);
     let bytes = response.bytes().await.map_err(transport_error)?;
 
     match serde_json::from_slice::<ApiResponse<Resp>>(&bytes) {
         Ok(ApiResponse::Success { data }) => {
             if status.is_success() {
-                Ok(data)
+                Ok((data, route_state_hint))
             } else {
                 Err(status_error(status))
             }

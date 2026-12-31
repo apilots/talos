@@ -62,8 +62,8 @@ extension URLSessionWebSocketTask: DesktopSocket {}
 extension GatewayClient {
     /// The upgrade is credential-free. Admission is the first and only text frame.
     public func connectDesktop(_ grant: Wire.DesktopViewGrant) async throws -> DesktopStream {
-        try await connectDesktop(grant) { request in
-            let task = http.session.webSocketTask(with: request)
+        try await openDesktop(grant) { session, request in
+            let task = session.webSocketTask(with: request)
             task.maximumMessageSize = DesktopStream.frameLimit
             task.resume()
             return task
@@ -71,13 +71,23 @@ extension GatewayClient {
     }
 
     func connectDesktop(_ grant: Wire.DesktopViewGrant, open: (URLRequest) -> any DesktopSocket) async throws -> DesktopStream {
+        try await openDesktop(grant) { _, request in open(request) }
+    }
+
+    private func openDesktop(
+        _ grant: Wire.DesktopViewGrant, open: (URLSession, URLRequest) -> any DesktopSocket
+    ) async throws -> DesktopStream {
         try Task.checkCancellation()
         guard !grant.ticket.isEmpty, !grant.streamId.isEmpty, let token = http.desktopAccessToken else {
             throw ServiceError.invalidRequest
         }
         let query = [URLQueryItem(name: "streamId", value: grant.streamId)]
         let route = try http.makeRequest("GET", "/v1/desktop/stream", query, nil, [:])
-        guard var parts = route.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
+        let product = try await routeManager?.prepareProduct(
+            route, session: http.session, body: Data(grant.ticket.utf8), desktop: true
+        )
+        let signed = product?.request ?? route
+        guard var parts = signed.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             throw ServiceError.invalidRequest
         }
         // makeRequest permits HTTP only for the package's loopback test origin.
@@ -88,15 +98,32 @@ extension GatewayClient {
         parts.scheme = scheme
         parts.path = ""
         parts.query = nil
-        request.setValue(parts.string, forHTTPHeaderField: "Origin")
-        let payload = try JSONEncoder().encode(["ticket": grant.ticket, "accessToken": token])
+        let payload: Data
+        if let product, product.kind != .native {
+            guard let session = signed.value(forHTTPHeaderField: "x-talos-route-session"),
+                  let proof = signed.value(forHTTPHeaderField: "x-talos-device-proof") else {
+                throw RouteError(.unauthenticated)
+            }
+            payload = try JSONEncoder().encode(["ticket": grant.ticket, "routeSession": session, "deviceProof": proof])
+        } else {
+            request.setValue(parts.string, forHTTPHeaderField: "Origin")
+            var admission = ["ticket": grant.ticket, "accessToken": token]
+            admission["deviceProof"] = signed.value(forHTTPHeaderField: "x-talos-device-proof")
+            payload = try JSONEncoder().encode(admission)
+        }
         guard payload.count <= 8192 else { throw ServiceError.invalidRequest }
-        let socket = open(request)
+        try Task.checkCancellation()
+        let socket = open(product?.session ?? http.session, request)
+        var trackingID: UUID?
         do {
+            if let product {
+                trackingID = try await routeManager?.trackProduct(product) { socket.cancel() }
+            }
             try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
             try Task.checkCancellation()
         } catch {
             socket.cancel()
+            if let trackingID { await routeManager?.finishProduct(trackingID) }
             throw HTTPClient.failure(error)
         }
         let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(64))
@@ -113,7 +140,11 @@ extension GatewayClient {
                 sink.finish()
             } catch { sink.finish(throwing: HTTPClient.failure(error)) }
         }
-        sink.onTermination = { _ in reader.cancel(); socket.cancel() }
+        sink.onTermination = { [trackingID, routeManager] _ in
+            reader.cancel()
+            socket.cancel()
+            if let trackingID { Task { await routeManager?.finishProduct(trackingID) } }
+        }
         return DesktopStream(frames: frames, output: { bytes in
             do { try await socket.send(.data(bytes)) }
             catch { throw HTTPClient.failure(error) }

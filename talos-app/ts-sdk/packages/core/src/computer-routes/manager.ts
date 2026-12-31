@@ -1,0 +1,1012 @@
+import { combineAbortSignals, createSharedWork, sleep, type SharedWork } from "./shared-work";
+export { combineAbortSignals } from "./shared-work";
+import { parseTalosApiErrorBody, TalosApiError, TalosHttpError } from "../adapters";
+import {
+  createRouteDrainingConflictError,
+  DEFAULT_COLD_PROBE_BUDGET_MS,
+  DEFAULT_OPERATION_DEADLINE_MS,
+  DEFAULT_REACHABILITY_SUPPRESSION_MS,
+  HEADER_DEVICE_KEY_ID,
+  HEADER_NEGOTIATED_NATIVE_FALLBACK,
+  isRouteDrainingConflictResponse,
+  MAX_ROUTE_DESCRIPTOR_CACHE_SECS,
+  MAX_ROUTE_GRANT_TTL_SECS,
+  MAX_ROUTE_SESSION_TTL_SECS,
+  NATIVE_FALLBACK_LAN_MISS,
+  parseRetryAfterMs,
+  permitsPublicFallback,
+  permitsReachabilitySuppression,
+  RouteSelectionError,
+  type AcquireRouteDemandResponse,
+  type ActiveRouteSessionCredentials,
+  type ClientNegotiationPolicy,
+  type ComputerConnectionManagerConfig,
+  type HeaderBag,
+  type NegotiatedRouteMode,
+  type ResolveComputerRouteResponse,
+  type RouteEndpointDescriptor,
+  type RouteKind,
+  type RouteOperation,
+  type RouteSessionChallengeResponse,
+  type SelectedRouteBinding,
+} from "./types";
+import {
+  DEFAULT_NEGOTIATION_POLICY,
+  negotiateComputerRoutes,
+  validateHttpsOrigin,
+  validateResolveResponse,
+} from "./validation";
+
+interface CachedResolve {
+  response: ResolveComputerRouteResponse;
+  expiresAtMs: number;
+}
+
+interface CachedSession {
+  credentials: ActiveRouteSessionCredentials;
+  allowedOperations: RouteOperation[];
+  expiresAtMs: number;
+}
+
+function defaultNonce(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  return `nonce_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
+
+function keyOf(parts: ReadonlyArray<string | number | null>): string {
+  return JSON.stringify(parts);
+}
+
+function classifyControlError(error: unknown, routeKind: RouteKind | null = null): RouteSelectionError {
+  if (error instanceof RouteSelectionError) return error;
+  if (error instanceof TalosApiError) {
+    if (error.code === "unauthenticated") {
+      return new RouteSelectionError("unauthenticated", "Control authentication failed.", routeKind);
+    }
+    if (error.code === "permissionDenied") {
+      return new RouteSelectionError("accessDenied", "Route authorization was denied.", routeKind);
+    }
+    if (error.code === "resourceExpired" || error.code === "serviceUnavailable") {
+      return new RouteSelectionError("leaseUnavailableOrExpired", "Route lease or host is unavailable.", routeKind);
+    }
+    if (error.code === "conflict") {
+      return new RouteSelectionError("staleAuthorityEpoch", "Route authority epoch or revision changed.", routeKind);
+    }
+    return new RouteSelectionError("accessDenied", "Control rejected route request.", routeKind);
+  }
+  if (error instanceof TalosHttpError) {
+    if (error.status === 401) {
+      return new RouteSelectionError("unauthenticated", "Control authentication failed.", routeKind);
+    }
+    if (error.status === 403) {
+      return new RouteSelectionError("accessDenied", "Control denied route access.", routeKind);
+    }
+    if (error.status >= 300 && error.status < 400) {
+      return new RouteSelectionError("redirectRejected", "Control redirect rejected.", routeKind);
+    }
+    return new RouteSelectionError("malformedDiscovery", "Control returned an unexpected HTTP error.", routeKind);
+  }
+  return new RouteSelectionError("transportLostBeforeDispatch", "Control request failed.", routeKind);
+}
+
+function classifyGrantError(
+  error: unknown,
+  kind: Exclude<RouteKind, "native">,
+): RouteSelectionError {
+  if (error instanceof RouteSelectionError) {
+    if (error.routeDraining && (kind !== "tunnel" || error.kind !== "leaseUnavailableOrExpired")) {
+      return new RouteSelectionError(error.kind, error.message, kind);
+    }
+    return error;
+  }
+  if (kind === "tunnel" && error instanceof TalosHttpError) {
+    const headers = (error as TalosHttpError & { headers?: HeaderBag }).headers;
+    if (isRouteDrainingConflictResponse(error.status, headers)) {
+      const apiErr = parseTalosApiErrorBody(error.body);
+      if (apiErr && apiErr.code !== "serviceUnavailable") {
+        return classifyControlError(new TalosApiError(apiErr), kind);
+      }
+      if (apiErr && apiErr.message.toLowerCase().includes("revoked")) {
+        return new RouteSelectionError("accessRevoked", apiErr.message, kind);
+      }
+      return createRouteDrainingConflictError(parseRetryAfterMs(headers));
+    }
+  }
+  return classifyControlError(error, kind);
+}
+
+export class ComputerConnectionManager {
+  private readonly resolveCache = new Map<string, CachedResolve>();
+  private readonly resolveInFlight = new Map<string, SharedWork<ResolveComputerRouteResponse>>();
+  private readonly directAdmissionInFlight = new Map<string, SharedWork<ActiveRouteSessionCredentials | null>>();
+  private readonly tunnelAdmissionInFlight = new Map<string, SharedWork<ActiveRouteSessionCredentials>>();
+  private readonly sessionCache = new Map<string, CachedSession>();
+  private readonly suppressedDirect = new Map<string, number>();
+  private readonly demandInFlight = new Map<string, SharedWork<AcquireRouteDemandResponse>>();
+  private readonly demandRefs = new Map<string, number>();
+  private authController = new AbortController();
+  private directController = new AbortController();
+  private authGeneration = 1;
+  private networkGeneration = 1;
+
+  constructor(
+    readonly computerId: string,
+    private readonly accountId: string,
+    private readonly config: ComputerConnectionManagerConfig,
+    private readonly getNegotiatedMode: (signal?: AbortSignal) => Promise<NegotiatedRouteMode>,
+  ) {}
+
+  private nowMs(): number {
+    return this.config.nowMs?.() ?? Date.now();
+  }
+
+  private nowSecs(): number {
+    return Math.floor(this.nowMs() / 1000);
+  }
+
+  private assertFenced(
+    authGen: number,
+    netGen?: number,
+    signal?: AbortSignal,
+    expectedDeviceKeyId?: string,
+  ): void {
+    const currentAccount = this.config.getAccountId()?.trim() ?? "";
+    if (!currentAccount || currentAccount !== this.accountId) {
+      this.invalidateAuth();
+      throw new RouteSelectionError("accessRevoked", "Signed-in account changed.");
+    }
+    if (expectedDeviceKeyId !== undefined && this.config.deviceProof.getDeviceKeyId() !== expectedDeviceKeyId) {
+      this.invalidateAuth();
+      throw new RouteSelectionError("accessRevoked", "Device key identity changed.");
+    }
+    if (authGen !== this.authGeneration) {
+      throw new RouteSelectionError("accessRevoked", "Route selection fenced by account or logout change.");
+    }
+    if (netGen !== undefined && netGen !== this.networkGeneration) {
+      throw new RouteSelectionError("transportLostBeforeDispatch", "Direct route invalidated by network change.", "direct");
+    }
+    if (signal?.aborted) {
+      throw new RouteSelectionError("accessRevoked", "Route selection cancelled.");
+    }
+  }
+
+  private isAuthActive(authGen: number, expectedDeviceKeyId: string): boolean {
+    const currentAccount = this.config.getAccountId()?.trim() ?? "";
+    return (
+      authGen === this.authGeneration &&
+      currentAccount === this.accountId &&
+      currentAccount.length > 0 &&
+      this.config.deviceProof.getDeviceKeyId() === expectedDeviceKeyId
+    );
+  }
+
+  invalidateAuth(): void {
+    this.authGeneration += 1;
+    this.authController.abort();
+    this.authController = new AbortController();
+    this.directController.abort();
+    this.directController = new AbortController();
+    this.resolveCache.clear();
+    this.resolveInFlight.clear();
+    this.directAdmissionInFlight.clear();
+    this.tunnelAdmissionInFlight.clear();
+    this.sessionCache.clear();
+    this.suppressedDirect.clear();
+    this.demandInFlight.clear();
+    this.demandRefs.clear();
+  }
+
+  notifyNetworkChange(): void {
+    this.networkGeneration += 1;
+    this.directController.abort();
+    this.directController = new AbortController();
+    this.resolveCache.clear();
+    this.resolveInFlight.clear();
+    this.directAdmissionInFlight.clear();
+    this.suppressedDirect.clear();
+    for (const key of this.sessionCache.keys()) {
+      if (key.includes('"direct"')) this.sessionCache.delete(key);
+    }
+  }
+
+  async selectRoute(
+    targetSessionId: string,
+    operation: RouteOperation,
+    signal?: AbortSignal,
+  ): Promise<SelectedRouteBinding> {
+    const authGen = this.authGeneration;
+    const netGen = this.networkGeneration;
+    const initialKey = this.config.deviceProof.getDeviceKeyId();
+    this.assertFenced(authGen, undefined, signal, initialKey);
+    const mode = await this.getNegotiatedMode(combineAbortSignals([this.authController.signal, signal]));
+    const deviceKeyId = initialKey || this.config.deviceProof.getDeviceKeyId();
+    this.assertFenced(authGen, netGen, signal, deviceKeyId);
+
+    if (mode.mode === "legacyNative" || mode.mode === "standalone") {
+      return {
+        kind: "native",
+        origin: null,
+        routeId: null,
+        session: null,
+        scopeSignal: this.authController.signal,
+        assertActive: () => this.assertFenced(authGen, undefined, undefined, deviceKeyId),
+        authGeneration: authGen,
+        networkGeneration: netGen,
+      };
+    }
+
+    // Avoid requesting private endpoint details without platform permission.
+    const direct = mode.lanDirectVersion !== null &&
+      (await this.config.platform.checkDirectEligibility(this.computerId)).eligible;
+    this.assertFenced(authGen, netGen, signal, deviceKeyId);
+    const resolved = await this.resolveCoalesced(
+      deviceKeyId,
+      targetSessionId,
+      [operation],
+      direct ? mode.lanDirectVersion : null,
+      authGen,
+      netGen,
+      signal,
+    );
+    this.assertFenced(authGen, undefined, signal, deviceKeyId);
+
+    // Validate deployment provider consistency BEFORE attempting Direct.
+    if (resolved.publicForwarder.provider !== mode.publicForwarder) {
+      throw new RouteSelectionError(
+        "conflictingRouteMode",
+        "Resolved public forwarder conflicts with pinned deployment.",
+      );
+    }
+
+    if (
+      direct &&
+      resolved.direct != null &&
+      resolved.direct.capabilities.includes(operation) &&
+      resolved.direct.expiresAt > this.nowSecs()
+    ) {
+      const directResult = await this.tryDirect(
+        resolved,
+        resolved.direct,
+        deviceKeyId,
+        targetSessionId,
+        operation,
+        authGen,
+        netGen,
+        signal,
+      );
+      if (directResult) return directResult;
+    }
+
+    this.assertFenced(authGen, undefined, signal, deviceKeyId);
+    return this.selectPublic(
+      mode.publicForwarder,
+      resolved,
+      deviceKeyId,
+      targetSessionId,
+      operation,
+      authGen,
+      netGen,
+      signal,
+    );
+  }
+
+  private async resolveCoalesced(
+    deviceKeyId: string,
+    targetSessionId: string,
+    operations: RouteOperation[],
+    lanDirectVersion: number | null,
+    authGen: number,
+    netGen: number,
+    callerSignal?: AbortSignal,
+  ): Promise<ResolveComputerRouteResponse> {
+    if (callerSignal?.aborted) {
+      throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+    }
+    const key = keyOf([authGen, netGen, deviceKeyId, targetSessionId, operations.join(","), lanDirectVersion]);
+    const cached = this.resolveCache.get(key);
+    if (cached && cached.expiresAtMs > this.nowMs()) {
+      return cached.response;
+    }
+    let work = this.resolveInFlight.get(key);
+    if (!work || work.isAborted()) {
+      work = createSharedWork(
+        this.authController.signal,
+        async (workSignal) => {
+          try {
+            const response = await this.config.control.resolveComputer(
+              this.computerId,
+              { targetSessionId, operations, lanDirectVersion, deviceKeyId },
+              workSignal,
+            );
+            validateResolveResponse(response, this.computerId);
+            this.assertFenced(authGen, undefined, workSignal, deviceKeyId);
+            if (netGen === this.networkGeneration) {
+              const ttlMs = Math.min(
+                response.expiresAt * 1000,
+                this.nowMs() + MAX_ROUTE_DESCRIPTOR_CACHE_SECS * 1000,
+              );
+              this.resolveCache.set(key, { response, expiresAtMs: ttlMs });
+            }
+            return response;
+          } catch (error) {
+            throw classifyControlError(error);
+          }
+        },
+        () => {
+          if (this.resolveInFlight.get(key) === work) {
+            this.resolveInFlight.delete(key);
+          }
+        },
+      );
+      this.resolveInFlight.set(key, work);
+    }
+    return work.join(callerSignal);
+  }
+
+  private sessionKey(
+    deviceKeyId: string,
+    targetSessionId: string,
+    operation: RouteOperation,
+    kind: Exclude<RouteKind, "native">,
+    descriptor: RouteEndpointDescriptor,
+    resolved: ResolveComputerRouteResponse,
+    netGen: number,
+  ): string {
+    return keyOf([
+      deviceKeyId,
+      targetSessionId,
+      operation,
+      kind,
+      descriptor.routeId,
+      descriptor.origin ?? "",
+      resolved.deploymentRevision,
+      descriptor.revision,
+      descriptor.hostIncarnation,
+      resolved.authorityEpoch,
+      kind === "direct" ? netGen : 0,
+    ]);
+  }
+
+  private getWarmSession(
+    key: string,
+    operation: RouteOperation,
+  ): ActiveRouteSessionCredentials | null {
+    const cached = this.sessionCache.get(key);
+    if (!cached) return null;
+    if (cached.expiresAtMs <= this.nowMs() || !cached.allowedOperations.includes(operation)) {
+      this.sessionCache.delete(key);
+      return null;
+    }
+    return cached.credentials;
+  }
+
+  private buildAlternateBinding(
+    kind: Exclude<RouteKind, "native">,
+    origin: string,
+    descriptor: RouteEndpointDescriptor,
+    session: ActiveRouteSessionCredentials,
+    operation: RouteOperation,
+    targetSessionId: string,
+    authGen: number,
+    netGen: number,
+  ): SelectedRouteBinding {
+    const scopeSignal = kind === "direct" ? this.directController.signal : this.authController.signal;
+    const assertActive = () =>
+      this.assertFenced(authGen, kind === "direct" ? netGen : undefined, undefined, session.deviceKeyId);
+    return {
+      kind,
+      origin,
+      routeId: descriptor.routeId,
+      session,
+      scopeSignal,
+      assertActive,
+      signRequestProof: async (exactRequestPath) => {
+        assertActive();
+        const proof = await this.config.deviceProof.signRequestProof({
+          routeSessionId: session.routeSessionId,
+          deviceKeyId: session.deviceKeyId,
+          computerId: this.computerId,
+          routeId: descriptor.routeId,
+          routeKind: kind,
+          origin,
+          requestPath: exactRequestPath,
+          operation,
+          targetSessionId,
+        });
+        assertActive();
+        return proof;
+      },
+      authGeneration: authGen,
+      networkGeneration: netGen,
+    };
+  }
+
+  private async tryDirect(
+    resolved: ResolveComputerRouteResponse,
+    descriptor: RouteEndpointDescriptor,
+    deviceKeyId: string,
+    targetSessionId: string,
+    operation: RouteOperation,
+    authGen: number,
+    netGen: number,
+    signal?: AbortSignal,
+  ): Promise<SelectedRouteBinding | null> {
+    const origin = descriptor.origin!;
+    validateHttpsOrigin(origin, "direct");
+    const sessKey = this.sessionKey(deviceKeyId, targetSessionId, operation, "direct", descriptor, resolved, netGen);
+    const warm = this.getWarmSession(sessKey, operation);
+    if (warm) {
+      return this.buildAlternateBinding("direct", origin, descriptor, warm, operation, targetSessionId, authGen, netGen);
+    }
+
+    const supKey = keyOf([descriptor.routeId, descriptor.revision, descriptor.hostIncarnation, origin, netGen]);
+    const suppressedUntil = this.suppressedDirect.get(supKey);
+    if (suppressedUntil !== undefined && suppressedUntil > this.nowMs()) {
+      return null;
+    }
+
+    const admissionKey = keyOf([authGen, sessKey]);
+    let work = this.directAdmissionInFlight.get(admissionKey);
+    if (!work || work.isAborted()) {
+      work = createSharedWork(
+        this.directController.signal,
+        async (workSignal): Promise<ActiveRouteSessionCredentials | null> => {
+          let challenge: RouteSessionChallengeResponse;
+          try {
+            challenge = await this.probeChallenge(descriptor, origin, "direct", authGen, netGen, deviceKeyId, workSignal);
+          } catch (error) {
+            if (error instanceof RouteSelectionError && permitsPublicFallback(error.kind)) {
+              if (permitsReachabilitySuppression(error.kind) && netGen === this.networkGeneration) {
+                const ttl = this.config.reachabilitySuppressionMs ?? DEFAULT_REACHABILITY_SUPPRESSION_MS;
+                this.suppressedDirect.set(supKey, this.nowMs() + ttl);
+              }
+              return null;
+            }
+            throw error;
+          }
+          this.assertFenced(authGen, netGen, workSignal, deviceKeyId);
+          return this.admitAlternateSession(
+            resolved,
+            descriptor,
+            "direct",
+            origin,
+            challenge,
+            deviceKeyId,
+            targetSessionId,
+            [operation],
+            authGen,
+            netGen,
+            workSignal,
+          );
+        },
+        () => {
+          if (this.directAdmissionInFlight.get(admissionKey) === work) {
+            this.directAdmissionInFlight.delete(admissionKey);
+          }
+        },
+      );
+      this.directAdmissionInFlight.set(admissionKey, work);
+    }
+
+    const session = await work.join(signal);
+    if (!session) return null;
+    this.assertFenced(authGen, netGen, signal, deviceKeyId);
+    return this.buildAlternateBinding("direct", origin, descriptor, session, operation, targetSessionId, authGen, netGen);
+  }
+
+  private async probeChallenge(
+    descriptor: RouteEndpointDescriptor,
+    origin: string,
+    kind: Exclude<RouteKind, "native">,
+    authGen: number,
+    netGen: number,
+    deviceKeyId: string,
+    signal: AbortSignal,
+  ): Promise<RouteSessionChallengeResponse> {
+    const probeAbort = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => probeAbort.abort();
+    if (signal.aborted) probeAbort.abort();
+    else signal.addEventListener("abort", onParentAbort, { once: true });
+    const budgetMs = kind === "direct" ? (this.config.coldProbeBudgetMs ?? DEFAULT_COLD_PROBE_BUDGET_MS) : 3000;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      probeAbort.abort();
+    }, budgetMs);
+
+    try {
+      try {
+        await this.config.platform.verifyOriginTrust?.(origin, kind, this.computerId);
+      } catch (trustError) {
+        if (trustError instanceof RouteSelectionError) throw trustError;
+        throw new RouteSelectionError("tlsVerificationFailed", "Origin trust verification failed.", kind);
+      }
+      if (timedOut) {
+        throw new RouteSelectionError("reachabilityTimeout", "Direct probe exceeded cold budget.", kind);
+      }
+      const nonce = (this.config.createNonce ?? defaultNonce)();
+      const request = {
+        clientNonce: nonce,
+        intendedOrigin: origin,
+        computerId: this.computerId,
+        hostIncarnation: descriptor.hostIncarnation,
+        routeId: descriptor.routeId,
+        bindingRevision: descriptor.revision,
+      };
+      const response = await this.config.alternateTransport.sendChallenge(origin, request, probeAbort.signal);
+      if (timedOut) {
+        throw new RouteSelectionError("reachabilityTimeout", "Late challenge discarded after probe timeout.", kind);
+      }
+      this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
+      if (
+        response.clientNonce !== nonce ||
+        response.computerId !== this.computerId ||
+        response.hostIncarnation !== descriptor.hostIncarnation ||
+        response.routeId !== descriptor.routeId ||
+        response.bindingRevision !== descriptor.revision ||
+        response.hostKeyRef !== descriptor.hostKeyRef ||
+        response.expiresAt <= this.nowSecs()
+      ) {
+        throw new RouteSelectionError("hostProofInvalid", "Challenge response binding mismatch.", kind);
+      }
+      const verified = await this.config.platform.verifyHostProof({
+        computerId: this.computerId,
+        origin,
+        routeKind: kind,
+        descriptor,
+        challengeRequest: request,
+        challengeResponse: response,
+      });
+      if (!verified) {
+        throw new RouteSelectionError("hostProofInvalid", "Host challenge proof verification failed.", kind);
+      }
+      if (timedOut) {
+        throw new RouteSelectionError("reachabilityTimeout", "Direct probe exceeded cold budget.", kind);
+      }
+      return response;
+    } catch (error) {
+      // Never let a late probe timeout overwrite a concrete trust/security/auth failure.
+      if (error instanceof RouteSelectionError && error.kind !== "ambiguousPlatformError") {
+        throw error;
+      }
+      if (timedOut) {
+        throw new RouteSelectionError("reachabilityTimeout", "Direct probe exceeded cold budget.", kind);
+      }
+      if (error instanceof RouteSelectionError) throw error;
+      throw new RouteSelectionError(
+        "ambiguousPlatformError",
+        "Alternate route challenge failed with an ambiguous platform error.",
+        kind,
+      );
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onParentAbort);
+    }
+  }
+
+  private async selectPublic(
+    provider: "native" | "cloudflare",
+    initialResolve: ResolveComputerRouteResponse,
+    deviceKeyId: string,
+    targetSessionId: string,
+    operation: RouteOperation,
+    authGen: number,
+    netGen: number,
+    signal?: AbortSignal,
+  ): Promise<SelectedRouteBinding> {
+    const authSignal = combineAbortSignals([this.authController.signal, signal]);
+    if (provider === "native") {
+      if (!this.config.deviceProof.signNativeRequest && (operation === "computerRequest" ||
+          initialResolve.publicForwarder.descriptor?.capabilities.includes("computerRequest"))) {
+        throw new RouteSelectionError("upgradeRequired", "A Native device signer is required.", "native");
+      }
+      return {
+        kind: "native",
+        origin: null,
+        routeId: initialResolve.publicForwarder.descriptor?.routeId ?? null,
+        session: null,
+        signNativeRequest: this.config.deviceProof.signNativeRequest && (async binding => {
+          this.assertFenced(authGen, undefined, signal, deviceKeyId);
+          const proof = await this.config.deviceProof.signNativeRequest!(this.computerId, binding);
+          this.assertFenced(authGen, undefined, signal, deviceKeyId);
+          return proof;
+        }),
+        nativeHeaders: {
+          [HEADER_NEGOTIATED_NATIVE_FALLBACK]: NATIVE_FALLBACK_LAN_MISS,
+          [HEADER_DEVICE_KEY_ID]: deviceKeyId,
+        },
+        scopeSignal: this.authController.signal,
+        assertActive: () => this.assertFenced(authGen, undefined, undefined, deviceKeyId),
+        authGeneration: authGen,
+        networkGeneration: netGen,
+      };
+    }
+
+    const deadlineMs = this.nowMs() + (this.config.operationDeadlineMs ?? DEFAULT_OPERATION_DEADLINE_MS);
+    let resolved = initialResolve;
+    let reopenAttempted = false;
+
+    while (true) {
+      let demandId: string | null = null;
+      let attemptError: unknown = null;
+      try {
+        if (
+          resolved.publicForwarder.readiness === "wakeable" ||
+          resolved.publicForwarder.readiness === "starting" ||
+          resolved.publicForwarder.readiness === "draining"
+        ) {
+          if (!this.config.deviceProof.signNativeRequest && (operation === "computerRequest" ||
+              resolved.publicForwarder.descriptor?.capabilities.includes("computerRequest"))) {
+            throw new RouteSelectionError("upgradeRequired", "Demand requires a Native device signer.", "tunnel");
+          }
+          const demand = await this.acquireDemandCoalesced(deviceKeyId, targetSessionId, [operation], authGen, signal);
+          demandId = demand.demandId;
+          this.demandRefs.set(demandId, (this.demandRefs.get(demandId) ?? 0) + 1);
+          const maxAttempts = this.config.maxDemandAttempts ?? 4;
+          let waitBackoffMs = Math.max(10, demand.retryAfterMs || 25);
+          for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+            this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
+            if (resolved.publicForwarder.readiness === "ready" && resolved.publicForwarder.descriptor) break;
+            if (resolved.publicForwarder.readiness === "unavailable") break;
+            const remainingMs = Math.min(demand.expiresAt * 1000, deadlineMs) - this.nowMs();
+            if (remainingMs <= 0) break;
+            const waitMs = Math.min(waitBackoffMs, remainingMs);
+            await sleep(waitMs, authSignal);
+            this.resolveCache.clear();
+            resolved = await this.resolveCoalesced(deviceKeyId, targetSessionId, [operation], null, authGen, netGen, signal);
+            waitBackoffMs = Math.min(waitBackoffMs * 2, 2000);
+          }
+        }
+
+        if (resolved.publicForwarder.readiness !== "ready" || !resolved.publicForwarder.descriptor) {
+          throw new RouteSelectionError("leaseUnavailableOrExpired", "Configured Tunnel route is not ready.", "tunnel");
+        }
+
+        const descriptor = resolved.publicForwarder.descriptor;
+        if (!descriptor.capabilities.includes(operation)) {
+          throw new RouteSelectionError("operationNotAllowed", "Operation not permitted on Tunnel descriptor.", "tunnel");
+        }
+        const origin = descriptor.origin!;
+        validateHttpsOrigin(origin, "tunnel");
+        const sessKey = this.sessionKey(deviceKeyId, targetSessionId, operation, "tunnel", descriptor, resolved, netGen);
+        const warm = this.getWarmSession(sessKey, operation);
+        if (warm) {
+          return this.buildAlternateBinding("tunnel", origin, descriptor, warm, operation, targetSessionId, authGen, netGen);
+        }
+
+        const tunnelAdmissionKey = keyOf([authGen, sessKey]);
+        let tunnelWork = this.tunnelAdmissionInFlight.get(tunnelAdmissionKey);
+        if (!tunnelWork || tunnelWork.isAborted()) {
+          tunnelWork = createSharedWork(
+            this.authController.signal,
+            async (workSignal) => {
+              const challenge = await this.probeChallenge(descriptor, origin, "tunnel", authGen, netGen, deviceKeyId, workSignal);
+              this.assertFenced(authGen, undefined, workSignal, deviceKeyId);
+              return this.admitAlternateSession(
+                resolved,
+                descriptor,
+                "tunnel",
+                origin,
+                challenge,
+                deviceKeyId,
+                targetSessionId,
+                [operation],
+                authGen,
+                netGen,
+                workSignal,
+              );
+            },
+            () => {
+              if (this.tunnelAdmissionInFlight.get(tunnelAdmissionKey) === tunnelWork) {
+                this.tunnelAdmissionInFlight.delete(tunnelAdmissionKey);
+              }
+            },
+          );
+          this.tunnelAdmissionInFlight.set(tunnelAdmissionKey, tunnelWork);
+        }
+        const session = await tunnelWork.join(signal);
+        this.assertFenced(authGen, undefined, signal, deviceKeyId);
+        return this.buildAlternateBinding("tunnel", origin, descriptor, session, operation, targetSessionId, authGen, netGen);
+      } catch (error) {
+        attemptError = error;
+      } finally {
+        if (demandId) {
+          const remaining = (this.demandRefs.get(demandId) ?? 1) - 1;
+          if (remaining <= 0) {
+            this.demandRefs.delete(demandId);
+            // Only release while original auth/account/device scope is still active;
+            // after logout or account switch, rely on bounded server TTL.
+            if (this.isAuthActive(authGen, deviceKeyId)) {
+              await this.config.control.releaseDemand(this.computerId, demandId, deviceKeyId).catch(() => undefined);
+            }
+          } else {
+            this.demandRefs.set(demandId, remaining);
+          }
+        }
+      }
+
+      if (
+        attemptError instanceof RouteSelectionError &&
+        attemptError.routeDraining &&
+        attemptError.kind === "leaseUnavailableOrExpired" &&
+        !reopenAttempted
+      ) {
+        reopenAttempted = true;
+        this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
+        this.resolveCache.clear();
+        for (const key of this.sessionCache.keys()) {
+          if (key.includes('"tunnel"')) this.sessionCache.delete(key);
+        }
+        const remainingMs = deadlineMs - this.nowMs();
+        if (remainingMs <= 0) {
+          throw new RouteSelectionError("reachabilityTimeout", "Tunnel reopen exceeded original operation deadline.", "tunnel");
+        }
+        if (attemptError.retryAfterMs && attemptError.retryAfterMs > 0) {
+          await sleep(Math.min(attemptError.retryAfterMs, 2000, remainingMs), authSignal);
+          this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
+        }
+        resolved = await this.resolveCoalesced(deviceKeyId, targetSessionId, [operation], null, authGen, netGen, signal);
+        this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
+        if (resolved.publicForwarder.provider !== "cloudflare") {
+          throw new RouteSelectionError(
+            "conflictingRouteMode",
+            "Resolved public forwarder conflicts with pinned deployment.",
+            "tunnel",
+          );
+        }
+        continue;
+      }
+      throw attemptError;
+    }
+  }
+
+  private async acquireDemandCoalesced(
+    deviceKeyId: string,
+    targetSessionId: string,
+    operations: RouteOperation[],
+    authGen: number,
+    callerSignal?: AbortSignal,
+  ): Promise<AcquireRouteDemandResponse> {
+    if (callerSignal?.aborted) {
+      throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+    }
+    const key = keyOf([authGen, deviceKeyId, targetSessionId]);
+    let work = this.demandInFlight.get(key);
+    if (!work || work.isAborted()) {
+      work = createSharedWork(
+        this.authController.signal,
+        async (workSignal) => {
+          try {
+            const response = await this.config.control.acquireDemand(
+              this.computerId,
+              {
+                clientRequestId: (this.config.createNonce ?? defaultNonce)(),
+                deviceKeyId,
+                targetSessionId,
+                operations,
+              },
+              workSignal,
+            );
+            // If all waiters aborted while the server admitted the demand, release once under original auth.
+            if (!work?.hasWaiters() && this.isAuthActive(authGen, deviceKeyId)) {
+              await this.config.control.releaseDemand(this.computerId, response.demandId, deviceKeyId).catch(() => undefined);
+            }
+            this.assertFenced(authGen, undefined, workSignal, deviceKeyId);
+            return response;
+          } catch (error) {
+            throw classifyControlError(error, "tunnel");
+          }
+        },
+        () => {
+          if (this.demandInFlight.get(key) === work) {
+            this.demandInFlight.delete(key);
+          }
+        },
+      );
+      this.demandInFlight.set(key, work);
+    }
+    return work.join(callerSignal);
+  }
+
+  private async admitAlternateSession(
+    resolved: ResolveComputerRouteResponse,
+    descriptor: RouteEndpointDescriptor,
+    kind: Exclude<RouteKind, "native">,
+    origin: string,
+    challenge: RouteSessionChallengeResponse,
+    deviceKeyId: string,
+    targetSessionId: string,
+    operations: RouteOperation[],
+    authGen: number,
+    netGen: number,
+    signal: AbortSignal,
+  ): Promise<ActiveRouteSessionCredentials> {
+    let grant;
+    try {
+      grant = await this.config.control.issueGrant(
+        this.computerId,
+        {
+          routeId: descriptor.routeId,
+          kind,
+          origin,
+          hostIncarnation: descriptor.hostIncarnation,
+          authorityEpoch: resolved.authorityEpoch,
+          bindingRevision: descriptor.revision,
+          deploymentRevision: resolved.deploymentRevision,
+          deviceKeyId,
+          targetSessionId,
+          operations,
+        },
+        signal,
+      );
+    } catch (error) {
+      throw classifyGrantError(error, kind);
+    }
+
+    const nowSec = this.nowSecs();
+    if (
+      !grant.grantToken.trim() ||
+      !grant.grantId.trim() ||
+      grant.authorityEpoch !== resolved.authorityEpoch ||
+      grant.routeId !== descriptor.routeId ||
+      grant.routeKind !== kind ||
+      grant.issuedAt <= 0 ||
+      grant.expiresAt <= nowSec ||
+      grant.expiresAt <= grant.issuedAt ||
+      grant.expiresAt - grant.issuedAt > MAX_ROUTE_GRANT_TTL_SECS
+    ) {
+      throw new RouteSelectionError("grantInvalidOrConsumed", "Control returned invalid or mismatched route grant.", kind);
+    }
+
+    this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
+    const deviceProof = await this.config.deviceProof.signDeviceProof({
+      computerId: this.computerId,
+      origin,
+      routeKind: kind,
+      challengeId: challenge.challengeId,
+      clientNonce: challenge.clientNonce,
+      hostIncarnation: descriptor.hostIncarnation,
+      routeId: descriptor.routeId,
+      bindingRevision: descriptor.revision,
+      deviceKeyId,
+      grantId: grant.grantId,
+      grantToken: grant.grantToken,
+      targetSessionId,
+      operations,
+    });
+    this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
+
+    const created = await this.config.alternateTransport.createSession(
+      origin,
+      {
+        challengeId: challenge.challengeId,
+        grantToken: grant.grantToken,
+        deviceKeyId,
+        deviceProof,
+      },
+      signal,
+    );
+    const postCreateNow = this.nowSecs();
+    if (
+      !created.routeSessionId.trim() ||
+      !created.sessionToken.trim() ||
+      !created.decisionId.trim() ||
+      created.routeId !== descriptor.routeId ||
+      created.routeKind !== kind ||
+      created.expiresAt <= postCreateNow ||
+      created.expiresAt - postCreateNow > MAX_ROUTE_SESSION_TTL_SECS ||
+      !operations.every((op) => created.allowedOperations.includes(op))
+    ) {
+      throw new RouteSelectionError("grantInvalidOrConsumed", "Host returned invalid, expired, or under-scoped route session.", kind);
+    }
+    this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
+
+    const credentials: ActiveRouteSessionCredentials = {
+      routeSessionId: created.routeSessionId,
+      sessionToken: created.sessionToken,
+      deviceKeyId,
+    };
+    // A broader Host response never authorizes reuse outside the requested grant.
+    for (const op of operations) {
+      const sessKey = this.sessionKey(deviceKeyId, targetSessionId, op, kind, descriptor, resolved, netGen);
+      this.sessionCache.set(sessKey, {
+        credentials,
+        allowedOperations: operations,
+        expiresAtMs: created.expiresAt * 1000,
+      });
+    }
+    return credentials;
+  }
+}
+
+export class ComputerConnectionRegistry {
+  private readonly managers = new Map<string, ComputerConnectionManager>();
+  private readonly policy: ClientNegotiationPolicy;
+  private negotiationScope = new AbortController();
+  private advertised = false;
+  private activeAccountId: string | null = null;
+  private activeDeviceKeyId: string | null = null;
+  private pinnedMode: NegotiatedRouteMode | null = null;
+  private negotiationInFlight: SharedWork<NegotiatedRouteMode> | null = null;
+
+  constructor(readonly config: ComputerConnectionManagerConfig) {
+    this.policy = { ...DEFAULT_NEGOTIATION_POLICY, ...config.policy };
+  }
+
+  async ensureNegotiated(signal?: AbortSignal): Promise<NegotiatedRouteMode> {
+    if (signal?.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+    if (this.pinnedMode) return this.pinnedMode;
+    let work = this.negotiationInFlight;
+    if (!work || work.isAborted()) {
+      work = createSharedWork(
+        this.negotiationScope.signal,
+        async (workSignal) => {
+          try {
+            const caps = await this.config.control.readCapabilities(workSignal);
+            if (workSignal.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+            if (caps.computerRoutes != null) this.advertised = true;
+            else if (this.advertised) throw new RouteSelectionError("upgradeRequired", "Computer route advertisement disappeared.");
+            const negotiated = negotiateComputerRoutes(caps.relay, caps.computerRoutes, this.policy);
+            await this.config.prepareMode?.(negotiated);
+            if (workSignal.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+            this.pinnedMode = negotiated;
+            return negotiated;
+          } catch (error) {
+            if (error instanceof RouteSelectionError) throw error;
+            throw new RouteSelectionError("malformedDiscovery", "Capability discovery failed.");
+          }
+        },
+        () => {
+          if (this.negotiationInFlight === work) {
+            this.negotiationInFlight = null;
+          }
+        },
+      );
+      this.negotiationInFlight = work;
+    }
+    return work.join(signal);
+  }
+
+  forComputer(computerId: string): ComputerConnectionManager {
+    const accountId = this.config.getAccountId()?.trim() ?? "";
+    if (!accountId) {
+      this.invalidateAuth();
+      throw new RouteSelectionError("unauthenticated", "A signed-in account is required for Computer routes.");
+    }
+    const deviceKeyId = this.config.deviceProof.getDeviceKeyId();
+    if (
+      (this.activeAccountId !== null && this.activeAccountId !== accountId) ||
+      (this.activeDeviceKeyId !== null && this.activeDeviceKeyId !== deviceKeyId)
+    ) {
+      this.invalidateAuth();
+    }
+    this.activeAccountId = accountId;
+    this.activeDeviceKeyId = deviceKeyId || null;
+    const key = keyOf([this.config.issuer, accountId, computerId]);
+    let manager = this.managers.get(key);
+    if (!manager) {
+      manager = new ComputerConnectionManager(computerId, accountId, this.config, (sig) => this.ensureNegotiated(sig));
+      this.managers.set(key, manager);
+    }
+    return manager;
+  }
+
+  invalidateAuth(): void {
+    for (const manager of this.managers.values()) {
+      manager.invalidateAuth();
+    }
+    this.managers.clear();
+  }
+
+  notifyNetworkChange(): void {
+    this.negotiationScope.abort();
+    this.negotiationScope = new AbortController();
+    this.negotiationInFlight = null;
+    this.pinnedMode = null;
+    for (const manager of this.managers.values()) {
+      manager.notifyNetworkChange();
+    }
+  }
+}

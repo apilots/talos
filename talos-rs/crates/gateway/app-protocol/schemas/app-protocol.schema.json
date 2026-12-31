@@ -8656,6 +8656,40 @@
       ],
       "type": "object"
     },
+    "ComputerRouteCapabilities": {
+      "additionalProperties": false,
+      "description": "Optional `computerRoutes` extension advertised inside `GET /v1/capabilities`.",
+      "properties": {
+        "lanDirectVersions": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "nativeControlVersions": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "versions": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "versions"
+      ],
+      "type": "object"
+    },
     "ConfigDeleteRequest": {
       "properties": {
         "nodeId": {
@@ -18148,6 +18182,16 @@
     "ServerCapabilities": {
       "description": "Optional modules assembled by this product host, independent of account settings.",
       "properties": {
+        "computerRoutes": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ComputerRouteCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "relay": {
           "type": "boolean"
         },

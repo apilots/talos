@@ -1,3 +1,14 @@
+mod connector_commands;
+mod route_bindings;
+mod route_cleanup;
+mod route_schema;
+
+pub use route_schema::{
+    inspect_route_database_read_only, run_route_migrations, ClaimCleanupResult, CleanupJobState,
+    CleanupReason, QuotaUsage, ReserveBindingInput, ReserveBindingResult, RouteBindingState,
+    StoredCleanupJob, StoredRouteBinding, ROUTE_SCHEMA_VERSION,
+};
+
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -201,12 +212,14 @@ pub struct StoredNode {
 pub struct ConnectionsStore {
     pool: sqlx::SqlitePool,
     read_count: Arc<AtomicU64>,
+    pub(crate) pages: Arc<crate::directory_cache::DirectoryCache>,
 }
 
 impl ConnectionsStore {
     pub fn new(pool: sqlx::SqlitePool) -> Self {
         Self {
             pool,
+            pages: Arc::default(),
             read_count: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -224,6 +237,7 @@ impl ConnectionsStore {
     }
 
     pub async fn insert_node(&self, node: &StoredNode) -> TalosResult<()> {
+        let _change = self.pages.changing(&node.owner_user_id);
         let system_info = opt_encode_json(node.system_info.as_ref(), "Computer system info")?;
         let result = sqlx::query(
             "INSERT INTO agent_nodes \
@@ -357,6 +371,7 @@ impl ConnectionsStore {
         display_name: &str,
         now: i64,
     ) -> TalosResult<StoredNode> {
+        let _change = self.pages.changing(owner_user_id);
         let rows = sqlx::query(&format!(
             "UPDATE agent_nodes SET display_name = ?, updated_at = ? \
              WHERE node_id = ? AND owner_user_id = ? AND revoked = 0 \
@@ -394,6 +409,7 @@ impl ConnectionsStore {
         status: NodeStatus,
         now: i64,
     ) -> TalosResult<StoredNode> {
+        let _change = self.pages.changing(owner_user_id);
         let disabled = status == NodeStatus::Disabled;
         let rows = sqlx::query(&format!(
             "UPDATE agent_nodes SET \
@@ -431,6 +447,7 @@ impl ConnectionsStore {
         expires_at: i64,
         now: i64,
     ) -> TalosResult<()> {
+        let _change = self.pages.changing(owner_user_id);
         let result = sqlx::query(
             "UPDATE agent_nodes SET \
                 credential_hash = ?, \
@@ -458,13 +475,14 @@ impl ConnectionsStore {
 
     pub async fn save_lease(
         &self,
-        node_id: &str,
+        node: &StoredNode,
         lease_token_hash: &[u8],
         lease_expires_at: i64,
         system_info: Option<&NodeSystemInfo>,
         replace_system_info: bool,
         now: i64,
     ) -> TalosResult<StoredNode> {
+        let _change = self.pages.changing(&node.owner_user_id);
         let encoded_info = if replace_system_info {
             system_info
                 .map(|info| encode_json(info, "Computer system info"))
@@ -481,7 +499,7 @@ impl ConnectionsStore {
                 health = 'healthy', \
                 system_info = COALESCE(?, system_info), \
                 updated_at = ? \
-             WHERE node_id = ? AND revoked = 0 \
+             WHERE node_id = ? AND owner_user_id = ? AND revoked = 0 \
              RETURNING {NODE_COLUMNS}"
         ))
         .bind(lease_token_hash)
@@ -489,7 +507,8 @@ impl ConnectionsStore {
         .bind(now)
         .bind(encoded_info)
         .bind(now)
-        .bind(node_id)
+        .bind(&node.node_id)
+        .bind(&node.owner_user_id)
         .fetch_all(&self.pool)
         .await
         .map_err(storage_error("save Computer lease"))?;
@@ -501,41 +520,49 @@ impl ConnectionsStore {
             .and_then(row_to_stored_node)
     }
 
-    pub async fn record_heartbeat(
+    /// Authenticate and persist a live heartbeat in one SQLite statement.
+    pub(crate) async fn record_heartbeat(
         &self,
         node_id: &str,
+        owner: &str,
+        lease_token_hash: &[u8; 32],
         health: NodeHealth,
         now: i64,
-    ) -> TalosResult<()> {
-        let result = sqlx::query(
+    ) -> TalosResult<Option<i64>> {
+        let _change = self.pages.changing(owner);
+        sqlx::query_scalar(
             "UPDATE agent_nodes SET health = ?, last_heartbeat_at = ?, updated_at = ? \
-             WHERE node_id = ? AND revoked = 0",
+             WHERE node_id = ? AND owner_user_id = ? AND revoked = 0 AND status = 'enabled' \
+               AND lease_token_hash = ? AND lease_expires_at > ? RETURNING lease_expires_at",
         )
         .bind(health_text(health))
         .bind(now)
         .bind(now)
         .bind(node_id)
-        .execute(&self.pool)
+        .bind(owner)
+        .bind(lease_token_hash.as_slice())
+        .bind(now)
+        // Drain RETURNING through SQLITE_DONE before publishing invalidation.
+        // Another pool connection can still see the old row at SQLITE_ROW.
+        .fetch_all(&self.pool)
         .await
-        .map_err(storage_error("record Computer heartbeat"))?;
-
-        if result.rows_affected() == 0 {
-            return Err(not_found());
-        }
-        Ok(())
+        .map(|rows| rows.into_iter().next())
+        .map_err(storage_error("record Computer heartbeat"))
     }
 
-    pub async fn clear_lease(&self, node_id: &str, now: i64) -> TalosResult<()> {
+    pub async fn clear_lease(&self, node: &StoredNode, now: i64) -> TalosResult<()> {
+        let _change = self.pages.changing(&node.owner_user_id);
         sqlx::query(
             "UPDATE agent_nodes SET \
                 lease_token_hash = NULL, \
                 lease_expires_at = NULL, \
                 health = 'unknown', \
                 updated_at = ? \
-             WHERE node_id = ? AND revoked = 0",
+             WHERE node_id = ? AND owner_user_id = ? AND revoked = 0",
         )
         .bind(now)
-        .bind(node_id)
+        .bind(&node.node_id)
+        .bind(&node.owner_user_id)
         .execute(&self.pool)
         .await
         .map_err(storage_error("clear Computer lease"))?;
@@ -543,6 +570,7 @@ impl ConnectionsStore {
     }
 
     pub async fn revoke_node(&self, owner_user_id: &str, node_id: &str) -> TalosResult<bool> {
+        let _change = self.pages.changing(owner_user_id);
         let result = sqlx::query(
             "UPDATE agent_nodes SET \
                 revoked = 1, \

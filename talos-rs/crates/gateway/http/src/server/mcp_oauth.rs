@@ -12,6 +12,7 @@ use talos_gateway::McpOAuthCallbackOutcome;
 pub(super) async fn callback_handler(
     State(state): State<Arc<HttpApiState>>,
     RawQuery(query): RawQuery,
+    listener: Option<axum::Extension<talos_gateway::McpCallbackListener>>,
 ) -> Response {
     let result = async {
         let query = query
@@ -47,7 +48,7 @@ pub(super) async fn callback_handler(
         };
         state
             .gateway
-            .complete_mcp_oauth_callback(state_value, issuer, outcome)
+            .complete_mcp_oauth_callback(listener.as_deref(), state_value, issuer, outcome)
             .await
             .map_err(ApiError::from_talos_error)
     }

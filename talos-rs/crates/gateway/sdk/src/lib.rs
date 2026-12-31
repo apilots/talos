@@ -23,9 +23,15 @@ talos_app_protocol::gateway_method_policy! {
 }
 
 pub mod app_server;
+pub mod computer_routes;
 mod connection;
 mod contract;
 mod login;
+pub use computer_routes::{
+    ComputerConnectionManager, ComputerConnectionRegistry, ComputerRouteConfig, ComputerScopeKey,
+    DefaultFailClosedPlatformAdapter, RemotePlatformAdapter, RemoteRouteTransport,
+    RemoteTimelineSubscription, ReqwestRouteTransport, RouteError, ScopedComputerClient,
+};
 pub use connection::{
     connect_gateway, connect_harness, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };

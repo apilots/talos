@@ -145,7 +145,7 @@ export function bindComputerTarget(
 
 /** Defer ownership lookup without restricting routing to only a subset of APIs. */
 export function deferProductClient(local: TalosWebClient, resolve: () => Promise<TalosWebClient>): TalosWebClient {
-  const productNamespaces = new Set(["agents", "agentProviders", "trajectory", "swarm", "automation", "builtinJobs", "profile", "llm", "config", "models", "sessions", "messageQueue", "projects", "artifacts", "files", "fs", "memory", "workspaceDocs", "skills", "desktop", "browser", "mcp", "plugin", "turns"]);
+  const productNamespaces = new Set(["agents", "agentProviders", "agentTeams", "trajectory", "swarm", "automation", "builtinJobs", "profile", "llm", "config", "models", "sessions", "messageQueue", "projects", "artifacts", "files", "fs", "memory", "workspaceDocs", "skills", "desktop", "browser", "mcp", "plugin", "turns"]);
   const member = (source: unknown, path: PropertyKey[]): unknown => path.reduce((value, key) => Reflect.get(value as object, key), source);
   const namespace = (path: PropertyKey[]): object => new Proxy({}, {
     ownKeys: () => Reflect.ownKeys(member(local, path) as object),
@@ -172,6 +172,9 @@ export function deferProductClient(local: TalosWebClient, resolve: () => Promise
   });
   return new Proxy(local, {
     get: (source, key, receiver): unknown => {
+      if (key === "computers") {
+        return { ...source.computers, local: async () => (await resolve()).computers.local() };
+      }
       const value: unknown = typeof key === "string" && productNamespaces.has(key)
         ? namespace([key]) : Reflect.get(source, key, receiver);
       return value;

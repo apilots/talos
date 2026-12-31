@@ -94,7 +94,7 @@ internal class ComputerPreferences(private val http: Transport) : PreferencesGat
     override suspend fun preferencesFor(computer: Computer): Gateway {
         val current = preferencesComputers().singleOrNull { it.nodeId == computer.nodeId } ?: fail(FORBIDDEN)
         if (!current.available) fail(UNAVAILABLE)
-        return ComputerGateway(http.forComputer(current.nodeId), http.userId, current.nodeId)
+        return http.forComputer(current.nodeId)
     }
 
     override suspend fun profileUsage() = http.api.profileRead().read<Profile>().visible()

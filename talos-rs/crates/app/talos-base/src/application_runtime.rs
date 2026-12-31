@@ -304,7 +304,14 @@ pub(crate) async fn build_application_runtime_with_policy(
         if registration_policy == crate::ComputerRegistration::Enabled {
             host.install_remote_management();
             #[cfg(feature = "relay-client")]
-            host.refresh_product_relay().await?;
+            if let Err(error) = host.refresh_product_relay().await {
+                // A transport outage must not tear down local management or
+                // the independently authenticated registration heartbeat.
+                if !error.is_code(talos_error::ErrorCode::ServiceUnavailable) {
+                    return Err(error);
+                }
+                talos_logging::report_error(&error);
+            }
         }
         // Recover pending assignments only after the shared provider launch
         // environment is ready. Early delivery repair must not start Turns.
@@ -491,6 +498,14 @@ fn start_runner_session(
     runner: &talos_config::ConnectionsRegistration,
     system_info: talos_types::NodeSystemInfo,
 ) -> TalosResult<crate::connections_session::ConnectionsSession> {
+    if talos_config::YamlConfigStore::new(config.source_path())
+        .removed_registration_owner()?
+        .is_some()
+    {
+        return Err(talos_error::TalosError::localized(
+            talos_error::ErrorLocalization::ComputerRegistrationRemoved,
+        ));
+    }
     let client = super::application_computer_identity::runner_connections_client(config, runner)?;
     let credential = super::application_computer_identity::read_runner_credential(runner)?;
     Ok(crate::connections_session::ConnectionsSession::start(

@@ -109,7 +109,7 @@ impl ComputerEnrollment<'_> {
             }
         }
         let mut result = self
-            .prepare_computer_identity(recover_node_id, signed_in, expected_token)
+            .prepare_computer_identity(recover_node_id, signed_in, expected_token, &mut active)
             .await;
         if intentional
             && result.as_ref().is_err_and(|error| {
@@ -124,7 +124,7 @@ impl ComputerEnrollment<'_> {
                 session.shutdown().await?;
             }
             result = self
-                .prepare_computer_identity(None, None, expected_token)
+                .prepare_computer_identity(None, None, expected_token, &mut active)
                 .await;
         }
         let (config, issued_new_credential) = match result {
@@ -195,6 +195,7 @@ impl ComputerEnrollment<'_> {
         recover_node_id: Option<String>,
         signed_in: Option<&talos_auth::RequestIdentity>,
         expected_token: Option<&str>,
+        active: &mut Option<ConnectionsSession>,
     ) -> TalosResult<(talos_config::Config, bool)> {
         let cache = CloudSessionCache::for_talos_home(self.config.talos_paths().talos_home);
         let session = if signed_in.is_none() {
@@ -310,7 +311,7 @@ impl ComputerEnrollment<'_> {
                     ) =>
                 {
                     self.host
-                        .observe_registration_removal(&actor, node_id)
+                        .retire_registration_locked(&actor, node_id, active)
                         .await?;
                     return Err(error);
                 }

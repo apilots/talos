@@ -79,7 +79,7 @@ extension GatewayClient {
         let end = offset + (limit - 1)
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
         do {
-            let (bytes, response) = try await http.send(request) { try await http.session.bytes(for: request) }
+            let (bytes, response) = try await http.sendProduct(request) { try await $0.bytes(for: $1) }
             defer { bytes.task.cancel() }
             guard (200..<300).contains(response.statusCode) else {
                 throw HTTPClient.statusError(response.statusCode, code: nil)

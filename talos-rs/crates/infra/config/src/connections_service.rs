@@ -41,6 +41,13 @@ pub struct Cloud {
     pub auth: CloudAuthConfig,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicForwarder {
+    Native,
+    Cloudflare,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Connections {
@@ -50,6 +57,8 @@ pub struct Connections {
     pub allowed_origins: Vec<String>,
     #[serde(default)]
     pub trust_forwarded_proto: bool,
+    #[serde(default)]
+    pub public_forwarder: Option<PublicForwarder>,
 }
 
 impl ServiceConfig {
@@ -128,6 +137,11 @@ impl ServiceConfig {
             .transpose()?;
         if preview.as_ref().is_some_and(|url| url.domain().is_none()) {
             return Err(invalid("Connections preview requires a dedicated domain"));
+        }
+        if connections.public_forwarder == Some(PublicForwarder::Cloudflare) && preview.is_some() {
+            return Err(invalid(
+                "Cloudflare public forwarder cannot be combined with Native preview_base_url",
+            ));
         }
         for raw in
             std::iter::once(&mut connections.base_url).chain(&mut connections.allowed_origins)

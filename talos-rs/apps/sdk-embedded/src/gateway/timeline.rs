@@ -9,10 +9,10 @@ impl EmbeddedServerClient {
         let subscription = self
             .runtime
             .gateway
-            .open_timeline_subscription(&self.actor, request)
+            .open_timeline_subscription(&self.account.actor, request)
             .await?;
         bridge_timeline(
-            &self.subscriptions,
+            &self.account.subscriptions,
             subscription.response(),
             subscription.events,
         )

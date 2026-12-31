@@ -10,6 +10,8 @@ import love.talos.sdk.TalosException.Reason.*
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 internal inline fun <reified T> JsonObject.read(): T = try {
     wire.decodeFromJsonElement<T>(this)
@@ -61,8 +63,47 @@ internal fun mcpCallbackQuery(state: String, code: String?, error: String?, issu
     return mapOf("state" to state, "code" to code, "error" to error, "iss" to issuer)
 }
 
-internal class Connections(origin: HttpUrl = "https://connections.talos.love".toHttpUrl()) : TalosClient {
-    private val root = Transport(origin)
+internal class Connections(
+    origin: HttpUrl = "https://connections.talos.love".toHttpUrl(),
+    private val routesConfig: ComputerRoutesConfig? = null,
+) : TalosClient {
+    private val root = Transport(origin, owner = this)
+    private val managers = ConcurrentHashMap<String, ComputerConnectionManager>()
+    @Volatile
+    private var pinnedMode: NegotiatedRouteMode? = null
+
+    internal suspend fun negotiatedMode(): NegotiatedRouteMode {
+        pinnedMode?.let { return it }
+        val config = routesConfig ?: return NegotiatedRouteMode.LegacyNative
+        val caps = capabilities()
+        return negotiateAndPin(caps, config)
+    }
+
+    @Synchronized
+    private fun negotiateAndPin(caps: JsonObject, config: ComputerRoutesConfig): NegotiatedRouteMode {
+        val relayElem = caps["relay"] as? JsonPrimitive
+        val relay = relayElem?.takeUnless { it.isString }?.booleanOrNull
+            ?: throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
+        val advertised = caps["computerRoutes"]?.let { elem ->
+            if (elem is JsonNull) null
+            else if (elem is JsonObject) {
+                try {
+                    wire.decodeFromJsonElement<ComputerRouteCapabilities>(elem)
+                } catch (_: SerializationException) {
+                    throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
+                }
+            } else {
+                throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
+            }
+        }
+        val mode = negotiateComputerRoutes(relay, advertised, config.negotiationPolicy())
+        val existing = pinnedMode
+        if (existing != null && existing != mode) {
+            throw TalosRouteException(RouteFailureKind.CONFLICTING_ROUTE_MODE)
+        }
+        pinnedMode = mode
+        return mode
+    }
 
     override suspend fun health() = root.get(GatewayPaths.DISCOVERY_HEALTH)
     override suspend fun capabilities() = root.get(GatewayPaths.DISCOVERY_CAPABILITIES)
@@ -79,7 +120,13 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
             health["auth_enabled"] != JsonPrimitive(true)
         ) fail(UNAVAILABLE)
         health.required("cloud_auth_url").cloudUrl()
-        if (capabilities()["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
+        val caps = capabilities()
+        val config = routesConfig
+        if (config == null) {
+            if (caps["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
+        } else {
+            negotiateAndPin(caps, config)
+        }
     }
 
     override suspend fun startLogin() = startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "Talos Android"))
@@ -138,6 +185,50 @@ internal class Connections(origin: HttpUrl = "https://connections.talos.love".to
         if (root.scoped(credential).api.authLogout()["success"] != JsonPrimitive(true)) fail()
     }
 
-    override fun gateway(credential: Credential, nodeId: String): GatewayClient =
-        ComputerGateway(root.scoped(credential, nodeId), credential.userId, nodeId)
+    override fun onNetworkChanged() {
+        root.discardIdleConnections()
+        managers.values.forEach { it.onNetworkChanged() }
+    }
+
+    internal fun invalidateAccount(credential: Credential) {
+        val fp = tokenFingerprint(credential.token)
+        val prefix = "${credential.userId}\u0000"
+        val keys = managers.keys.filter { it.startsWith(prefix) }
+        for (key in keys) {
+            managers[key]?.let { if (it.tokenFingerprint == fp && managers.remove(key, it)) it.invalidate() }
+        }
+    }
+
+    override fun gateway(credential: Credential, nodeId: String): GatewayClient {
+        val scoped = root.scoped(credential, nodeId)
+        val accountTransport = root.scoped(credential)
+        val manager = routesConfig?.let { config ->
+            val key = "${credential.userId}\u0000$nodeId"
+            val fp = tokenFingerprint(credential.token)
+            var replaced: ComputerConnectionManager? = null
+            val current = managers.compute(key) { _, existing ->
+                if (existing != null && !existing.isRevoked && existing.tokenFingerprint == fp) {
+                    existing
+                } else {
+                    replaced = existing
+                    ComputerConnectionManager(
+                        controlTransport = accountTransport,
+                        nativeTransport = scoped,
+                        nodeId = nodeId,
+                        tokenFingerprint = fp,
+                        config = config,
+                        modeProvider = ::negotiatedMode,
+                    )
+                }
+            }!!
+            replaced?.invalidate()
+            current
+        }
+        return ComputerGateway(scoped.routed(manager), credential.userId, nodeId)
+    }
+}
+
+private fun tokenFingerprint(token: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
 }

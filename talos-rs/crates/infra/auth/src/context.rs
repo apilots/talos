@@ -21,11 +21,13 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONTEXTS: usize = 256;
 
 type Fingerprint = [u8; 32];
+type Sessions = Arc<Mutex<HashMap<Fingerprint, Arc<Context>>>>;
 
-#[derive(Default)]
 pub(crate) struct AuthContexts {
     ttl: Option<Duration>,
-    sessions: Mutex<HashMap<Fingerprint, Arc<Context>>>,
+    sessions: Box<[Sessions]>,
+    admissions: tokio::sync::Semaphore,
+    refreshes: Arc<tokio::sync::Semaphore>,
     closed: AtomicBool,
     tasks: tokio_util::task::TaskTracker,
 }
@@ -38,11 +40,46 @@ struct Context {
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// Current validity snapshot of a retained [`AccessTokenLease`].
+/// Never exposes the underlying bearer token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessTokenValidity {
+    pub user_id: String,
+    pub role: crate::UserRole,
+    pub user_type: crate::UserType,
+    pub auth_disabled: bool,
+    pub expires_at_ms: Option<i64>,
+    pub remaining_validity: Duration,
+}
+
 /// Keeps an admitted credential's maintenance alive while a connection owns it.
 /// Services without cached authorization maintenance use the default lease.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct AccessTokenLease {
-    _context: Option<Arc<Context>>,
+    context: Option<Arc<Context>>,
+}
+
+impl std::fmt::Debug for AccessTokenLease {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessTokenLease")
+            .field("live", &self.context.is_some())
+            .finish()
+    }
+}
+
+impl AccessTokenLease {
+    /// Returns true when backed by a live managed authentication context.
+    pub fn is_live(&self) -> bool {
+        self.context.is_some()
+    }
+
+    /// Recheck the retained authentication context without exposing the bearer token.
+    pub fn validity(&self) -> TalosResult<AccessTokenValidity> {
+        let Some(context) = &self.context else {
+            return Err(unauthenticated());
+        };
+        context.validity()
+    }
 }
 
 #[derive(Clone)]
@@ -54,7 +91,7 @@ struct VerifiedContext {
 }
 
 impl VerifiedContext {
-    fn identity(&self) -> TalosResult<RequestIdentity> {
+    fn validate(&self) -> TalosResult<()> {
         if self
             .expires_at_ms
             .is_some_and(|expiry| expiry <= CloudSessionCache::now_ms())
@@ -67,7 +104,24 @@ impl VerifiedContext {
                 "Authentication verification is temporarily unavailable.",
             ));
         }
+        Ok(())
+    }
+
+    fn identity(&self) -> TalosResult<RequestIdentity> {
+        self.validate()?;
         Ok(self.identity.clone())
+    }
+
+    fn validity_snapshot(&self) -> TalosResult<AccessTokenValidity> {
+        self.validate()?;
+        Ok(AccessTokenValidity {
+            user_id: self.identity.user_id.clone(),
+            role: self.identity.role,
+            user_type: self.identity.user_type,
+            auth_disabled: self.identity.auth_disabled,
+            expires_at_ms: self.expires_at_ms,
+            remaining_validity: self.validity.saturating_sub(self.verified_at.elapsed()),
+        })
     }
 }
 
@@ -87,6 +141,14 @@ impl Context {
             .map_err(Clone::clone)?
             .identity()
     }
+
+    fn validity(&self) -> TalosResult<AccessTokenValidity> {
+        self.state
+            .borrow()
+            .as_ref()
+            .map_err(Clone::clone)?
+            .validity_snapshot()
+    }
 }
 
 impl Drop for Context {
@@ -97,56 +159,75 @@ impl Drop for Context {
     }
 }
 
+impl Default for AuthContexts {
+    fn default() -> Self {
+        Self::new(1, None)
+    }
+}
+
 impl AuthContexts {
-    pub(crate) fn with_ttl(seconds: u64) -> Self {
+    fn new(shards: usize, ttl: Option<Duration>) -> Self {
         Self {
-            ttl: Some(Duration::from_secs(seconds.max(1)).min(VALIDITY)),
-            ..Default::default()
+            ttl,
+            sessions: (0..shards).map(|_| Sessions::default()).collect(),
+            admissions: tokio::sync::Semaphore::new(MAX_CONTEXTS),
+            refreshes: Arc::new(tokio::sync::Semaphore::new(MAX_CONTEXTS)),
+            closed: AtomicBool::new(false),
+            tasks: Default::default(),
         }
+    }
+
+    pub(crate) fn with_ttl(seconds: u64) -> Self {
+        Self::new(1, Some(Duration::from_secs(seconds.max(1)).min(VALIDITY)))
+    }
+
+    pub(crate) fn sharded(seconds: u64) -> Self {
+        // Keep individual sweeps and the number of concurrent issuer requests
+        // bounded even when a shared service hosts many distinct owners.
+        Self::new(128, Some(Duration::from_secs(seconds.max(1)).min(VALIDITY)))
+    }
+
+    fn shard(&self, key: &Fingerprint) -> &Sessions {
+        &self.sessions[usize::from(key[0]) % self.sessions.len()]
     }
 
     pub(crate) async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.tasks.close();
-        for context in self
-            .sessions
-            .lock()
-            .expect("Auth contexts lock")
-            .drain()
-            .map(|(_, context)| context)
-        {
-            context.stop(unauthenticated());
+        for shard in &self.sessions {
+            for (_, context) in shard.lock().expect("Auth contexts lock").drain() {
+                context.stop(unauthenticated());
+            }
         }
         self.tasks.wait().await;
     }
 
     pub(crate) fn identity(&self, token: &str) -> TalosResult<RequestIdentity> {
-        let sessions = self.sessions.lock().expect("Auth contexts lock");
-        let context = sessions
-            .get(&fingerprint(token))
-            .ok_or_else(unauthenticated)?;
+        let key = fingerprint(token);
+        let sessions = self.shard(&key).lock().expect("Auth contexts lock");
+        let context = sessions.get(&key).ok_or_else(unauthenticated)?;
         let identity = context.identity()?;
         *context.last_used.lock().expect("Auth usage lock") = Instant::now();
         Ok(identity)
     }
 
     pub(crate) fn retain(&self, token: &str) -> TalosResult<AccessTokenLease> {
-        let sessions = self.sessions.lock().expect("Auth contexts lock");
-        let context = sessions
-            .get(&fingerprint(token))
-            .ok_or_else(unauthenticated)?;
+        let key = fingerprint(token);
+        let sessions = self.shard(&key).lock().expect("Auth contexts lock");
+        let context = sessions.get(&key).ok_or_else(unauthenticated)?;
         context.identity()?;
         Ok(AccessTokenLease {
-            _context: Some(context.clone()),
+            context: Some(context.clone()),
         })
     }
 
     pub(crate) fn invalidate(&self, token: &str) {
+        let key = fingerprint(token);
         if let Some(context) = self
-            .sessions
+            .shard(&key)
             .lock()
             .expect("Auth contexts lock")
-            .remove(&fingerprint(token))
+            .remove(&key)
         {
             context.stop(unauthenticated());
         }
@@ -160,15 +241,35 @@ impl AuthContexts {
         let validity = self.ttl.unwrap_or(VALIDITY);
         let key = fingerprint(token);
         let context = {
-            let mut sessions = self.sessions.lock().expect("Auth contexts lock");
+            let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
             if self.closed.load(Ordering::SeqCst) {
                 return Err(unauthenticated());
+            }
+            if let Some(context) = sessions.get(&key) {
+                if context.initialized.load(Ordering::SeqCst) {
+                    match context.identity() {
+                        Ok(identity) => {
+                            *context.last_used.lock().expect("Auth usage lock") = Instant::now();
+                            return Ok(identity);
+                        }
+                        Err(error) if error.is_code(ErrorCode::ServiceUnavailable) => {
+                            return Err(error)
+                        }
+                        Err(_) => {} // Drop rejected or expired proofs before readmission.
+                    }
+                }
             }
             sessions.retain(|_, context| {
                 if !context.initialized.load(Ordering::SeqCst) {
                     return true;
                 }
-                if let Err(error) = context.identity() {
+                let validity = context
+                    .state
+                    .borrow()
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(VerifiedContext::validate);
+                if let Err(error) = validity {
                     // Keep known outage proofs for their existing refresh owner.
                     // Local readers still reject them at the original deadline.
                     if error.is_code(ErrorCode::ServiceUnavailable) {
@@ -232,9 +333,15 @@ impl AuthContexts {
             context: &context,
             committed: false,
         };
+        let _permit = self.admissions.try_acquire().map_err(|_| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Authentication admission capacity reached.",
+            )
+        })?;
         let verified = verify_remote(client, token, validity).await;
         // Logout removes this generation before awaiting Cloud. A late result cannot publish.
-        let mut sessions = self.sessions.lock().expect("Auth contexts lock");
+        let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
         let current = sessions
             .get(&key)
             .is_some_and(|entry| Arc::ptr_eq(entry, &context));
@@ -252,6 +359,8 @@ impl AuthContexts {
                 let period = REFRESH.min(validity / 2);
                 let mut refresh = tokio::time::interval_at(Instant::now() + period, period);
                 refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let refreshes = self.refreshes.clone();
+                let shard = (self.sessions.len() > 1).then(|| Arc::downgrade(self.shard(&key)));
                 let lifetime = RefreshLifetime;
                 tracing::info!("Cloud authorization refresh started");
                 *context.task.lock().expect("Auth task lock") =
@@ -259,6 +368,26 @@ impl AuthContexts {
                         let _lifetime = lifetime;
                         loop {
                             refresh.tick().await;
+                            if let Some(shard) = &shard {
+                                let Some(shard) = shard.upgrade() else { return };
+                                let mut entries = shard.lock().expect("Auth contexts lock");
+                                let Some(current) = entries.get(&key) else {
+                                    return;
+                                };
+                                if !current.state.same_channel(&state) {
+                                    return;
+                                }
+                                if Arc::strong_count(current) == 1
+                                    && current.last_used.lock().expect("Auth usage lock").elapsed()
+                                        >= validity
+                                {
+                                    entries.remove(&key);
+                                    return;
+                                }
+                            }
+                            let Ok(_permit) = refreshes.acquire().await else {
+                                return;
+                            };
                             match verify_remote(&client, &token, validity).await {
                                 Ok(verified) => {
                                     let same_account = state.borrow().as_ref().is_ok_and(|old| {
@@ -313,7 +442,11 @@ impl Drop for PendingAdmission<'_> {
     fn drop(&mut self) {
         if !self.committed {
             self.context.stop(unauthenticated());
-            let mut sessions = self.contexts.sessions.lock().expect("Auth contexts lock");
+            let mut sessions = self
+                .contexts
+                .shard(&self.key)
+                .lock()
+                .expect("Auth contexts lock");
             if sessions
                 .get(&self.key)
                 .is_some_and(|entry| Arc::ptr_eq(entry, self.context))

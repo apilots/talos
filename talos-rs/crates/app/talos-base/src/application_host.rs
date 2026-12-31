@@ -14,6 +14,8 @@ pub(crate) struct ApplicationStores {
 
 #[cfg(feature = "relay-client")]
 pub(crate) struct ProductRelayTask {
+    #[cfg(unix)]
+    pub permission: Option<crate::route_host::configured::HostPermission>,
     pub handle: tokio::task::JoinHandle<()>,
     pub stop: tokio_util::sync::CancellationToken,
 }
@@ -79,7 +81,214 @@ impl crate::TalosApplicationRuntime {
 impl ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub(crate) async fn stop_product_relay(&self) {
-        if let Some(relay) = self.product_relay.lock().await.take() {
+        let mut task = self.product_relay.lock().await;
+        Self::retire_transport(&mut task).await;
+    }
+
+    #[cfg(feature = "relay-client")]
+    pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
+        use crate::connector_supervisor::{
+            native_wss_allowed, negotiate_and_pin_capabilities, routes_pilot_enabled,
+            PinnedCapabilityGuard,
+        };
+        use talos_types::computer_routes::{ClientNegotiationPolicy, NegotiatedRouteMode};
+
+        let mut task = self.product_relay.lock().await;
+        let Some((leases, hints, pinned, stop, node_id)) = self
+            .connections_session
+            .lock()
+            .await
+            .as_ref()
+            .map(|registration| {
+                (
+                    registration.lease_updates(),
+                    registration.route_state_hints(),
+                    registration.pinned_route_mode(),
+                    registration.product_stop(),
+                    registration.node_id().to_owned(),
+                )
+            })
+        else {
+            Self::retire_transport(&mut task).await;
+            return Ok(());
+        };
+        let active = task
+            .as_ref()
+            .is_some_and(|relay| !relay.stop.is_cancelled() && !relay.handle.is_finished());
+        let pilot = routes_pilot_enabled();
+        if active && !pilot {
+            return Ok(());
+        }
+        let config = self.config.reload()?;
+        let Some(runner) = config.connections.registration else {
+            Self::retire_transport(&mut task).await;
+            return Ok(());
+        };
+        if runner.node_id != node_id {
+            Self::retire_transport(&mut task).await;
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Computer registration changed during transport startup.",
+            ));
+        }
+        let endpoint = config.connections.base_url;
+        runner.verify_issuer(&endpoint)?;
+        runner.verify_issuer(&self.config.connections.base_url)?;
+        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
+            config.connections.trusted_ca_file.as_deref(),
+        )?;
+        let route_file = std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE").filter(|_| pilot);
+        #[cfg(unix)]
+        let permission = match route_file
+            .map(|path| crate::route_host::configured::HostPermission::load(path.into()))
+            .transpose()
+        {
+            Ok(value) => value,
+            Err(error) => {
+                Self::retire_transport(&mut task).await;
+                return Err(error);
+            }
+        };
+        #[cfg(unix)]
+        let active = active
+            && task
+                .as_ref()
+                .is_some_and(|relay| relay.permission == permission);
+        let (mode, pilot_guard) = if pilot {
+            let policy = ClientNegotiationPolicy::v1_remote(true, true);
+            let previous = pinned.lock().expect("pinned route mode lock").clone();
+            match negotiate_and_pin_capabilities(&endpoint, &tls, &policy, &pinned).await {
+                Ok(mode) => {
+                    if active && previous.as_ref() == Some(&mode) {
+                        return Ok(());
+                    }
+                    (mode, Some(PinnedCapabilityGuard { policy, pinned }))
+                }
+                Err(error) => {
+                    Self::retire_transport(&mut task).await;
+                    talos_logging::report_error(&error);
+                    self.registration_failures
+                        .send_replace(Some(error.to_api_error()));
+                    return Err(error);
+                }
+            }
+        } else {
+            (NegotiatedRouteMode::LegacyNative, None)
+        };
+        Self::retire_transport(&mut task).await;
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        #[cfg(unix)]
+        let routes = if let Some(file) = permission.clone() {
+            let http = talos_gateway_http::HttpServer::new(
+                self.gateway.clone(),
+                self.auth_service.clone(),
+                self.config.clone(),
+                "127.0.0.1",
+                0,
+            )
+            .with_routes(crate::product_capability_routes(self.runtime_policy));
+            crate::route_host::configured::ConfiguredRoutes::start(
+                file,
+                &mode,
+                &node_id,
+                &endpoint,
+                &tls,
+                Arc::new(http),
+                hints,
+            )?
+        } else {
+            None
+        };
+        #[cfg(not(unix))]
+        {
+            let _ = hints;
+            if route_file.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Restricted Host credentials require Unix file permissions.",
+                ));
+            }
+        }
+        if !native_wss_allowed(&mode) && !matches!(mode, NegotiatedRouteMode::Standalone) {
+            #[cfg(unix)]
+            let configured = routes.is_some();
+            #[cfg(not(unix))]
+            let configured = false;
+            const UNCONFIGURED: &str = "Cloudflare Tunnel is unavailable. Configure TALOS_CONNECTIONS_ROUTE_HOST_FILE for this Computer.";
+            if !configured {
+                let error = TalosError::new(ErrorCode::ServiceUnavailable, UNCONFIGURED);
+                self.registration_failures
+                    .send_replace(Some(error.to_api_error()));
+                return Err(error);
+            }
+            self.registration_failures.send_if_modified(|failure| {
+                if failure
+                    .as_ref()
+                    .is_some_and(|error| error.message == UNCONFIGURED)
+                {
+                    *failure = None;
+                    true
+                } else {
+                    false
+                }
+            });
+        }
+        let native = native_wss_allowed(&mode).then(|| {
+            crate::relay_host::spawn_with_failures_and_pilot_guard(
+                endpoint,
+                tls,
+                leases.clone(),
+                self.product_router.clone(),
+                Some(talos_gateway_http::relay::desktop_media_handler(
+                    self.gateway.clone(),
+                )),
+                Some(self.registration_failures.clone()),
+                pilot_guard,
+                stop.clone(),
+            )
+        });
+        #[cfg(unix)]
+        if let Some(routes) = routes {
+            let cancel = stop.clone();
+            let handle = tokio::spawn(async move {
+                let route_task = routes.run(leases, cancel.clone());
+                tokio::pin!(route_task);
+                if let Some(mut relay) = native {
+                    tokio::select! {
+                        _ = &mut relay => {
+                            cancel.cancel();
+                            route_task.await;
+                        }
+                        _ = &mut route_task => {
+                            cancel.cancel();
+                            let _ = relay.await;
+                        }
+                    }
+                } else {
+                    route_task.await;
+                }
+            });
+            *task = Some(ProductRelayTask {
+                handle,
+                stop,
+                permission,
+            });
+            return Ok(());
+        }
+        *task = native.map(|handle| ProductRelayTask {
+            handle,
+            stop,
+            #[cfg(unix)]
+            permission,
+        });
+        Ok(())
+    }
+
+    #[cfg(feature = "relay-client")]
+    async fn retire_transport(task: &mut Option<ProductRelayTask>) {
+        if let Some(relay) = task.take() {
             relay.stop.cancel();
             if let Err(error) = relay.handle.await {
                 if !error.is_cancelled() {
@@ -90,49 +299,6 @@ impl ApplicationHost {
                 }
             }
         }
-    }
-
-    #[cfg(feature = "relay-client")]
-    pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
-        let mut task = self.product_relay.lock().await;
-        if task
-            .as_ref()
-            .is_some_and(|relay| !relay.handle.is_finished())
-        {
-            return Ok(());
-        }
-        let Some(leases) = self
-            .connections_session
-            .lock()
-            .await
-            .as_ref()
-            .map(|registration| registration.lease_updates())
-        else {
-            return Ok(());
-        };
-        let config = self.config.reload()?;
-        let Some(runner) = config.connections.registration else {
-            return Ok(());
-        };
-        runner.verify_issuer(&config.connections.base_url)?;
-        runner.verify_issuer(&self.config.connections.base_url)?;
-        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
-            config.connections.trusted_ca_file.as_deref(),
-        )?;
-        let stop = tokio_util::sync::CancellationToken::new();
-        let handle = crate::relay_host::spawn_with_failures(
-            config.connections.base_url,
-            tls,
-            leases,
-            self.product_router.clone(),
-            Some(talos_gateway_http::relay::desktop_media_handler(
-                self.gateway.clone(),
-            )),
-            Some(self.registration_failures.clone()),
-            stop.clone(),
-        );
-        *task = Some(ProductRelayTask { handle, stop });
-        Ok(())
     }
 
     pub(crate) async fn start_background_reconciliation(&self) {

@@ -223,10 +223,27 @@ impl AppServerClient {
             ));
         }
         let client = gateway_http_client(&origin, trusted_ca_pem, computer_id.is_none())?;
+        Ok(Self::from_http_client(
+            client,
+            origin,
+            access_token,
+            computer_id,
+            auth_mode,
+        ))
+    }
+
+    pub(super) fn from_http_client(
+        client: reqwest::Client,
+        origin: reqwest::Url,
+        access_token: String,
+        computer_id: Option<String>,
+        auth_mode: super::HttpAuthMode,
+    ) -> Self {
         let (_events_tx, events) = tokio::sync::mpsc::channel(1);
         let (_notifications_tx, notifications) = tokio::sync::mpsc::channel(1);
-        Ok(Self {
+        Self {
             computer_http: Some(super::ComputerHttpTransport {
+                routes: None,
                 client,
                 origin,
                 auth_mode,
@@ -245,7 +262,7 @@ impl AppServerClient {
             notifications,
             actor_credentials: None,
             use_cloud_session_cache: false,
-        })
+        }
     }
 }
 
@@ -292,9 +309,19 @@ impl super::ComputerHttpTransport {
         }
     }
 
+    pub(super) async fn send_authorized(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> TalosResult<reqwest::Response> {
+        if let Some(routes) = &self.routes {
+            return routes.send(request.build().map_err(http_error)?).await;
+        }
+        self.send_control(request).await
+    }
+
     /// Only the central account endpoint may establish a fresh Server's cached identity.
     /// Retry GET once. A rejected mutation is always returned to its caller.
-    pub(super) async fn send_authorized(
+    pub(super) async fn send_control(
         &self,
         request: reqwest::RequestBuilder,
     ) -> TalosResult<reqwest::Response> {
@@ -341,7 +368,7 @@ impl super::ComputerHttpTransport {
     async fn request<P: serde::Serialize>(&self, method: &str, params: P) -> TalosResult<Value> {
         let system = self.auth_mode == super::HttpAuthMode::LocalSystem;
         let params = serde_json::to_value(params).map_err(http_error)?;
-        let mut request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
+        let request = talos_app_protocol::requests::ClientRequest::decode(method, Some(params))
             .map_err(super::response::map_app_server_error)?;
         if !system {
             if let Some(login) =
@@ -351,7 +378,7 @@ impl super::ComputerHttpTransport {
             }
             if let Some(central) = self.central_request(&request.params)? {
                 let response = self
-                    .send_authorized(
+                    .send_control(
                         central
                             .bearer_auth(&self.access_token)
                             .timeout(APP_SERVER_REQUEST_TIMEOUT),
@@ -360,9 +387,48 @@ impl super::ComputerHttpTransport {
                 return Self::decode_response(response).await;
             }
         }
+        self.send_params(request.params).await
+    }
+
+    pub(super) async fn send_params(&self, mut params: ClientRequestParams) -> TalosResult<Value> {
+        let system = self.auth_mode == super::HttpAuthMode::LocalSystem;
+        let method = params.method();
         if let Some(id) = &self.computer_id {
             self.require_user_auth()?;
-            request.params.bind_computer_target(id)?;
+            params.bind_computer_target(id)?;
+        }
+        if self.routes.is_some() {
+            use base64::Engine;
+            let decode = |data: &str| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .map(bytes::Bytes::from)
+                    .map_err(|error| {
+                        TalosError::from_source(
+                            ErrorCode::InvalidRequest,
+                            "Invalid upload data.",
+                            error,
+                        )
+                    })
+            };
+            match &params {
+                ClientRequestParams::FileUpload(upload) => {
+                    let parts = super::files::encode_multipart(
+                        &upload.request,
+                        &decode(&upload.data_base64)?,
+                        "file",
+                    )?;
+                    return self.post_multipart("v1/files", parts).await;
+                }
+                ClientRequestParams::ArtifactPublish(upload) => {
+                    let parts = super::files::encode_multipart_artifact(
+                        &upload.request,
+                        &decode(&upload.data_base64)?,
+                    )?;
+                    return self.post_multipart("v1/artifacts", parts).await;
+                }
+                _ => {}
+            }
         }
         let post = |path| {
             self.origin
@@ -370,16 +436,19 @@ impl super::ComputerHttpTransport {
                 .map(|url| self.client.post(url))
                 .map_err(http_error)
         };
-        let outgoing = match &request.params {
+        let outgoing = match &params {
             ClientRequestParams::GitWorktreeManage(params) if system => {
                 post("v1/git/worktree/manage")?.json(params)
             }
             _ if system => return Err(TalosError::authorization_denied()),
+            ClientRequestParams::ComputerLocal(_) if self.routes.is_some() => self
+                .client
+                .get(self.origin.join("v1/computers/local").map_err(http_error)?),
             ClientRequestParams::DesktopOpen(params) => post("v1/desktop/open")?.json(params),
             params => post("v1/app/request")?.json(params),
         };
         let mut outgoing = self.authorized(outgoing);
-        let idempotency_key = match &request.params {
+        let idempotency_key = match &params {
             ClientRequestParams::TurnStart(start) => start.client_request_id.clone(),
             ClientRequestParams::TurnRetry(retry) => Some(format!(
                 "retry_{}_{}",
@@ -392,8 +461,7 @@ impl super::ComputerHttpTransport {
         }
         // Only an explicit typed target selects a Computer on a direct Gateway.
         // A Session-only operation keeps its persisted binding.
-        let target = request
-            .params
+        let target = params
             .computer_target()
             .filter(|id| *id != talos_types::LOCAL_COMPUTER_ID);
         if self.computer_id.is_none() {
@@ -401,12 +469,15 @@ impl super::ComputerHttpTransport {
                 outgoing = outgoing.header("x-talos-computer", id);
             }
         }
-        if request.params.is_file_transfer() {
+        if params.is_file_transfer() {
             outgoing = outgoing.header("x-talos-file-transfer", "true");
         }
         let response = self
             .send_authorized(outgoing.timeout(
-                if method.starts_with("plugin/") || self.computer_id.is_some() || target.is_some() {
+                if method.as_str().starts_with("plugin/")
+                    || self.computer_id.is_some()
+                    || target.is_some()
+                {
                     APP_SERVER_PLUGIN_REQUEST_TIMEOUT
                 } else {
                     APP_SERVER_REQUEST_TIMEOUT
@@ -417,7 +488,7 @@ impl super::ComputerHttpTransport {
     }
 
     /// Account and computer registry operations always terminate at the Server.
-    fn central_request(
+    pub(super) fn central_request(
         &self,
         params: &ClientRequestParams,
     ) -> TalosResult<Option<reqwest::RequestBuilder>> {
@@ -442,8 +513,12 @@ impl super::ComputerHttpTransport {
         };
         let client = &self.client;
         Ok(Some(match params {
+            P::AuthSessionRead(_) | P::AuthSessionClear(_) if self.routes.is_some() => {
+                return Err(TalosError::authorization_denied());
+            }
             P::AuthLogout(_) => client.post(url("v1/auth/logout")?),
             P::UserCurrent(_) => client.get(url("v1/user")?),
+            P::ComputerLocal(_) if self.routes.is_some() => return Ok(None),
             P::ComputerLocal(_) => client.get(url("v1/computers/local")?),
             P::ComputerList(req) => client.get(url("v1/computers")?).query(req),
             P::ComputerCreate(req) => client.post(url("v1/computers")?).json(req),
@@ -467,8 +542,19 @@ impl super::ComputerHttpTransport {
         request: talos_types::ArtifactPublishRequest,
         data: bytes::Bytes,
     ) -> TalosResult<talos_types::ArtifactPublishResponse> {
-        let (content_type, body) = super::files::encode_multipart_artifact(&request, &data)?;
-        let url = self.origin.join("v1/artifacts").map_err(http_error)?;
+        self.post_multipart(
+            "v1/artifacts",
+            super::files::encode_multipart_artifact(&request, &data)?,
+        )
+        .await
+    }
+
+    pub(super) async fn post_multipart<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        (content_type, body): (String, bytes::Bytes),
+    ) -> TalosResult<T> {
+        let url = self.origin.join(path).map_err(http_error)?;
         let outgoing = self
             .authorized(self.client.post(url))
             .header(reqwest::header::CONTENT_TYPE, content_type)

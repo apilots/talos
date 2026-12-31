@@ -6,12 +6,16 @@ public struct HTTPClient: Sendable {
     public static let production = URL(string: "https://connections.talos.love")!
 
     private let origin: URL
+    var originURL: URL { origin }
     private let transport: SessionTransport
     var session: URLSession { transport.session }
     private let actor: Actor?
     var desktopAccessToken: String? { actor?.token }
     let nodeID: String?
     private let allowLoopbackHTTP: Bool
+    let routeGuard: ComputerConnectionManager?
+    var selectedNative: ComputerConnectionManager?
+    var routeOwners: BoundRouteManagers?
     var detailedErrors = false
     var externalModelCatalog = false
     var directEndpoint = false
@@ -39,6 +43,7 @@ public struct HTTPClient: Sendable {
         actor = nil
         nodeID = nil
         self.allowLoopbackHTTP = allowLoopbackHTTP
+        self.routeGuard = nil
     }
 
     /// Loopback-only HTTP initializer for the package's S3 conformance runner.
@@ -51,16 +56,26 @@ public struct HTTPClient: Sendable {
                   allowLoopbackHTTP: true)
     }
 
-    private init(root: HTTPClient, actor: Actor?, nodeID: String?) {
+    private init(root: HTTPClient, actor: Actor?, nodeID: String?, routeGuard: ComputerConnectionManager? = nil) {
         origin = root.origin
         transport = root.transport
         self.actor = actor
         self.nodeID = nodeID
         self.allowLoopbackHTTP = root.allowLoopbackHTTP
+        self.routeGuard = routeGuard
+        self.routeOwners = root.routeOwners
     }
 
-    func scoped(token: String, userID: String, nodeID: String? = nil) -> HTTPClient {
-        HTTPClient(root: self, actor: Actor(token: token, userID: userID), nodeID: nodeID)
+    func scoped(
+        token: String, userID: String, nodeID: String? = nil, routeGuard: ComputerConnectionManager? = nil
+    ) -> HTTPClient {
+        HTTPClient(root: self, actor: Actor(token: token, userID: userID), nodeID: nodeID, routeGuard: routeGuard)
+    }
+
+    /// Credential-free discovery read on the fixed Control origin.
+    func unauthenticatedCapabilitiesData() async throws -> Data {
+        let root = anonymousScope()
+        return try await root.request(GatewayRoute("GET", "/v1/capabilities", .none, .root))
     }
 
     func anonymousScope() -> HTTPClient {
@@ -78,6 +93,11 @@ public struct HTTPClient: Sendable {
 
     private func cancelEventStreams() async {
         guard let actor else { return }
+        // Generated auth/logout and the account facade share the same local invalidation.
+        let managers = routeOwners?.drain(accountID: actor.userID, token: actor.token) ?? []
+        await withTaskGroup(of: Void.self) { group in
+            for manager in managers { group.addTask { await manager.onLogout() } }
+        }
         for task in await session.allTasks {
             guard let original = task.originalRequest,
                   original.value(forHTTPHeaderField: "Accept") == "text/event-stream",
@@ -104,9 +124,14 @@ public struct HTTPClient: Sendable {
         _ method: String, _ path: String, query: [URLQueryItem] = [],
         body: Data? = nil, headers: [String: String] = [:]
     ) async throws -> Data {
+        if let routeGuard {
+            if let data = try await routeGuard.routedRead(method: method, path: path, query: query, body: body) {
+                return data
+            }
+        }
         let request = try makeRequest(method, path, query, body, headers)
         do {
-            let (bytes, response) = try await send(request) { try await session.data(for: request) }
+            let (bytes, response) = try await sendProduct(request) { try await $0.data(for: $1) }
             try Task.checkCancellation()
             return try payload(bytes, response, raw: path == "/health")
         } catch {
@@ -114,13 +139,15 @@ public struct HTTPClient: Sendable {
         }
     }
 
-    func events(_ path: String, query: [URLQueryItem] = []) -> AsyncThrowingStream<ServerEvent, Error> {
+    func events(
+        _ path: String, query: [URLQueryItem] = [], headers: [String: String] = [:]
+    ) -> AsyncThrowingStream<ServerEvent, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { continuation in
             let producer = Task {
                 do {
-                    var request = try makeRequest("GET", path, query, nil, [:])
+                    var request = try makeRequest("GET", path, query, nil, headers)
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    let (bytes, response) = try await send(request) { try await session.bytes(for: request) }
+                    let (bytes, response) = try await sendProduct(request) { try await $0.bytes(for: $1) }
                     defer { bytes.task.cancel() }
                     guard (200..<300).contains(response.statusCode) else {
                         var errorBody = Data()
@@ -150,6 +177,21 @@ public struct HTTPClient: Sendable {
                 }
             }
             continuation.onTermination = { _ in producer.cancel() }
+        }
+    }
+
+    func sendProduct<T: Sendable>(
+        _ request: URLRequest, body: Data? = nil, perform: @escaping @Sendable (URLSession, URLRequest) async throws -> (T, URLResponse)
+    ) async throws -> (T, HTTPURLResponse) {
+        guard let manager = routeGuard ?? selectedNative else {
+            return try await send(request) { try await perform(session, request) }
+        }
+        // Re-sign each Native read attempt. Restricted origins never trigger a Control bearer retry.
+        return try await send(request) {
+            let product = try await manager.prepareProduct(
+                request, session: session, body: body, nativeSelected: selectedNative != nil
+            )
+            return try await manager.performProduct(product, perform: perform)
         }
     }
 
@@ -204,7 +246,9 @@ public struct HTTPClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         for (field, value) in headers {
-            guard field.lowercased() == "idempotency-key", Self.safeHeader(value) else {
+            let lower = field.lowercased()
+            guard (lower == "idempotency-key" || lower == "x-talos-route-fallback" || lower == "x-talos-device-key"),
+                  Self.safeHeader(value) else {
                 throw ServiceError.invalidRequest
             }
             request.setValue(value, forHTTPHeaderField: field)
@@ -277,6 +321,7 @@ public struct HTTPClient: Sendable {
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
             return CancellationError()
         }
+        if let routeError = error as? RouteError { return routeError }
         if let failure = error as? GatewayAPIError { return failure }
         return error as? ServiceError ?? .network
     }

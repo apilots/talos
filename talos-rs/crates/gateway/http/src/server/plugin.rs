@@ -34,12 +34,18 @@ pub(super) async fn start_mcp_authentication_response(
     state: &HttpApiState,
     actor: &talos_auth::Actor,
     origin: Option<&talos_app_protocol::relay::RelayCallbackOrigin>,
+    binding: Option<talos_gateway::McpCallbackBinding>,
     request: talos_types::McpAuthenticationStartRequest,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
     let result = state
         .gateway
-        .start_mcp_authentication_with_origin(actor, request, origin.map(|value| value.0.as_str()))
+        .start_mcp_authentication_with_origin(
+            actor,
+            request,
+            origin.map(|value| value.0.as_str()),
+            binding,
+        )
         .await
         .map_err(ApiError::from_talos_error)?;
     let registration = if origin.is_some() {
@@ -63,6 +69,7 @@ pub(super) async fn start_mcp_authentication_handler(
     delegated: Option<axum::extract::Extension<super::auth::RelayDelegatedAuth>>,
     origin: Option<axum::extract::Extension<talos_app_protocol::relay::RelayCallbackOrigin>>,
     scope: Option<axum::extract::Extension<super::computer_routing::SelectedComputer>>,
+    binding: Option<axum::Extension<talos_gateway::McpCallbackBinding>>,
     ProductJson(request): ProductJson<talos_types::McpAuthenticationStartRequest>,
 ) -> Result<axum::response::Response, ApiError> {
     let actor = super::access::selected_delegated_actor(
@@ -70,5 +77,12 @@ pub(super) async fn start_mcp_authentication_handler(
         scope.as_deref(),
         delegated.as_ref().map(|ext| &ext.0),
     );
-    start_mcp_authentication_response(&state, &actor, origin.as_deref(), request).await
+    start_mcp_authentication_response(
+        &state,
+        &actor,
+        origin.as_deref(),
+        binding.map(|b| b.0),
+        request,
+    )
+    .await
 }

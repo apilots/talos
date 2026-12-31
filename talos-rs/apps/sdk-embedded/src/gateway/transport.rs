@@ -24,13 +24,18 @@ impl EmbeddedServerClient {
         request: CloudLoginStatusRequest,
     ) -> TalosResult<CloudLoginStatusResponse> {
         let response = self
-            .runtime
-            .gateway
-            .cloud_login_status(&self.actor, request)
+            .account
+            .run(
+                self.runtime
+                    .gateway
+                    .cloud_login_status(&self.account.actor, request),
+            )
             .await?;
         if let CloudLoginStatusResponse::Authenticated { access_token, .. } = &response {
-            self.actor = authenticated_actor_from_access_token(&self.runtime, access_token).await?;
-            self.runtime.resume_account_host(&self.actor);
+            self.retire_account()?;
+            let actor = authenticated_actor_from_access_token(&self.runtime, access_token).await?;
+            self.account = account::Account::new(actor);
+            self.runtime.resume_account_host(&self.account.actor);
         }
         Ok(response)
     }
@@ -43,7 +48,7 @@ impl EmbeddedServerClient {
         let idempotency_key = request.client_request_id.clone();
         self.runtime
             .gateway
-            .start_turn(&self.actor, source, request, idempotency_key)
+            .start_turn(&self.account.actor, source, request, idempotency_key)
             .await
     }
 
@@ -55,7 +60,7 @@ impl EmbeddedServerClient {
         self.runtime
             .gateway
             .upload_file(
-                &self.actor,
+                &self.account.actor,
                 request,
                 Box::pin(futures_util::stream::iter([Ok(data)])),
             )
@@ -69,7 +74,7 @@ impl EmbeddedServerClient {
         let content = self
             .runtime
             .gateway
-            .download_file(&self.actor, request)
+            .download_file(&self.account.actor, request)
             .await?;
         Ok(talos_sdk::FileDownloadResponse {
             file: content.file,
@@ -85,7 +90,7 @@ impl EmbeddedServerClient {
         self.runtime
             .gateway
             .publish_artifact(
-                &self.actor,
+                &self.account.actor,
                 request,
                 Box::pin(futures_util::stream::iter([Ok(data)])),
             )
@@ -93,15 +98,14 @@ impl EmbeddedServerClient {
     }
 
     pub(super) async fn shutdown_embedded_runtime(&mut self) -> TalosResult<()> {
-        if let Some(remote) = self.remote.take() {
-            talos_sdk::GatewayClient::shutdown(&mut *remote.lock().await).await?;
-        }
-        self.shutdown_result
-            .get_or_init(|| async {
-                self.subscriptions.shutdown().await;
-                self.runtime.shutdown().await
+        let result = self
+            .shutdown_result
+            .get_or_try_init(|| async {
+                self.account.revoke()?;
+                Ok::<_, talos_error::TalosError>(self.runtime.shutdown().await)
             })
-            .await
-            .clone()
+            .await?;
+        self.remote = None;
+        result.clone()
     }
 }

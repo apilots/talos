@@ -33,6 +33,7 @@ interface TalosClient : Talos {
     override fun gateway(credential: Credential, nodeId: String): GatewayClient
     fun forComputer(credential: Credential, nodeId: String): GatewayClient = gateway(credential, nodeId)
     fun withCredential(credential: Credential): BoundTalosClient = BoundTalosClient(this, credential)
+    fun onNetworkChanged() {}
 
     companion object {
         fun production(): TalosClient = Connections()
@@ -49,6 +50,8 @@ interface TalosClient : Talos {
             url.requireGatewayOrigin()
             return url
         }
+        fun forOrigin(origin: String, routes: ComputerRoutesConfig): TalosClient = Connections(gatewayOrigin(origin), routes)
+        fun production(routes: ComputerRoutesConfig): TalosClient = Connections(routesConfig = routes)
     }
 }
 

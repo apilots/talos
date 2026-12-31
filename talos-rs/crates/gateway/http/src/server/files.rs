@@ -21,7 +21,7 @@ use super::access::SelectedActor;
 use super::errors::{api_success, ApiError, JsonResponse};
 use super::state::HttpApiState;
 
-const METADATA_PART_MAX_BYTES: usize = 64 * 1024;
+pub(super) const METADATA_PART_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]

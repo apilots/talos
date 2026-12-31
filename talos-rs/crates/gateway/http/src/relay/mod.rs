@@ -1,4 +1,5 @@
 //! Adapt delegated Relay streams to the same router and media authorization as local requests.
+mod flight;
 mod media;
 mod request;
 mod state;

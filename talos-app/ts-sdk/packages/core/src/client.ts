@@ -1,3 +1,4 @@
+import { bindPreviewReader } from "./computer-routes/preview";
 import { createSwarmClient } from "./swarm";
 import {
   GATEWAY_HTTP_ROUTES,
@@ -30,6 +31,13 @@ import {
 } from "./all-computers-resources";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
+import {
+  combineAbortSignals,
+  parsePilotRouteOperation,
+  restrictedSessionRead,
+  RouteSelectionError,
+  type ComputerConnectionRegistry,
+} from "./computer-routes";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, HttpMethod, HttpRequestOptions, StreamAdapter } from "./adapters";
 import { parseTalosJson, parseTimelineEvent } from "./adapters";
 import type { FileDownloadResponse, FileUploadData } from "./types";
@@ -65,6 +73,8 @@ export class TalosStreamTerminatedError extends Error {
 
 export interface TalosClientOptions {
   capabilities?: AppProtocol.ServerCapabilities;
+  /** Opt-in feat-075 ComputerConnectionRegistry for negotiated Direct / Tunnel / Native routing. */
+  computerRoutes?: ComputerConnectionRegistry;
 }
 
 export interface GatewayHealth {
@@ -81,6 +91,7 @@ export class TalosClient {
   private streamLifetime = new AbortController();
   private cachedCapabilities?: AppProtocol.ServerCapabilities;
   private capabilitiesInFlight?: Promise<AppProtocol.ServerCapabilities | null>;
+  readonly computerRoutes?: ComputerConnectionRegistry;
 
   constructor(
     private readonly http: HttpAdapter,
@@ -92,6 +103,7 @@ export class TalosClient {
     private readonly options?: TalosClientOptions,
   ) {
     this.cachedCapabilities = options?.capabilities;
+    this.computerRoutes = options?.computerRoutes;
   }
 
   /** Scope every product request and stream to the authoritative Server route. */
@@ -99,17 +111,125 @@ export class TalosClient {
     if (!computerId.trim() || computerId.length > 128) throw new Error("Invalid Computer identity.");
     if (this.routeRoot) return this.routeRoot.forComputer(computerId);
     const headers = (value?: Record<string, string>) => ({ ...value, "x-talos-computer": computerId });
-    return new TalosClient({
-      request: (url, options) => this.http.request(url, { ...options, headers: headers(options?.headers) }),
-    }, {
-      stream: (url, options, onMessage, onError) => this.streamAdapter.stream(
-        url, { ...options, headers: headers(options.headers) }, onMessage, onError,
-      ),
-    }, this.baseUrl, this.desktopStream, computerId, this, this.options);
+    const registry = this.computerRoutes;
+    if (!registry) {
+      return new TalosClient({
+        request: (url, options) => this.http.request(url, { ...options, headers: headers(options?.headers) }),
+      }, {
+        stream: (url, options, onMessage, onError) => this.streamAdapter.stream(
+          url, { ...options, headers: headers(options.headers) }, onMessage, onError,
+        ),
+      }, this.baseUrl, this.desktopStream, computerId, this, this.options);
+    }
+
+    const routedHttp: HttpAdapter = {
+      request: async <T>(url: string, options?: HttpRequestOptions): Promise<T> => {
+        const manager = registry.forComputer(computerId);
+        const parsed = new URL(url);
+        const read = restrictedSessionRead(options?.method ?? "GET", parsed, options?.body);
+        const scope = read ?? {
+          sessionId: "@computer", operation: "computerRequest" as const, path: parsed.pathname + parsed.search,
+        };
+        const binding = await manager.selectRoute(scope.sessionId, scope.operation, options?.signal);
+        const scopedSignal = combineAbortSignals([binding.scopeSignal, options?.signal]);
+        const scopedOptions = { ...options, signal: scopedSignal };
+        const deliver = (result: T) => {
+          binding.assertActive();
+          if (options?.method === "POST" && parsed.pathname === "/v1/file-previews" &&
+              (binding.kind !== "native" || binding.signNativeRequest)) {
+            bindPreviewReader(result, this.url("/v1/file-previews/resources"), routedHttp);
+          }
+          return result;
+        };
+        if (binding.kind === "direct" || binding.kind === "tunnel") {
+          const result = await registry.config.alternateTransport.request<T>(
+            binding.origin!,
+            scope.path,
+            binding.session!,
+            {
+              computerId,
+              routeId: binding.routeId!,
+              routeKind: binding.kind,
+              operation: scope.operation,
+              targetSessionId: scope.sessionId,
+              signRequestProof: binding.signRequestProof!,
+              assertActive: binding.assertActive,
+              scopeSignal: binding.scopeSignal,
+            },
+            read ? { method: "GET", signal: scopedSignal } : scopedOptions,
+          );
+          return deliver(result);
+        }
+        const result = await this.http.request<T>(url, {
+          ...scopedOptions,
+          signNativeRequest: binding.signNativeRequest,
+          headers: headers({ ...options?.headers, ...binding.nativeHeaders }),
+        });
+        return deliver(result);
+      },
+    };
+
+    const routedStream: StreamAdapter = {
+      stream: async (url, options, onMessage, onError) => {
+        const manager = registry.forComputer(computerId);
+        const parsed = new URL(url);
+        const pilot = parsePilotRouteOperation(options.method ?? "GET", parsed.pathname);
+        if (pilot?.operation !== "sessionEventsSubscribe") {
+          throw new RouteSelectionError("operationNotAllowed", "Unsupported event stream target.");
+        }
+        const binding = await manager.selectRoute(pilot.sessionId, pilot.operation, options.signal);
+        const scopedSignal = combineAbortSignals([binding.scopeSignal, options.signal]);
+        const fencedOnMessage = (data: string, event?: string) => {
+          if (scopedSignal.aborted) return;
+          binding.assertActive();
+          onMessage(data, event);
+        };
+        if (binding.kind === "direct" || binding.kind === "tunnel") {
+          return registry.config.alternateTransport.stream(
+            binding.origin!,
+            `${parsed.pathname}${parsed.search}`,
+            binding.session!,
+            {
+              computerId,
+              routeId: binding.routeId!,
+              routeKind: binding.kind,
+              operation: pilot.operation,
+              targetSessionId: pilot.sessionId,
+              signRequestProof: binding.signRequestProof!,
+              assertActive: binding.assertActive,
+              scopeSignal: binding.scopeSignal,
+            },
+            { ...options, signal: scopedSignal },
+            fencedOnMessage,
+            onError,
+          );
+        }
+        return this.streamAdapter.stream(
+          url,
+          { ...options, signal: scopedSignal, signNativeRequest: binding.signNativeRequest, headers: headers({ ...options.headers, ...binding.nativeHeaders }) },
+          fencedOnMessage,
+          onError,
+        );
+      },
+    };
+
+    return new TalosClient(
+      routedHttp,
+      routedStream,
+      this.baseUrl,
+      this.desktopStream,
+      computerId,
+      this,
+      this.options,
+    );
   };
 
   private async isRelayPlane(): Promise<boolean> {
     const root = this.routeRoot ?? this;
+    if (root.computerRoutes) {
+      const mode = await root.computerRoutes.ensureNegotiated();
+      return mode.mode === "routeAware" || mode.mode === "legacyNative";
+    }
     if (root.cachedCapabilities !== undefined) {
       return root.cachedCapabilities.relay === true;
     }
@@ -194,7 +314,10 @@ export class TalosClient {
     signal?: AbortSignal,
   ): Promise<GatewayRpcMethodMap[M]["result"]> => {
     const [verb, template, mode, scope = "none"] = GATEWAY_HTTP_ROUTES[method];
-    const client = scope === "root" ? (this.routeRoot ?? this) : this;
+    // An explicitly addressed Computer reports its own identity. Directory
+    // operations and the unscoped local lookup remain on the management Server.
+    const identity = method === "computer/local" && this.computerId;
+    const client = scope === "root" && !identity ? (this.routeRoot ?? this) : this;
     const payload = client.withComputer((params ?? {}) as Record<string, unknown>, scope === "computer");
     const pathKeys = new Set<string>();
     const path = template.replace(/\{([^}]+)\}/g, (_match, expr: string) => {
@@ -264,6 +387,7 @@ export class TalosClient {
       const root = this.routeRoot ?? this;
       root.streamLifetime.abort();
       root.streamLifetime = new AbortController();
+      root.computerRoutes?.invalidateAuth();
       await this.httpCall("auth/logout", {});
     },
   };

@@ -53,12 +53,13 @@ impl Gateway {
 
     pub async fn complete_mcp_oauth_callback(
         &self,
+        listener: Option<&talos_service::McpCallbackListener>,
         state: String,
         issuer: Option<String>,
         outcome: talos_service::McpOAuthCallbackOutcome,
     ) -> TalosResult<()> {
         self.service
-            .complete_mcp_oauth_callback(state, issuer, outcome)
+            .complete_mcp_oauth_callback_on(listener, state, issuer, outcome)
             .await
     }
 
@@ -68,9 +69,44 @@ impl Gateway {
         actor: &Actor,
         request: McpAuthenticationStartRequest,
         callback_origin: Option<&str>,
+        binding: Option<talos_service::McpCallbackBinding>,
     ) -> TalosResult<McpAuthenticationStartResponse> {
         self.service
-            .start_mcp_authentication_with_origin(actor, request, callback_origin)
+            .start_mcp_authentication_with_origin(actor, request, callback_origin, binding)
+            .await
+    }
+
+    pub async fn prepare_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: FilePreviewPrepareRequest,
+        scope: Option<[u8; 32]>,
+    ) -> TalosResult<FilePreviewDescriptor> {
+        self.service
+            .prepare_file_preview_scoped(actor, request, scope)
+            .await
+    }
+
+    pub async fn close_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: FilePreviewCloseRequest,
+        scope: Option<[u8; 32]>,
+    ) -> TalosResult<FilePreviewCloseResponse> {
+        self.service
+            .close_file_preview_scoped(actor, request, scope)
+            .await
+    }
+
+    /// Internal resource transport only. Bind the cache partition to the
+    /// authorized grant, never a client header. This tuple is not a wire type.
+    pub async fn file_preview_metadata_with_owner(
+        &self,
+        request: FilePreviewReadRequest,
+        scope: Option<[u8; 32]>,
+    ) -> TalosResult<(FilePreviewMetadata, String)> {
+        self.service
+            .file_preview_metadata_with_owner_scoped(request, scope)
             .await
     }
 
@@ -78,7 +114,10 @@ impl Gateway {
     pub async fn read_file_preview_capability(
         &self,
         request: FilePreviewReadRequest,
+        scope: Option<[u8; 32]>,
     ) -> TalosResult<FilePreviewBytes> {
-        self.service.read_file_preview_capability(request).await
+        self.service
+            .read_file_preview_capability_scoped(request, scope)
+            .await
     }
 }

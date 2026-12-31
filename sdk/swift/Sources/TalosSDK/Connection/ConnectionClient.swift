@@ -63,9 +63,12 @@ public typealias TalosClient = ConnectionClient
 public struct ConnectionClient: ConnectionService {
     private let http: HTTPClient
     private let profile: BrowserLoginProfile
+    private let routeManagers = BoundRouteManagers()
 
     public init(http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard) {
-        self.http = http
+        var client = http
+        client.routeOwners = routeManagers
+        self.http = client
         self.profile = profile
     }
 
@@ -92,6 +95,72 @@ public struct ConnectionClient: ConnectionService {
     /// Bind the same transport and credential to a directory Computer entry.
     public func forComputer(_ computer: Computer, credential: Credential) throws -> GatewayClient {
         try forComputer(computer.id, credential: credential)
+    }
+
+    /// Opt-in feat-075 Stage 5 binding attaching a scoped `ComputerConnectionManager`.
+    public func forComputer(
+        _ id: String, credential: Credential, routes: ComputerConnectionManager
+    ) throws -> GatewayClient {
+        guard HTTPClient.safeHeader(id), id.count <= 128,
+              HTTPClient.safeHeader(credential.token), !credential.account.id.isEmpty,
+              routes.computerID == id,
+              routes.accountID == credential.account.id,
+              routes.controlOrigin == http.originURL,
+              routes.matchesCredential(credential) else {
+            throw ServiceError.invalidRequest
+        }
+        try routeManagers.register(routes)
+        return GatewayClient(
+            http: http, token: credential.token, userID: credential.account.id, nodeID: id, routeManager: routes
+        )
+    }
+
+    /// Opt-in feat-075 Stage 5 binding for a directory Computer entry.
+    public func forComputer(
+        _ computer: Computer, credential: Credential, routes: ComputerConnectionManager
+    ) throws -> GatewayClient {
+        try forComputer(computer.id, credential: credential, routes: routes)
+    }
+
+    /// Negotiated discovery supporting `relay: false` with `computerRoutes` v1 while preserving strict checks.
+    public func checkServiceNegotiated(
+        policy: ClientNegotiationPolicy = .v1Remote(lanDirect: true, nativeControl: false)
+    ) async throws -> NegotiatedRouteMode {
+        struct Health: Decodable {
+            let auth_enabled: Bool
+            let status: String
+            let service: String
+            let cloud_auth_url: URL
+        }
+        struct DiscoveryCapabilities: Decodable {
+            let relay: Bool
+            let computerRoutes: ComputerRouteCapabilities?
+        }
+        let health: Health = try await http.get("/health")
+        guard health.status == "healthy", health.service == "talos-connections",
+              health.auth_enabled, profile.accepts(health.cloud_auth_url) else {
+            throw RouteError(.malformedDiscovery)
+        }
+        let data: Data
+        do {
+            data = try await http.unauthenticatedCapabilitiesData()
+        } catch let error as ServiceError {
+            switch error {
+            case .unauthorized: throw RouteError(.unauthenticated)
+            case .forbidden: throw RouteError(.accessDenied)
+            case .unavailable: throw RouteError(.leaseUnavailableOrExpired)
+            default: throw RouteError(.malformedDiscovery)
+            }
+        }
+        let caps: DiscoveryCapabilities
+        do {
+            caps = try JSONDecoder().decode(DiscoveryCapabilities.self, from: data)
+        } catch let routeError as RouteError {
+            throw routeError
+        } catch {
+            throw RouteError(.malformedDiscovery)
+        }
+        return try negotiateComputerRoutes(relay: caps.relay, advertised: caps.computerRoutes, policy: policy)
     }
 
     public func checkService() async throws {
@@ -209,6 +278,40 @@ public struct ConnectionClient: ConnectionService {
 }
 
 private struct Acknowledgement: Decodable { let success: Bool }
+
+/// Instance-scoped ownership table for `ComputerConnectionManager`s bound via a `ConnectionClient`.
+/// Avoids any global/static leakage while enforcing shared manager ownership per `(issuer, account, computer)`.
+final class BoundRouteManagers: @unchecked Sendable {
+    private struct Key: Hashable {
+        let issuer: String
+        let accountID: String
+        let computerID: String
+    }
+
+    private let lock = NSLock()
+    private var managers: [Key: ComputerConnectionManager] = [:]
+
+    func register(_ manager: ComputerConnectionManager) throws {
+        let key = Key(issuer: manager.issuer, accountID: manager.accountID, computerID: manager.computerID)
+        try lock.withLock {
+            if let existing = managers[key], existing !== manager {
+                throw ServiceError.invalidRequest
+            }
+            managers[key] = manager
+        }
+    }
+
+    func drain(accountID: String, token: String) -> [ComputerConnectionManager] {
+        lock.withLock {
+            var removed: [ComputerConnectionManager] = []
+            for (key, manager) in managers where key.accountID == accountID && manager.matchesToken(token) {
+                removed.append(manager)
+                managers.removeValue(forKey: key)
+            }
+            return removed
+        }
+    }
+}
 
 private struct User: Decodable {
     let user_id: String

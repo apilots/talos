@@ -49,13 +49,17 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
             val after = if (cursorExpired) null else state.cursor
             http.events(sessionId, after)
                 .catch { error ->
-                    if (error !is TalosException) throw error
+                    val failure = when (error) {
+                        is TalosException -> error
+                        is TalosRouteException -> error.toTalosException()
+                        else -> throw error
+                    }
                     when {
-                        error.cursorExpired && after != null -> {
+                        failure.cursorExpired && after != null -> {
                             cursorExpired = true
                             reload = true
                         }
-                        error.reason != NETWORK && error.reason != UNAVAILABLE -> throw error
+                        failure.reason != NETWORK && failure.reason != UNAVAILABLE -> throw error
                     }
                 }
                 .takeWhile { frame ->

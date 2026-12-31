@@ -58,14 +58,25 @@ impl Stream {
     }
 }
 
+// Cap queued file payload independently of frame count. Dropping a
+// queued message releases its budget even when the writer disconnects.
+const FILE_QUEUE_BYTES: usize = 4 * talos_app_protocol::relay::RELAY_CHUNK_BYTES;
+struct Queued {
+    frame: HostToRelay,
+    _budget: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
 #[derive(Clone)]
 pub(super) struct Outbox {
-    senders: [mpsc::Sender<HostToRelay>; 4],
+    senders: [mpsc::Sender<Queued>; 4],
+    file_budget: Arc<tokio::sync::Semaphore>,
+    pub(super) flight: Arc<super::flight::Flight>,
     cancel: CancellationToken,
 }
 pub struct Receivers {
+    deferred: Option<HostToRelay>,
     position: usize,
-    lanes: [mpsc::Receiver<HostToRelay>; 4],
+    lanes: [mpsc::Receiver<Queued>; 4],
 }
 impl Outbox {
     pub(super) fn new(cancel: CancellationToken) -> (Self, Receivers) {
@@ -76,9 +87,12 @@ impl Outbox {
         (
             Self {
                 senders: [c, i, f, m],
+                flight: Arc::default(),
+                file_budget: Arc::new(tokio::sync::Semaphore::new(FILE_QUEUE_BYTES)),
                 cancel,
             },
             Receivers {
+                deferred: None,
                 position: 0,
                 lanes: [cr, ir, fr, mr],
             },
@@ -86,29 +100,97 @@ impl Outbox {
     }
     pub(super) async fn send(&self, lane: RelayLane, frame: HostToRelay) -> TalosResult<()> {
         frame.validate()?;
-        tokio::select! {_=self.cancel.cancelled()=>Err(unavailable()),r=self.senders[lane.index()].send(frame)=>r.map_err(|_|unavailable())}
+        let sender = &self.senders[lane.index()];
+        let budget = if let (RelayLane::File, HostToRelay::Data { data, .. }) = (lane, &frame) {
+            tokio::select! {
+                _ = self.cancel.cancelled() => return Err(unavailable()),
+                _ = sender.closed() => return Err(unavailable()),
+                permit = self.file_budget.clone().acquire_many_owned(data.len() as u32) =>
+                    Some(permit.map_err(|_| unavailable())?),
+            }
+        } else {
+            None
+        };
+        let flight = if let Some(size) = super::flight::charge(&frame) {
+            tokio::select! {
+                _ = self.cancel.cancelled() => return Err(unavailable()),
+                _ = sender.closed() => return Err(unavailable()),
+                permit = self.flight.reserve(size) => permit,
+            }
+        } else {
+            None
+        };
+        let queued = Queued {
+            frame,
+            _budget: budget,
+        };
+        tokio::select! {
+            _ = self.cancel.cancelled() => Err(unavailable()),
+            result = sender.send(queued) => {
+                result.map_err(|_| unavailable())?;
+                // Only a published frame's credit transfers to the writer.
+                if let Some(permit) = flight {
+                    permit.forget();
+                }
+                Ok(())
+            }
+        }
     }
     pub(super) fn control(&self, frame: HostToRelay) -> TalosResult<()> {
         frame.validate()?;
-        self.senders[0].try_send(frame).map_err(|_| {
-            self.cancel.cancel();
-            unavailable()
-        })
+        self.senders[0]
+            .try_send(Queued {
+                frame,
+                _budget: None,
+            })
+            .map_err(|_| {
+                self.cancel.cancel();
+                unavailable()
+            })
     }
 }
 impl Receivers {
-    pub async fn recv(&mut self) -> Option<HostToRelay> {
-        if let Ok(frame) = self.lanes[0].try_recv() {
+    /// Take an already queued frame without waiting for a new one.
+    pub fn try_recv(&mut self) -> Option<HostToRelay> {
+        if let Ok(Queued { frame, .. }) = self.lanes[0].try_recv() {
+            return Some(frame);
+        }
+        if let Some(frame) = self.deferred.take() {
             return Some(frame);
         }
         for _ in 0..3 {
             self.position = (self.position % 3) + 1;
-            if let Ok(frame) = self.lanes[self.position].try_recv() {
-                return Some(frame);
+            if let Ok(Queued { frame, .. }) = self.lanes[self.position].try_recv() {
+                return Some(self.order_data(frame));
             }
         }
+        None
+    }
+
+    pub async fn recv(&mut self) -> Option<HostToRelay> {
+        if let Some(frame) = self.try_recv() {
+            return Some(frame);
+        }
         let [control, interactive, file, media] = &mut self.lanes;
-        tokio::select! {biased; x=control.recv()=>x,x=interactive.recv()=>x,x=file.recv()=>x,x=media.recv()=>x}
+        let frame = tokio::select! {
+            biased;
+            x = control.recv() => return x.map(|queued| queued.frame),
+            x = interactive.recv() => x?,
+            x = file.recv() => x?,
+            x = media.recv() => x?,
+        };
+        Some(self.order_data(frame.frame))
+    }
+
+    // A producer can publish a head and its body between the control poll and
+    // the data poll. After receiving data, the earlier head is observable.
+    // Hold at most one frame while draining control in order, including cancel.
+    pub(super) fn order_data(&mut self, frame: HostToRelay) -> HostToRelay {
+        if let Ok(Queued { frame: control, .. }) = self.lanes[0].try_recv() {
+            self.deferred = Some(frame);
+            return control;
+        }
+        frame
     }
 }
 

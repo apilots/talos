@@ -65,7 +65,18 @@ export class DesktopAppServerController {
   private closed = false;
   private versionBlock?: Error;
   private subscriptionEpoch = 0;
-  private subscriptionAccount?: { token: string; userId: string };
+  private accountLifetime = new AbortController();
+  private verifiedAccount?: { token: string; userId: string; signal: AbortSignal };
+
+  /** Only a verified user/current response can grant access to the main-process signer. */
+  get routeAccount() { return this.verifiedAccount; }
+  private get subscriptionAccount() { return this.verifiedAccount; }
+  private set subscriptionAccount(next: { token: string; userId: string } | undefined) {
+    if (next && this.verifiedAccount?.token === next.token && this.verifiedAccount.userId === next.userId) return;
+    this.accountLifetime.abort();
+    this.accountLifetime = new AbortController();
+    this.verifiedAccount = next && { ...next, signal: this.accountLifetime.signal };
+  }
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
   private readonly subscriptions = new Set<SubscriptionReplayState>();
 

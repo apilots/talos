@@ -9,6 +9,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 import type { DesktopUpdate, UpdateSettings } from "../../shared/desktop-updates";
 
 const bridge: TalosDesktopBridge = {
+  routeDevice: async importHosts => unwrapTalosApiResponse<string | null>(await ipcRenderer.invoke(TALOS_IPC.routeDevice, importHosts)),
   updates: {
     settings: async channel => unwrapTalosApiResponse<UpdateSettings | null>(
       await ipcRenderer.invoke(TALOS_IPC.updateSettings, channel)),
@@ -99,4 +100,8 @@ const bridge: TalosDesktopBridge = {
   },
 };
 
+const networkChanged = () => { void ipcRenderer.invoke(TALOS_IPC.routeNetworkChanged).catch(() => undefined); };
+globalThis.addEventListener?.("online", networkChanged);
+globalThis.addEventListener?.("offline", networkChanged);
+(globalThis.navigator as Navigator & { connection?: EventTarget })?.connection?.addEventListener("change", networkChanged);
 contextBridge.exposeInMainWorld("talos", bridge);

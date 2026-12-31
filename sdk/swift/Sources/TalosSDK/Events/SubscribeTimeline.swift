@@ -13,8 +13,14 @@ extension GatewayClient {
         if let closeWhenIdle { query.append(URLQueryItem(name: "close_when_idle", value: String(closeWhenIdle))) }
         if let closeOnTerminal { query.append(URLQueryItem(name: "close_on_terminal", value: String(closeOnTerminal))) }
 
-        return TimelineSubscription(id: UUID().uuidString, sessionID: sessionID) { [query] sink in
-            for try await frame in http.events(path, query: query) {
+        return TimelineSubscription(id: UUID().uuidString, sessionID: sessionID) { [query, routeManager, http] sink in
+            let frames: AsyncThrowingStream<ServerEvent, Error>
+            if let routeManager {
+                frames = try await routeManager.subscribeEvents(sessionID: sessionID, query: query)
+            } else {
+                frames = http.events(path, query: query)
+            }
+            for try await frame in frames {
                 try Task.checkCancellation()
                 if frame.data == "[DONE]" { return }
                 guard let method = frame.event else { throw ServiceError.invalidResponse }

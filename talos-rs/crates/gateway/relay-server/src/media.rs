@@ -9,10 +9,9 @@ use std::{
 };
 use talos_app_protocol::relay::{
     RelayLane, RelayMediaKind, RelayMediaOpen, RelayRequestIdentity, RelayToHost,
-    RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS, RELAY_WINDOW_FRAMES,
+    RELAY_CHUNK_BYTES, RELAY_WINDOW_FRAMES,
 };
-use talos_auth::Actor;
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::TalosResult;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -24,48 +23,15 @@ pub struct RelayMediaStream {
 }
 
 impl RelayServer {
-    /// Open a bidirectional Remote Desktop Media stream over `RelayLane::Media`.
-    pub async fn open_media(
+    pub(super) async fn send_media(
         &self,
-        actor: &Actor,
-        computer_id: &str,
+        connection: Arc<Connection>,
+        principal: crate::RelayLeasePrincipal,
+        (identity, context): (RelayRequestIdentity, axum::http::Extensions),
         media_stream_id: String,
         ticket: String,
         kind: RelayMediaKind,
     ) -> TalosResult<RelayMediaStream> {
-        self.inner
-            .authority
-            .authorize_target(actor, computer_id)
-            .await?;
-        let connection = self
-            .inner
-            .connections
-            .read()
-            .await
-            .get(computer_id)
-            .cloned()
-            .ok_or_else(state::unavailable)?;
-        if connection.cancel.is_cancelled() {
-            return Err(state::unavailable());
-        }
-        let principal = self
-            .inner
-            .authority
-            .authenticate_lease(&connection.auth)
-            .await?;
-        if principal.node_id != computer_id
-            || principal.cancellation.is_cancelled()
-            || *principal.deadline.borrow() <= tokio::time::Instant::now()
-        {
-            return Err(state::unavailable());
-        }
-        if principal.owner_user_id != actor.user_id {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Personal product relay is restricted to its account owner.",
-            ));
-        }
-
         let id = self
             .inner
             .next_stream
@@ -74,12 +40,9 @@ impl RelayServer {
             })
             .map_err(|_| state::unavailable())?;
 
-        let mut identity = actor.clone();
-        identity.access_token = None;
-        identity.auth_disabled = false;
         let open = RelayMediaOpen {
             stream_id: id,
-            identity: RelayRequestIdentity(identity),
+            identity,
             media_stream_id,
             ticket,
             kind,
@@ -87,35 +50,12 @@ impl RelayServer {
         open.validate()?;
 
         let (pending, ready, mut receiver) = Stream::new_media();
-        {
-            let mut streams = connection.streams.lock().await;
-            if connection.cancel.is_cancelled() {
-                return Err(state::unavailable());
-            }
-            if streams.len() >= RELAY_MAX_STREAMS {
-                return Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Personal computer product request limit is reached.",
-                ));
-            }
-            streams.insert(id, pending.clone());
-        }
-        let guard = StreamGuard {
-            stream: pending.clone(),
-        };
-        let cleanup = connection.clone();
-        let finished = pending.clone();
-        tokio::spawn(async move {
-            finished.cancel.cancelled().await;
-            cleanup.streams.lock().await.remove(&id);
-            let _ = cleanup
-                .outgoing
-                .control(RelayToHost::Cancel { stream_id: id });
-        });
-
+        let guard = connection.admit(id, pending.clone(), &principal).await?;
         connection
             .outgoing
-            .send(RelayLane::Control, RelayToHost::MediaOpen { open })
+            .send_head(RelayToHost::MediaOpen { open }, || {
+                self.validate_dispatch(&connection, &principal, &context)
+            })
             .await?;
 
         tokio::select! {

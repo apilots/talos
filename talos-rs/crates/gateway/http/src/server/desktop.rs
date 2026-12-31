@@ -1,5 +1,16 @@
 //! Same-origin viewer endpoint. Browser credentials appear only in the first message.
+use super::remote_auth::RemoteRequestProof;
+use super::remote_ingress::RestrictedIngressState;
 use super::request_scope::ProductJson;
+use tokio_util::sync::CancellationToken;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RemoteTicket {
+    ticket: String,
+    route_session: String,
+    device_proof: String,
+}
 use super::{
     access::{delegated_actor, shared_actor},
     auth::RelayDelegatedAuth,
@@ -75,48 +86,127 @@ pub(super) async fn stream(
     State(state): State<Arc<HttpApiState>>,
     Query(query): Query<ViewerQuery>,
     headers: HeaderMap,
+    uri: axum::http::Uri,
+    remote: Option<axum::Extension<Arc<RestrictedIngressState>>>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
-    if !same_origin(&headers) {
-        return Err(StatusCode::FORBIDDEN);
+    let slot = if let Some(remote) = &remote {
+        if !query
+            .stream_id
+            .as_deref()
+            .is_some_and(|id| !id.is_empty() && id.len() <= 128)
+            || uri
+                .query()
+                .is_none_or(|q| !q.starts_with("streamId=") || q.contains('&'))
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        Some(
+            remote
+                .desktop_slots
+                .clone()
+                .try_acquire_owned()
+                .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?,
+        )
+    } else {
+        if !same_origin(&headers) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        None
+    };
+    Ok(ws
+        .max_message_size(64 * 1024)
+        .max_frame_size(64 * 1024)
+        .write_buffer_size(32 * 1024)
+        .max_write_buffer_size(128 * 1024)
+        .on_upgrade(move |mut socket| async move {
+            let _slot = slot;
+            if let Err(error) = view(&state, remote.as_deref(), uri, query, &mut socket).await {
+                talos_logging::report_error(&error);
+            }
+            // A stalled close handshake must not keep a media lease alive.
+            let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
+        }))
+}
+
+async fn view(
+    state: &HttpApiState,
+    remote: Option<&Arc<RestrictedIngressState>>,
+    uri: axum::http::Uri,
+    query: ViewerQuery,
+    socket: &mut axum::extract::ws::WebSocket,
+) -> TalosResult<()> {
+    let message = tokio::time::timeout(Duration::from_secs(5), socket.recv())
+        .await
+        .map_err(|_| denied())?
+        .ok_or_else(denied)?
+        .map_err(|_| denied())?;
+    let Message::Text(text) = message else {
+        return Err(denied());
+    };
+    if text.len() > 8192 {
+        return Err(denied());
     }
-    Ok(ws.max_message_size(64*1024).max_frame_size(64*1024).write_buffer_size(32*1024).max_write_buffer_size(128*1024)
-        .on_upgrade(move |mut socket|async move {
-            let result=async {
-                let message=tokio::time::timeout(Duration::from_secs(5),socket.recv()).await.map_err(|_|denied())?
-                    .ok_or_else(denied)?.map_err(|_|denied())?;
-                let Message::Text(text)=message else {return Err(denied());};
-                if text.len()>8192 {return Err(denied());}
-                let ticket:Ticket=serde_json::from_str(&text).map_err(|_|denied())?;
-                let identity=stream_identity(&state,ticket.access_token.as_deref())?;
-                let mut media=state.gateway.consume_desktop_ticket(&shared_actor(&identity),ticket.ticket,query.stream_id.as_deref()).await?;
-                loop {
-                    tokio::select! {
-                        _=media.stopped.cancelled()=>break,
-                        incoming=socket.recv()=>{
-                            let Some(incoming)=incoming else {break;};
-                            match incoming.map_err(|_|denied())? {
-                                Message::Binary(bytes) if !bytes.is_empty() && bytes.len()<=64*1024=>{
-                                    tokio::time::timeout(Duration::from_secs(2),media.outgoing.send(bytes)).await.map_err(|_|denied())?.map_err(|_|denied())?;
-                                },
-                                Message::Close(_)=>break,
-                                Message::Ping(_) | Message::Pong(_)=>{},
-                                _=>return Err(denied()),
-                            }
-                        },
-                        outgoing=media.incoming.recv()=>{
-                            let Some(outgoing)=outgoing else {break;};
-                            tokio::time::timeout(Duration::from_secs(2),socket.send(Message::Binary(outgoing?))).await.map_err(|_|denied())?.map_err(|_|denied())?;
+    let (actor, ticket, cancel) = if let Some(remote) = remote {
+        let message: RemoteTicket = serde_json::from_str(&text).map_err(|_| denied())?;
+        let proof = RemoteRequestProof {
+            session_token: message.route_session,
+            device_proof: message.device_proof,
+        };
+        let target = uri.path_and_query().ok_or_else(denied)?.as_str();
+        let binding =
+            talos_types::computer_request_binding("GET", target, message.ticket.as_bytes(), "", "");
+        let auth = remote
+            .authorize(&binding, proof, super::remote_product::scope())
+            .await?;
+        let actor = delegated_actor(
+            &auth.principal.to_request_identity(),
+            Some(&RelayDelegatedAuth),
+        );
+        (actor, message.ticket, auth.cancellation)
+    } else {
+        let ticket: Ticket = serde_json::from_str(&text).map_err(|_| denied())?;
+        let identity = stream_identity(state, ticket.access_token.as_deref())?;
+        (
+            shared_actor(&identity),
+            ticket.ticket,
+            CancellationToken::new(),
+        )
+    };
+    let session = async {
+        let mut media = state
+            .gateway
+            .consume_desktop_ticket(&actor, ticket, query.stream_id.as_deref())
+            .await?;
+        loop {
+            tokio::select! {
+                _ = media.stopped.cancelled() => break,
+                incoming = socket.recv() => {
+                    let Some(incoming) = incoming else { break };
+                    match incoming.map_err(|_| denied())? {
+                        Message::Binary(bytes) if !bytes.is_empty() && bytes.len() <= 64 * 1024 => {
+                            tokio::time::timeout(Duration::from_secs(2), media.outgoing.send(bytes))
+                                .await.map_err(|_| denied())?.map_err(|_| denied())?;
                         }
+                        Message::Close(_) => break,
+                        Message::Ping(_) | Message::Pong(_) => {}
+                        _ => return Err(denied()),
                     }
                 }
-                Ok::<_,TalosError>(())
-            }.await;
-            if let Err(error)=result {talos_logging::report_error(&error);}
-            // A stalled peer can also block the close handshake. Bound that
-            // final flush so dropping the socket actually releases its lease.
-            let _=tokio::time::timeout(Duration::from_millis(250),socket.close()).await;
-        }))
+                outgoing = media.incoming.recv() => {
+                    let Some(outgoing) = outgoing else { break };
+                    tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Binary(outgoing?)))
+                        .await.map_err(|_| denied())?.map_err(|_| denied())?;
+                }
+            }
+        }
+        Ok(())
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(denied()),
+        outcome = session => outcome,
+    }
 }
 /// Stream admission consumes the same verified local identity as other data APIs.
 pub(super) fn stream_identity(

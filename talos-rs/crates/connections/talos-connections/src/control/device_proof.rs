@@ -1,0 +1,375 @@
+//! Device possession and replay protection at the Connections HTTP boundary.
+//! The Relay sees only the authorized request, never the signature or Cloud token.
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{header, Request};
+use axum::response::Response;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use futures_util::StreamExt;
+use ring::signature::{UnparsedPublicKey, ED25519};
+use sha2::{Digest, Sha256};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::{computer_request_binding, native_request_transcript};
+use tokio::sync::Semaphore;
+use uuid::Uuid;
+
+use crate::control::CurrentProofRef;
+use crate::http::{actor_from_identity, ConnectionsServer};
+use crate::http_routes::{
+    single_header_value, RouteControl, HEADER_DEVICE_KEY_ID, HEADER_NEGOTIATED_NATIVE_FALLBACK,
+};
+use talos_auth::Actor;
+
+const PROOF: &str = "x-talos-device-proof";
+const TTL: i64 = 30;
+const SKEW: i64 = 5;
+const MAX_NONCES: usize = 1_000_000;
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
+fn denied() -> TalosError {
+    TalosError::new(
+        ErrorCode::PermissionDenied,
+        "Invalid or expired device proof.",
+    )
+}
+
+#[derive(Default)]
+struct Nonces {
+    live: HashSet<Uuid>,
+    expiry: VecDeque<(i64, Uuid)>,
+}
+
+impl Nonces {
+    fn consume(&mut self, nonce: Uuid, now: i64) -> TalosResult<()> {
+        while self.expiry.front().is_some_and(|(until, _)| *until < now) {
+            if let Some((_, id)) = self.expiry.pop_front() {
+                self.live.remove(&id);
+            }
+        }
+        if self.live.len() >= MAX_NONCES || !self.live.insert(nonce) {
+            return Err(denied());
+        }
+        self.expiry.push_back((now + TTL + SKEW, nonce));
+        Ok(())
+    }
+}
+
+pub(crate) struct DeviceProofs {
+    nonces: Mutex<Nonces>,
+    bytes: Semaphore,
+}
+
+impl Default for DeviceProofs {
+    fn default() -> Self {
+        Self {
+            nonces: Mutex::default(),
+            bytes: Semaphore::new(2 * MAX_BODY),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Admission {
+    control: Arc<RouteControl>,
+    account: String,
+    key: String,
+    generation: u64,
+    epoch: String,
+    deployment: u64,
+    proof: CurrentProofRef,
+}
+
+/// A new proof, approval generation or authority epoch invalidates old grants.
+/// The route and short-lived session deliberately do not partition resources.
+pub(super) struct ResourceAuthority<'a> {
+    pub epoch: &'a str,
+    pub deployment: u64,
+    pub computer: &'a str,
+    pub incarnation: &'a str,
+}
+
+pub(super) fn access_scope(
+    issuer: &str,
+    account: &str,
+    key: &str,
+    generation: u64,
+    proof: &CurrentProofRef,
+    target: ResourceAuthority<'_>,
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"talos-resource-scope-v1");
+    hash.update(generation.to_be_bytes());
+    hash.update(target.deployment.to_be_bytes());
+    for field in [
+        issuer,
+        account,
+        key,
+        proof.fingerprint(),
+        target.epoch,
+        target.computer,
+        target.incarnation,
+    ] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    hash.finalize().into()
+}
+
+impl Admission {
+    pub(crate) fn valid(&self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        self.deployment == self.control.deployment_revision()
+            && self.epoch == self.control.authority_epoch()
+            && self.proof.verify_current(now, &self.account).is_ok()
+            && !self.control.is_proof_revoked(self.proof.fingerprint())
+            && self
+                .control
+                .authority()
+                .verify_device_approved(self.control.issuer(), &self.account, &self.key)
+                .is_ok_and(|generation| generation == self.generation)
+    }
+
+    pub(crate) async fn revoked(&self) {
+        // Subscribe before checking so replacement cannot race an idle stream.
+        let Some(mut changes) = self.control.authority().device_changes(
+            self.control.issuer(),
+            &self.account,
+            &self.key,
+        ) else {
+            return;
+        };
+        while self.valid() {
+            tokio::select! {
+                changed=changes.changed() => if changed.is_err() {return;},
+                // The account token can expire without a control-plane event.
+                ()=tokio::time::sleep(Duration::from_secs(1)) => {}
+            }
+        }
+    }
+
+    pub(crate) fn lifetime(&self) -> talos_relay_server::RelayStreamLifetime {
+        let guard = self.clone();
+        talos_relay_server::RelayStreamLifetime(Arc::new(move || {
+            let guard = guard.clone();
+            Box::pin(async move { guard.revoked().await })
+        }))
+    }
+
+    pub(crate) fn guard(self, response: Response) -> Response {
+        let (parts, body) = response.into_parts();
+        let stream = body
+            .into_data_stream()
+            .take_until(async move { self.revoked().await });
+        Response::from_parts(parts, Body::from_stream(stream))
+    }
+}
+
+impl RouteControl {
+    pub(crate) async fn admit_signed_request(
+        self: &Arc<Self>,
+        server: &ConnectionsServer,
+        computer: &str,
+        request: &mut Request<Body>,
+    ) -> TalosResult<(Actor, Admission)> {
+        let control = Arc::clone(self);
+        let headers = request.headers();
+        let identity = server.authenticate_identity(headers).await?;
+        if !matches!(
+            single_header_value(headers, HEADER_NEGOTIATED_NATIVE_FALLBACK)?,
+            Some("native" | "lan-miss")
+        ) || headers.contains_key("x-talos-route-session")
+            || headers.contains_key("x-talos-route-operation")
+            || headers.contains_key(header::CONTENT_ENCODING)
+        {
+            return Err(denied());
+        }
+        let key = single_header_value(headers, HEADER_DEVICE_KEY_ID)?
+            .ok_or_else(denied)?
+            .to_owned();
+        let generation = control
+            .authority()
+            .verify_device_approved(control.issuer(), &identity.user_id, &key)
+            .map_err(|_| denied())?;
+        let (proof, _) = control.verify_live_proof(server, headers, &identity)?;
+        let admission = Admission {
+            epoch: control.authority_epoch(),
+            deployment: control.deployment_revision(),
+            control,
+            account: identity.user_id.clone(),
+            key,
+            generation,
+            proof,
+        };
+        let actor = actor_from_identity(identity);
+        // ConnectionsRelayAuthority checks the target against the attached lease before dispatch.
+        let proof = single_header_value(headers, PROOF)?
+            .filter(|p| p.len() <= 256)
+            .ok_or_else(denied)?
+            .to_owned();
+        let length = single_header_value(headers, "content-length")?
+            .map(|n| n.parse::<usize>().map_err(|_| denied()))
+            .transpose()?;
+        let limit = if matches!(request.method().as_str(), "GET" | "HEAD") {
+            0
+        } else {
+            length.unwrap_or(MAX_BODY)
+        };
+        if limit > MAX_BODY {
+            return Err(denied());
+        }
+        let _permit = self
+            .device_proofs
+            .bytes
+            .try_acquire_many(limit as u32)
+            .map_err(|_| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Native request buffer is full.",
+                )
+            })?;
+        let body = tokio::time::timeout(
+            Duration::from_secs(30),
+            to_bytes(std::mem::take(request.body_mut()), limit),
+        )
+        .await
+        .map_err(|_| denied())?
+        .map_err(|_| denied())?;
+        if length.is_some_and(|n| n != body.len()) {
+            return Err(denied());
+        }
+        let binding = computer_request_binding(
+            request.method().as_str(),
+            request.uri().path_and_query().ok_or_else(denied)?.as_str(),
+            &body,
+            single_header_value(request.headers(), "content-type")?.unwrap_or_default(),
+            single_header_value(request.headers(), "range")?.unwrap_or_default(),
+        );
+        self.device_proofs
+            .verify(computer, &admission.key, &proof, &binding)?;
+        if !admission.valid() {
+            return Err(denied());
+        }
+        for header in [
+            PROOF,
+            HEADER_NEGOTIATED_NATIVE_FALLBACK,
+            HEADER_DEVICE_KEY_ID,
+        ] {
+            request.headers_mut().remove(header);
+        }
+        request.headers_mut().remove("idempotency-key");
+        *request.body_mut() = Body::from(body);
+        let host = self.host_state_snapshot(computer);
+        let target = ResourceAuthority {
+            epoch: &admission.epoch,
+            deployment: admission.deployment,
+            computer,
+            incarnation: host.as_ref().map_or("", |h| h.host_incarnation.as_str()),
+        };
+        let scope = access_scope(
+            self.issuer(),
+            &admission.account,
+            &admission.key,
+            admission.generation,
+            &admission.proof,
+            target,
+        );
+        request
+            .extensions_mut()
+            .insert(talos_app_protocol::relay::AccessScope(scope));
+        Ok((actor, admission))
+    }
+}
+
+impl DeviceProofs {
+    fn verify(&self, computer: &str, key: &str, proof: &str, binding: &str) -> TalosResult<()> {
+        if proof.len() > 256 {
+            return Err(denied());
+        }
+        let mut fields = proof.split('.');
+        let (Some("v2"), Some(public), Some(issued), Some(nonce), Some(signature), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            return Err(denied());
+        };
+        let issued = issued.parse::<i64>().map_err(|_| denied())?;
+        let nonce = Uuid::parse_str(nonce).map_err(|_| denied())?;
+        let public = URL_SAFE_NO_PAD.decode(public).map_err(|_| denied())?;
+        let signature = URL_SAFE_NO_PAD.decode(signature).map_err(|_| denied())?;
+        if public.len() != 32
+            || key
+                != format!(
+                    "ed25519:{}",
+                    URL_SAFE_NO_PAD.encode(&Sha256::digest(&public)[..16])
+                )
+        {
+            return Err(denied());
+        }
+
+        let now = chrono::Utc::now().timestamp();
+        if !(now - TTL..=now + SKEW).contains(&issued) {
+            return Err(denied());
+        }
+        let transcript =
+            native_request_transcript(computer, key, issued, &nonce.to_string(), binding);
+        UnparsedPublicKey::new(&ED25519, public)
+            .verify(transcript.as_bytes(), &signature)
+            .map_err(|_| denied())?;
+        self.nonces
+            .lock()
+            .map_err(|_| denied())?
+            .consume(nonce, now)?;
+
+        Ok(())
+    }
+}
+
+impl Admission {
+    pub(crate) fn verify_exchange(
+        &self,
+        computer: &str,
+        uri: &str,
+        ticket: &str,
+        proof: &str,
+    ) -> TalosResult<()> {
+        let binding = computer_request_binding("GET", uri, ticket.as_bytes(), "", "");
+        self.control
+            .device_proofs
+            .verify(computer, &self.key, proof, &binding)?;
+        if !self.valid() {
+            return Err(denied());
+        }
+        Ok(())
+    }
+}
+
+impl RouteControl {
+    pub(crate) fn verify_demand_proof(
+        &self,
+        computer: &str,
+        key: &str,
+        headers: &axum::http::HeaderMap,
+        uri: &axum::http::Uri,
+        body: Option<&[u8]>,
+    ) -> TalosResult<()> {
+        if headers.contains_key(header::CONTENT_ENCODING) || headers.contains_key(header::RANGE) {
+            return Err(denied());
+        }
+        let proof = single_header_value(headers, PROOF)?.ok_or_else(denied)?;
+        let binding = computer_request_binding(
+            if body.is_some() { "POST" } else { "DELETE" },
+            uri.path_and_query().ok_or_else(denied)?.as_str(),
+            body.unwrap_or_default(),
+            single_header_value(headers, "content-type")?.unwrap_or_default(),
+            "",
+        );
+        self.device_proofs.verify(computer, key, proof, &binding)
+    }
+}

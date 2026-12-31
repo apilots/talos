@@ -75,6 +75,8 @@ internal class Transport(
     private val credential: Credential? = null,
     val nodeId: String? = null,
     private val subscriptions: MutableMap<Job, Credential> = mutableMapOf(),
+    val routes: ComputerConnectionManager? = null,
+    private val owner: Connections? = null,
 ) {
     val api by lazy { GatewayHttpExecutor(this) }
     val userId get() = credential?.userId ?: fail(INVALID_REQUEST)
@@ -82,9 +84,11 @@ internal class Transport(
     fun anonymous() = if (credential == null) this else Transport(origin, client)
     fun account() = if (nodeId == null) this else scoped(credential ?: fail(INVALID_REQUEST))
     val host get() = origin.host
-    suspend fun availableComputers() = Connections(origin).computers(credential ?: fail(INVALID_REQUEST))
-    suspend fun checkConnections() = Connections(origin).checkService()
-    fun forComputer(id: String) = scoped(credential ?: fail(INVALID_REQUEST), id)
+    suspend fun availableComputers() = (owner ?: Connections(origin)).computers(credential ?: fail(INVALID_REQUEST))
+    suspend fun checkConnections() = (owner ?: Connections(origin)).checkService()
+    fun forComputer(id: String) = (owner ?: Connections(origin)).gateway(credential ?: fail(INVALID_REQUEST), id)
+    fun routed(manager: ComputerConnectionManager?) =
+        Transport(origin, client, credential, nodeId, subscriptions, manager, owner)
 
     suspend fun put(path: String, query: Map<String, String?>, body: JsonObject): JsonObject =
         unwrap(request(path, query, method = "PUT", body = body).single().data)
@@ -92,17 +96,56 @@ internal class Transport(
     fun scoped(account: Credential, computer: String? = null): Transport {
         if (account.userId.isBlank() || !account.token.headerSafe()) fail(INVALID_REQUEST)
         if (computer != null && (!computer.headerSafe() || computer.length > 128)) fail(INVALID_REQUEST)
-        return Transport(origin, client, account, computer, subscriptions)
+        return Transport(origin, client, account, computer, subscriptions, owner = owner)
     }
 
     fun segment(value: String): String =
         origin.newBuilder().addPathSegment(value).build().encodedPathSegments.last()
 
-    suspend fun get(path: String, query: Map<String, String?> = emptyMap(), tags: List<String> = emptyList()): JsonObject =
-        request(path, query, tags = tags).single().let { unwrap(it.data, path == GatewayPaths.DISCOVERY_HEALTH) }
+    suspend fun get(path: String, query: Map<String, String?> = emptyMap(), tags: List<String> = emptyList(),
+                    extraHeaders: Map<String, String> = emptyMap()): JsonObject =
+        request(path, query, tags = tags, extraHeaders = extraHeaders).single().let { unwrap(it.data, path == GatewayPaths.DISCOVERY_HEALTH) }
 
-    suspend fun post(path: String, body: JsonObject? = null, key: String? = null): JsonObject =
-        unwrap(request(path, method = "POST", body = body, key = key).single().data)
+    suspend fun post(path: String, body: JsonObject? = null, key: String? = null,
+                     extraHeaders: Map<String, String> = emptyMap()): JsonObject =
+        unwrap(request(path, method = "POST", body = body, key = key, extraHeaders = extraHeaders).single().data)
+
+    /**
+     * Grant issuance POST that detects typed HTTP 503 pre-dispatch drain conflict
+     * (`x-talos-route-draining: 1`) on Cloudflare Tunnel grants only.
+     * Fails closed on auth errors, ordinary 503s, and all other failures.
+     */
+    suspend fun postGrant(path: String, body: JsonObject, detectRouteDraining: Boolean): JsonObject =
+        unwrap(
+            request(
+                path = path,
+                method = "POST",
+                body = body,
+                detectRouteDraining = detectRouteDraining,
+            ).single().data,
+        )
+
+    suspend fun demand(
+        path: String,
+        body: JsonObject?,
+        deviceKeyId: String,
+        sign: suspend (String) -> String,
+    ): JsonObject {
+        val account = credential ?: fail(UNAUTHORIZED)
+        if (nodeId != null || !deviceKeyId.headerSafe()) fail(INVALID_REQUEST)
+        val builder = Request.Builder().url(origin.route(path, emptyMap()).build())
+            .header("Authorization", "Bearer ${account.token}")
+            .header("Accept", "application/json")
+        if (body == null) {
+            builder.header("x-talos-device-key", deviceKeyId).delete(Mutation(ByteArray(0).toRequestBody()))
+        } else {
+            builder.post(Mutation(body.toString().encodeToByteArray().toRequestBody("application/json".toMediaType())))
+        }
+        val proof = sign(builder.build().computerBinding())
+        if (!proof.headerSafe()) throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
+        val signed = builder.header("x-talos-device-proof", proof).build()
+        return unwrap(exchange(signed, stream = false, range = null, detectRouteDraining = false).single().data)
+    }
 
     suspend fun execute(
         method: String,
@@ -118,7 +161,7 @@ internal class Transport(
         // The original filename belongs in JSON only. Never interpolate it into part headers.
         val form = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("metadata", null, json.toRequestBody("application/json".toMediaType()))
-            .addFormDataPart("file", "file", bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .addFormDataPart("file", "file", bytes.copyOf().toRequestBody("application/octet-stream".toMediaType()))
             .build()
         return unwrap(request(path, method = "POST", form = form).single().data)
     }
@@ -137,6 +180,7 @@ internal class Transport(
 
     fun cancelSubscriptions() {
         val account = credential ?: fail(INVALID_REQUEST)
+        owner?.invalidateAccount(account)
         val jobs = synchronized(subscriptions) {
             subscriptions.filterValues { it.userId == account.userId && it.token == account.token }.keys
         }
@@ -144,12 +188,18 @@ internal class Transport(
     }
 
     fun events(sessionId: String, after: String?, turnId: String? = null, closeWhenIdle: Boolean? = null,
-               closeOnTerminal: Boolean? = null, limit: Int? = null): Flow<Frame> =
-        request(GatewayPaths.STREAM_SESSION_EVENTS.replace("{sessionId}", segment(sessionId)), mapOf(
+               closeOnTerminal: Boolean? = null, limit: Int? = null): Flow<Frame> {
+        val path = GatewayPaths.STREAM_SESSION_EVENTS.replace("{sessionId}", segment(sessionId))
+        val query = mapOf(
             "after_event_id" to after, "turn_id" to turnId,
             "close_when_idle" to closeWhenIdle?.toString(), "close_on_terminal" to closeOnTerminal?.toString(),
             "limit" to limit?.toString(),
-        ), stream = true)
+        )
+        return routes?.executePilotEvents(sessionId, path, query) ?: request(path, query, stream = true)
+    }
+
+    fun nativeEvents(path: String, query: Map<String, String?>, headers: Map<String, String>) =
+        request(path, query, stream = true, extraHeaders = headers)
 
     fun requireDesktopOrigin() = origin.requireGatewayOrigin()
 
@@ -178,16 +228,28 @@ internal class Transport(
         return request(path, range = range, accept = "*/*").single().bytes ?: fail()
     }
 
-    fun desktop(grant: JsonObject, outgoing: Flow<ByteArray>): Flow<ByteArray> {
+    fun desktop(grant: JsonObject, outgoing: Flow<ByteArray>): Flow<ByteArray> = channelFlow {
         val url = origin.newBuilder().addPathSegments(GatewayPaths.STREAM_DESKTOP)
             .addQueryParameter("streamId", grant.required("streamId")).build()
         val site = origin.newBuilder().encodedPath("/").build().toString().removeSuffix("/")
         val request = Request.Builder().url(url).header("Origin", site).build()
+        val ticket = grant.required("ticket")
+        val product = routes?.prepareProduct(request, client, coroutineContext.job, ticket)
+        val signed = product?.request ?: request
+        val session = signed.header("x-talos-route-session")
         val admission = buildJsonObject {
-            put("ticket", grant.required("ticket"))
-            put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
+            put("ticket", ticket)
+            if (session == null) {
+                put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
+                signed.header("x-talos-device-proof")?.let { put("deviceProof", it) }
+            } else {
+                put("routeSession", session)
+                put("deviceProof", signed.header("x-talos-device-proof") ?: fail(INVALID_REQUEST))
+            }
         }
-        return client.desktopFrames(request, admission, outgoing)
+        val upgrade = if (session == null) request else Request.Builder().url(signed.url).build()
+        product?.check?.invoke()
+        (product?.client ?: client).desktopFrames(upgrade, admission, outgoing).collect { send(it) }
     }
 
     private fun request(
@@ -201,6 +263,8 @@ internal class Transport(
         tags: List<String> = emptyList(),
         range: LongRange? = null,
         accept: String = "application/json",
+        extraHeaders: Map<String, String> = emptyMap(),
+        detectRouteDraining: Boolean = false,
     ): Flow<Frame> {
         if (nodeId != null && query["nodeId"] != null && query["nodeId"] != nodeId) fail(INVALID_REQUEST)
         if (nodeId != null && body != null && "nodeId" in body && body.string("nodeId") != nodeId) fail(INVALID_REQUEST)
@@ -211,6 +275,10 @@ internal class Transport(
         range?.let { request.header("Range", "bytes=${it.first}-${it.last}") }
         credential?.let { request.header("Authorization", "Bearer ${it.token}") }
         nodeId?.let { request.header("x-talos-computer", it) }
+        for ((name, value) in extraHeaders) {
+            if (!name.headerSafe() || !value.headerSafe()) fail(INVALID_REQUEST)
+            request.header(name, value)
+        }
         if (key != null) {
             if (!key.headerSafe()) fail(INVALID_REQUEST)
             request.header("idempotency-key", key)
@@ -220,7 +288,7 @@ internal class Transport(
                 ?: ByteArray(0).toRequestBody()
             request.method(method, Mutation(payload))
         }
-        return exchange(request.build(), stream, range).retryWhen { error, attempt ->
+        return exchange(request.build(), stream, range, detectRouteDraining).retryWhen { error, attempt ->
             // Connections may have lost its actor cache. Reverify before retrying a read only.
             if (credential == null || method != "GET" || path == GatewayOperation.USER_CURRENT.route.path.removePrefix("/") ||
                 (error as? TalosException)?.reason != UNAUTHORIZED
@@ -238,15 +306,45 @@ internal class Transport(
         }
     }
 
-    private fun exchange(request: Request, stream: Boolean, range: LongRange?): Flow<Frame> = channelFlow {
-        val call = client.newCall(request)
+    private fun exchange(request: Request, stream: Boolean, range: LongRange?, detectRouteDraining: Boolean): Flow<Frame> = channelFlow {
+        val product = routes?.prepareProduct(request, client, coroutineContext.job)
+        val signed = product?.request ?: request
+        val alternate = signed.header("x-talos-route-session") != null
+        val call = (product?.client ?: client).newCall(signed)
         launch(Dispatchers.IO) {
             try {
+                product?.check?.invoke()
                 call.execute().use { response ->
+                    product?.check?.invoke()
+                    if (alternate && response.code in 300..399) {
+                        throw TalosRouteException(RouteFailureKind.REDIRECT_REJECTED)
+                    }
                     if (!response.isSuccessful) {
-                        val code = runCatching {
-                            decode<JsonObject>(response.peekBody(65536).string()).obj("error").string("code")
+                        if (alternate && response.code in listOf(401, 403)) {
+                            product?.reject?.invoke()
+                            throw TalosRouteException(if (response.code == 401) RouteFailureKind.UNAUTHENTICATED else RouteFailureKind.ACCESS_DENIED)
+                        }
+                        val errorObj = runCatching {
+                            decode<JsonObject>(response.peekBody(65536).string()).obj("error")
                         }.getOrNull()
+                        val code = errorObj?.string("code")
+                        val message = errorObj?.string("message")
+                        if (detectRouteDraining &&
+                            response.code == 503 &&
+                            response.header(HEADER_ROUTE_DRAINING)?.trim() == "1" &&
+                            (code == null || code == "serviceUnavailable") &&
+                            message?.lowercase()?.contains("revoked") != true
+                        ) {
+                            val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                                ?.takeIf { it >= 0L }?.times(1000L)
+                            throw TalosRouteException(
+                                failureKind = RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED,
+                                routeKind = RouteKind.TUNNEL,
+                                code = code,
+                                routeDraining = true,
+                                retryAfterMs = retryAfterMs,
+                            )
+                        }
                         httpFailure(response.code, code)
                     }
                     val body = response.body ?: fail()
@@ -269,7 +367,13 @@ internal class Transport(
                 }
                 close()
             } catch (error: IOException) {
-                close(error as? TalosException ?: TalosException(NETWORK))
+                close(
+                    when (error) {
+                        is TalosRouteException -> error
+                        is TalosException -> error
+                        else -> TalosException(NETWORK)
+                    },
+                )
             }
         }
         // Cancellation must interrupt an idle socket as well as a busy producer.
@@ -301,7 +405,7 @@ internal class Transport(
     )
 }
 
-private suspend fun readEvents(source: BufferedSource, emit: suspend (Frame) -> Unit) {
+internal suspend fun readEvents(source: BufferedSource, emit: suspend (Frame) -> Unit) {
     var event = ""
     val data = StringBuilder()
     var first = true

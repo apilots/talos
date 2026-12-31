@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use reqwest::{Client, Method, Url};
 use serde_json::Value;
-use talos_app_protocol::requests::ClientRequest;
+use talos_app_protocol::requests::{ClientRequest, ClientRequestParams};
 use talos_config::ConnectionsConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::Actor;
@@ -14,6 +14,7 @@ use super::application_host::ApplicationHost;
 pub(super) const SERVER_TICKET: &str = "server:";
 
 pub(super) struct CloudCall {
+    params: Option<Box<ClientRequestParams>>,
     method: Method,
     path: &'static str,
     body: Option<Value>,
@@ -47,6 +48,16 @@ impl CloudCall {
         }
         let mut params = request.params.clone();
         params.bind_computer_target(computer)?;
+        if std::env::var_os(crate::connections_client::PROFILE_ENV).is_some() {
+            return Ok(Some(Self {
+                params: Some(Box::new(params)),
+                method: Method::POST,
+                path: "/v1/app/request",
+                body: None,
+                computer_id: Some(computer.into()),
+                file_transfer: request.params.is_file_transfer(),
+            }));
+        }
         let (path, body) = match &params {
             talos_app_protocol::requests::ClientRequestParams::DesktopOpen(request) => {
                 ("/v1/desktop/open", value(request)?)
@@ -54,6 +65,7 @@ impl CloudCall {
             params => ("/v1/app/request", value(params)?),
         };
         Ok(Some(Self {
+            params: None,
             method: Method::POST,
             path,
             body: Some(body),
@@ -119,9 +131,20 @@ impl talos_gateway_http::ProductRequestRouter for PersonalComputerRouter {
     }
 }
 
+struct PendingViewer {
+    client: talos_sdk::AppServerClient,
+    stream: String,
+    ticket: String,
+    user: String,
+    token_digest: ring::digest::Digest,
+    expires: i64,
+}
+
 pub(super) struct DesktopCloud {
     client: Client,
     origin: Url,
+    config: ConnectionsConfig,
+    viewers: std::sync::Arc<tokio::sync::Mutex<std::collections::HashMap<String, PendingViewer>>>,
 }
 
 impl DesktopCloud {
@@ -155,6 +178,8 @@ impl DesktopCloud {
             }
         }
         Ok(Self {
+            config: config.clone(),
+            viewers: Default::default(),
             client: client.build().map_err(request_error)?,
             origin,
         })
@@ -167,6 +192,22 @@ impl DesktopCloud {
                 "Sign in to manage a cloud Computer.",
             )
         })?;
+        if let Some(params) = call.params {
+            let computer = call
+                .computer_id
+                .as_deref()
+                .ok_or_else(TalosError::authorization_denied)?;
+            let client = crate::connections_client::computer_client(&self.config, actor, computer)?;
+            let desktop = matches!(*params, ClientRequestParams::DesktopOpen(_));
+            let result = client.send_computer_request(*params).await?;
+            if !desktop {
+                return Ok(result);
+            }
+            let mut grant: talos_types::DesktopViewGrant =
+                serde_json::from_value(result).map_err(|_| TalosError::authorization_denied())?;
+            self.retain_viewer(actor, client, &mut grant).await?;
+            return value(&grant);
+        }
         match self.request(token, &call).await {
             Err(error) if error.is_code(ErrorCode::Unauthenticated) => {
                 // A fresh Server admits this Desktop's Cloud token through the
@@ -176,6 +217,7 @@ impl DesktopCloud {
                     .request(
                         token,
                         &CloudCall {
+                            params: None,
                             method: Method::GET,
                             path: "/v1/user",
                             body: None,

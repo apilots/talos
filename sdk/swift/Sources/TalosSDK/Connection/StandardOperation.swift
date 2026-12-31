@@ -5,6 +5,10 @@ extension HTTPClient {
     /// Resolve path arguments before projecting the remainder into a query or JSON body.
     func standardOperation(_ method: String, params: [String: GatewayValue]) async throws -> GatewayValue {
         let request = try bind(method, params: params)
+        if method == "computer/local", routeGuard != nil {
+            // On a bound route this literal names the selected Gateway, not a directory entry.
+            return try GatewayClient.decode(await self.request(request.route.verb, request.route.path))
+        }
         let client = try request.route.scope == .root ? accountScope() : self
         if let owner = client.nodeID { try HTTPGateway.checkOwner(owner, params: .object(params)) }
         let data = try await client.request(request.route, query: request.query, body: request.body)

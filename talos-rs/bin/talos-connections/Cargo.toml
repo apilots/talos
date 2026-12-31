@@ -10,6 +10,10 @@ name = "talos-connections"
 path = "src/main.rs"
 
 [dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
 talos-auth.workspace = true
 talos-config.workspace = true
 talos-connections.workspace = true
@@ -19,6 +23,9 @@ talos-storage.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util.workspace = true
 tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [lints]
 workspace = true

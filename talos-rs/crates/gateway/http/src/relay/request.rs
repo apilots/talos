@@ -8,7 +8,7 @@ use axum::{
     http::{HeaderName, HeaderValue, Request},
     Router,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, FutureExt, StreamExt};
 use std::sync::Arc;
 use talos_app_protocol::relay::{
     HostToRelay, RelayHeader, RelayLane, RelayMediaOpen, RelayPreviewOrigin, RelayRequestHead,
@@ -212,6 +212,9 @@ async fn serve(
     });
     identity.0.request_origin = talos_auth::RequestOrigin::Remote;
     request.extensions_mut().insert(identity);
+    if let Some(scope) = head.access_scope {
+        request.extensions_mut().insert(scope);
+    }
     if let Some(origin) = head.callback_origin {
         request
             .extensions_mut()
@@ -284,14 +287,31 @@ async fn serve(
             route_registration,
         },
     })?;
-    let mut chunks = response.into_body().into_data_stream();
+    let mut chunks = response.into_body().into_data_stream().peekable();
     while let Some(chunk) = chunks.next().await {
         let mut chunk = chunk.map_err(|error| {
             TalosError::internal_with_source("Read product response body.", error)
         })?;
         while !chunk.is_empty() {
             let sequence = pending.reserve(&connection.cancel).await?;
-            let data = chunk.split_to(chunk.len().min(RELAY_CHUNK_BYTES)).to_vec();
+            // Reuse uniquely owned Bytes allocations. Only combine chunks
+            // that are ready now, so a live SSE writer never waits for a batch.
+            let mut data = Vec::from(chunk.split_to(chunk.len().min(RELAY_CHUNK_BYTES)));
+            for _ in 1..32 {
+                if data.len() >= RELAY_CHUNK_BYTES {
+                    break;
+                }
+                let Some(Some(Ok(next))) = std::pin::Pin::new(&mut chunks).peek().now_or_never()
+                else {
+                    break;
+                };
+                if next.len() > RELAY_CHUNK_BYTES - data.len() {
+                    break;
+                }
+                data.extend_from_slice(next);
+                // peek() has already made this item ready.
+                let _ = chunks.next().await;
+            }
             connection
                 .outgoing
                 .send(

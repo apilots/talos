@@ -38,6 +38,7 @@ use crate::{
 };
 
 mod desktop;
+mod routes;
 pub use desktop::DesktopStream;
 mod login;
 pub use login::GatewayLoginClient;
@@ -117,6 +118,7 @@ pub(crate) enum HttpAuthMode {
 
 #[derive(Clone)]
 struct ComputerHttpTransport {
+    routes: Option<Arc<routes::RoutedComputer>>,
     client: reqwest::Client,
     origin: reqwest::Url,
     computer_id: Option<String>,
@@ -270,6 +272,7 @@ impl AppServerClient {
 
     pub(crate) async fn shutdown(&mut self) -> TalosResult<()> {
         if let Some(http) = self.computer_http.take() {
+            http.invalidate_routes();
             http.tasks.shutdown().await;
         }
         let stdin = self.stdin.take();

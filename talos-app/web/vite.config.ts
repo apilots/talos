@@ -1,5 +1,5 @@
 import { defineConfig, normalizePath, type Plugin } from "vite";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import react from "@vitejs/plugin-react";
@@ -25,6 +25,7 @@ function appIcons(): Plugin {
       assets = await mkdtemp(path.join(os.tmpdir(), "talos-web-icons-"));
       try {
         await generateAppIcons("web", assets);
+        await copyFile(path.join(__dirname, "preview-worker.js"), path.join(assets, "preview-worker.js"));
         return { publicDir: assets };
       } catch (error) {
         await rm(assets, { recursive: true, force: true });

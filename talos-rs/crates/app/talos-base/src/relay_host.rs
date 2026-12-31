@@ -1,5 +1,8 @@
 //! Maintain the outgoing Relay socket for the current Computer lease.
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
+use crate::connector_supervisor::negotiation::{
+    native_wss_allowed, negotiate_and_pin_capabilities, validated_origin, PinnedCapabilityGuard,
+};
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use reqwest_websocket::{Message, RequestBuilderExt};
@@ -10,7 +13,10 @@ use std::{
     },
     time::Duration,
 };
-use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
+use talos_app_protocol::relay::{
+    HostToRelay, RelayToHost, RELAY_CODEC_HEADER, RELAY_COMPACT_CODEC, RELAY_MAX_FRAME_BYTES,
+    RELAY_VERSION,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway_http::relay::{Connection, Receivers, RelayMediaHandler};
 use talos_types::ConnectionAuth;
@@ -46,14 +52,33 @@ pub fn spawn_with_media(
 pub(crate) fn spawn_with_failures(
     endpoint: String,
     trust: RelayTlsTrust,
-    mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+    leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
     media: Option<RelayMediaHandler>,
     failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
+    spawn_with_failures_and_pilot_guard(
+        endpoint, trust, leases, router, media, failure_tx, None, stop,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_with_failures_and_pilot_guard(
+    endpoint: String,
+    trust: RelayTlsTrust,
+    mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+    router: Router,
+    media: Option<RelayMediaHandler>,
+    failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
+    pilot_guard: Option<PinnedCapabilityGuard>,
+    stop: tokio_util::sync::CancellationToken,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let result = client(&trust);
+        let result = tokio::select! {
+            _ = stop.cancelled() => return,
+            result = build_client(trust.clone()) => result,
+        };
         let http = match result {
             Ok(value) => value,
             Err(error) => {
@@ -64,7 +89,17 @@ pub(crate) fn spawn_with_failures(
                 return;
             }
         };
-        let endpoint = match product_endpoint(&endpoint) {
+        let base_origin = match validated_origin(&endpoint) {
+            Ok(origin) => origin,
+            Err(error) => {
+                talos_logging::report_error(&error);
+                if let Some(tx) = &failure_tx {
+                    tx.send_replace(Some(error.to_api_error()));
+                }
+                return;
+            }
+        };
+        let endpoint = match product_endpoint(&base_origin) {
             Ok(endpoint) => endpoint,
             Err(error) => {
                 talos_logging::report_error(&error);
@@ -74,6 +109,7 @@ pub(crate) fn spawn_with_failures(
                 return;
             }
         };
+        let mut retry_window_ms = 1000_u64;
         loop {
             if stop.is_cancelled() {
                 break;
@@ -92,6 +128,56 @@ pub(crate) fn spawn_with_failures(
                 }
                 continue;
             };
+            if let Some(guard) = &pilot_guard {
+                let check = tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => break,
+                    changed = leases.changed() => {
+                        if changed.is_err() { break; }
+                        continue;
+                    },
+                    _ = tokio::time::sleep_until(deadline) => continue,
+                    res = negotiate_and_pin_capabilities(
+                        &base_origin,
+                        &trust,
+                        &guard.policy,
+                        &guard.pinned,
+                    ) => res,
+                };
+                match check {
+                    Ok(mode) if native_wss_allowed(&mode) => {}
+                    Ok(mode) => {
+                        tracing::info!(
+                            ?mode,
+                            "Stopping product relay WSS for negotiated non-Native mode"
+                        );
+                        break;
+                    }
+                    Err(error)
+                        if matches!(
+                            error.error_code(),
+                            ErrorCode::Timeout | ErrorCode::ServiceUnavailable
+                        ) =>
+                    {
+                        // Re-negotiate after an outage. Never open a WSS on failed discovery.
+                        talos_logging::report_error(&error);
+                        let delay = next_retry_delay(&mut retry_window_ms);
+                        tokio::select! {
+                            _ = stop.cancelled() => break,
+                            changed = leases.changed() => if changed.is_err() { break; },
+                            _ = tokio::time::sleep(delay) => {},
+                        }
+                        continue;
+                    }
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        if let Some(tx) = &failure_tx {
+                            tx.send_replace(Some(error.to_api_error()));
+                        }
+                        break;
+                    }
+                }
+            }
             let (connection, receivers) = Connection::new(
                 lease.owner_user_id.clone(),
                 lease.auth.node_id.clone(),
@@ -100,6 +186,7 @@ pub(crate) fn spawn_with_failures(
             );
             let _lifetime = connection.cancel_on_drop();
             let host_id = lease.auth.node_id.clone();
+            let started = tokio::time::Instant::now();
             let session = connected(
                 &http,
                 &endpoint,
@@ -154,13 +241,25 @@ pub(crate) fn spawn_with_failures(
             if fatal_protocol_mismatch {
                 break;
             }
+            // De-synchronize reconnects after a shared outage. A long-lived
+            // connection should not inherit the backoff of an earlier outage.
+            if started.elapsed() >= Duration::from_secs(30) {
+                retry_window_ms = 1000;
+            }
+            let delay = next_retry_delay(&mut retry_window_ms);
             tokio::select! {
                 _ = stop.cancelled() => break,
                 changed = leases.changed() => if changed.is_err() { break },
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {},
+                _ = tokio::time::sleep(delay) => {},
             }
         }
     })
+}
+
+fn next_retry_delay(window_ms: &mut u64) -> Duration {
+    let jitter = uuid::Uuid::new_v4().as_u128() as u64 % *window_ms;
+    *window_ms = (*window_ms * 2).min(9800);
+    Duration::from_millis(200 + jitter)
 }
 
 fn lease_deadline(lease_expires_at: i64) -> Option<tokio::time::Instant> {
@@ -169,6 +268,22 @@ fn lease_deadline(lease_expires_at: i64) -> Option<tokio::time::Instant> {
         return None;
     }
     Some(tokio::time::Instant::now() + Duration::from_secs(remaining as u64))
+}
+
+// Root certificate loading can block. Limit both parallel builds and queued
+// blocking tasks so existing sockets and lease renewals continue making progress.
+async fn build_client(trust: RelayTlsTrust) -> TalosResult<reqwest::Client> {
+    static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = BUILDS
+        .acquire()
+        .await
+        .expect("TLS semaphore is never closed");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        client(&trust)
+    })
+    .await
+    .map_err(|error| TalosError::internal_with_source("Build relay client.", error))?
 }
 
 fn client(trust: &RelayTlsTrust) -> TalosResult<reqwest::Client> {
@@ -213,8 +328,10 @@ async fn connected(
     connection: Arc<Connection>,
     mut receivers: Receivers,
 ) -> Result<(), ConnectError> {
-    let mut socket = tokio::time::timeout(Duration::from_secs(10), async {
-        http.get(endpoint)
+    let (mut socket, compact) = tokio::time::timeout(Duration::from_secs(10), async {
+        let response = http
+            .get(endpoint)
+            .header(RELAY_CODEC_HEADER, RELAY_COMPACT_CODEC)
             .upgrade()
             .web_socket_config(
                 tungstenite::protocol::WebSocketConfig::default()
@@ -222,9 +339,12 @@ async fn connected(
                     .max_frame_size(Some(RELAY_MAX_FRAME_BYTES)),
             )
             .send()
-            .await?
-            .into_websocket()
-            .await
+            .await?;
+        let compact = response
+            .headers()
+            .get(RELAY_CODEC_HEADER)
+            .is_some_and(|v| v == RELAY_COMPACT_CODEC);
+        response.into_websocket().await.map(|ws| (ws, compact))
     })
     .await
     .map_err(|error| {
@@ -243,7 +363,11 @@ async fn connected(
             ))
         })?;
     socket
-        .send(Message::Text(hello_payload))
+        .send(if compact {
+            Message::Binary(hello_payload.into_bytes().into())
+        } else {
+            Message::Text(hello_payload)
+        })
         .await
         .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
     let first = tokio::time::timeout(Duration::from_secs(10), socket.next())
@@ -257,7 +381,10 @@ async fn connected(
         })?
         .ok_or_else(|| ConnectError::Retryable(unavailable()))?
         .map_err(|error| ConnectError::Retryable(socket_error(error)))?;
-    match decode(first).map_err(ConnectError::Fatal)? {
+    if matches!(first, Message::Close { .. }) {
+        return Err(ConnectError::Retryable(unavailable()));
+    }
+    match decode(first, false).map_err(ConnectError::Fatal)? {
         Some(RelayToHost::Ready { version }) if version == RELAY_VERSION => {}
         Some(RelayToHost::Ready { .. }) => {
             return Err(ConnectError::Fatal(invalid(
@@ -302,22 +429,50 @@ async fn connected(
                 },
                 frame=receivers.recv()=>frame.ok_or_else(unavailable)?,
             };
-            let bytes = serde_json::to_string(&frame).map_err(|error| {
-                TalosError::internal_with_source("Encode product relay frame.", error)
-            })?;
-            if bytes.len() > RELAY_MAX_FRAME_BYTES {
-                return Err(invalid("Product relay frame exceeds its limit."));
-            }
-            tokio::time::timeout(Duration::from_secs(30), sink.send(Message::Text(bytes)))
-                .await
-                .map_err(|error| {
-                    TalosError::from_source(
-                        ErrorCode::Timeout,
-                        "Product relay write timed out.",
-                        error,
-                    )
-                })?
-                .map_err(socket_error)?;
+            // Flush immediately when no other frame is ready. A bounded
+            // drain prevents bulk traffic from delaying liveness checks.
+            tokio::time::timeout(Duration::from_secs(30), async {
+                let mut current = frame;
+                let mut remaining = 64usize * 1024;
+                for index in 0..8 {
+                    let probe = connection.delivery_probe(&current);
+                    let (message, size) = if let Some(bytes) =
+                        compact.then(|| current.compact_bytes()).flatten()
+                    {
+                        let size = bytes.len();
+                        (Message::Binary(bytes.into()), size)
+                    } else {
+                        let bytes = serde_json::to_string(&current).map_err(|error| {
+                            TalosError::internal_with_source("Encode product relay frame.", error)
+                        })?;
+                        if bytes.len() > RELAY_MAX_FRAME_BYTES {
+                            return Err(invalid("Product relay frame exceeds its limit."));
+                        }
+
+                        let size = bytes.len();
+                        (Message::Text(bytes), size)
+                    };
+                    remaining = remaining.saturating_sub(size);
+                    sink.feed(message).await.map_err(socket_error)?;
+                    if let Some(probe) = probe {
+                        sink.feed(Message::Ping(probe.to_vec().into()))
+                            .await
+                            .map_err(socket_error)?;
+                    }
+                    if index == 7 || remaining == 0 {
+                        break;
+                    }
+                    let Some(next) = receivers.try_recv() else {
+                        break;
+                    };
+                    current = next;
+                }
+                sink.flush().await.map_err(socket_error)
+            })
+            .await
+            .map_err(|error| {
+                TalosError::from_source(ErrorCode::Timeout, "Product relay write timed out.", error)
+            })??;
         }
     };
     let reader = async {
@@ -327,12 +482,14 @@ async fn connected(
                 if let Ok(bytes) = <[u8; 8]>::try_from(bytes.as_ref()) {
                     received_pong.store(u64::from_be_bytes(bytes), Ordering::Release);
                     pong_ready.notify_one();
+                } else {
+                    connection.delivered(bytes.as_ref());
                 }
             }
             if matches!(frame, Message::Close { .. }) {
                 return Ok(());
             }
-            if let Some(frame) = decode(frame)? {
+            if let Some(frame) = decode(frame, compact)? {
                 connection.dispatch(frame).await?;
             }
         }
@@ -344,9 +501,10 @@ async fn connected(
         r = reader => r.map_err(ConnectError::Retryable),
     }
 }
-fn decode(message: Message) -> TalosResult<Option<RelayToHost>> {
+fn decode(message: Message, compact: bool) -> TalosResult<Option<RelayToHost>> {
     let bytes = match message {
         Message::Text(value) => value.into_bytes(),
+        Message::Binary(value) if compact => return RelayToHost::from_compact(&value).map(Some),
         Message::Binary(value) => value.to_vec(),
         Message::Ping(_) | Message::Pong(_) | Message::Close { .. } => return Ok(None),
     };
@@ -384,33 +542,6 @@ fn invalid(message: &'static str) -> TalosError {
 mod tests;
 
 fn product_endpoint(endpoint: &str) -> TalosResult<String> {
-    let endpoint = reqwest::Url::parse(endpoint).map_err(|error| {
-        TalosError::from_source(
-            ErrorCode::InvalidRequest,
-            "Product relay endpoint is invalid.",
-            error,
-        )
-    })?;
-    let loopback = endpoint.host_str().is_some_and(|host| {
-        host == "localhost"
-            || host
-                .trim_matches(['[', ']'])
-                .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
-    });
-    if !(endpoint.scheme() == "https" || (endpoint.scheme() == "http" && loopback))
-        || !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-    {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Product relay requires HTTPS, except for explicit local loopback development.",
-        ));
-    }
-    Ok(format!(
-        "{}/talos/product/connect",
-        endpoint.as_str().trim_end_matches('/')
-    ))
+    let origin = validated_origin(endpoint)?;
+    Ok(format!("{origin}/talos/product/connect"))
 }

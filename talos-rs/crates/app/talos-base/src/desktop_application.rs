@@ -374,21 +374,9 @@ impl AppServerApplication for DesktopApplication {
         }
         use futures_util::StreamExt;
         use talos_sdk::GatewayClient;
-        let token = actor.access_token.clone().ok_or_else(|| {
-            project_error(TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Sign in to view a remote Computer.",
-            ))
-        })?;
-        let ca = talos_gateway::read_trusted_ca(self.config.connections.trusted_ca_file.as_deref())
-            .map_err(project_error)?;
-        let mut client = talos_sdk::AppServerClient::connect_computer_http(
-            &self.config.connections.base_url,
-            token,
-            target,
-            ca.as_deref(),
-        )
-        .map_err(project_error)?;
+        let mut client =
+            crate::connections_client::computer_client(&self.config.connections, actor, &target)
+                .map_err(project_error)?;
         let (response, messages) = client
             .open_remote_timeline_messages(params)
             .await

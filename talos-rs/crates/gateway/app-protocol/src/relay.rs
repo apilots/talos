@@ -3,6 +3,9 @@
 #[path = "relay_capabilities.rs"]
 mod capabilities;
 pub use capabilities::*;
+#[path = "relay_compact.rs"]
+mod compact;
+pub use compact::{RELAY_CODEC_HEADER, RELAY_COMPACT_CODEC};
 
 use serde::{Deserialize, Serialize};
 use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
@@ -32,19 +35,6 @@ impl RelayLane {
             Self::Media => 3,
         }
     }
-    pub fn for_path(path: &str) -> Self {
-        if path.contains("/media") || path.contains("/desktop/stream") {
-            Self::Media
-        } else if path.contains("/files")
-            || path.contains("/file/")
-            || path.contains("/artifacts")
-            || path.contains("/artifact/")
-        {
-            Self::File
-        } else {
-            Self::Interactive
-        }
-    }
 }
 // Headers and payloads may contain credentials or private product data; no Debug.
 #[derive(Clone, Serialize, Deserialize)]
@@ -57,6 +47,11 @@ pub struct RelayHeader {
 pub struct RelayCallbackOrigin(pub String);
 #[derive(Clone)]
 pub struct RelayPreviewOrigin(pub String);
+
+/// Opaque authority partition carried only by authenticated Host transport.
+/// Never sourced from a client header, URI, or product body.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccessScope(pub [u8; 32]);
 
 /// Authentication delegated by the trusted Server, restricted to the attached lease owner.
 /// Credentials and authentication bypass flags never cross this envelope.
@@ -99,6 +94,8 @@ pub struct RelayRequestHead {
     pub callback_origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_scope: Option<AccessScope>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

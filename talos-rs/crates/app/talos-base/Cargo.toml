@@ -26,6 +26,8 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
 chrono = { workspace = true }
 base64.workspace = true
+ring = "0.17"
+subtle = { workspace = true }
 talos-browser.workspace = true
 sha2 = { workspace = true }
 uuid = { workspace = true }
@@ -82,8 +84,13 @@ talos-tools = { workspace = true }
 talos-tools-sandbox = { workspace = true }
 talos-types = { workspace = true }
 talos-upgrade = { workspace = true }
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 talos-agent-kernel.workspace = true
 talos-agent-provider-acp.workspace = true
 talos-connections.workspace = true
@@ -100,7 +107,6 @@ tracing-subscriber = { workspace = true }
 talos-plugin = { workspace = true }
 bytes = { workspace = true }
 talos-mcp = { workspace = true }
-tempfile = "3"
 
 [lints]
 workspace = true

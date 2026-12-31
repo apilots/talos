@@ -11,7 +11,7 @@ mod types;
 pub use catalog::PluginManagerService;
 pub use credentials::McpCredentialStore;
 pub use mcp::prepare as prepare_mcp;
-pub use oauth_relay::McpPersonalCallback;
+pub use oauth_relay::{McpCallbackBinding, McpCallbackListener, McpPersonalCallback};
 pub use talos_mcp::mcp_relay_callback_uri;
 
 #[cfg(test)]

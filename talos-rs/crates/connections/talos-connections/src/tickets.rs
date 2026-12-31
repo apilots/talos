@@ -1,3 +1,6 @@
+use crate::control::device_proof::Admission;
+use talos_relay_server::RelayAttachment;
+type Issuer = (Option<Admission>, Option<RelayAttachment>);
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,6 +41,7 @@ pub struct DesktopTicketRoute {
 }
 
 struct DesktopTicketEntry {
+    admission: Issuer,
     computer_id: String,
     owner_user_id: String,
     stream_id: String,
@@ -95,6 +99,25 @@ impl DesktopTicketRouter {
         stream_id: impl Into<String>,
         expires_at: i64,
     ) -> TalosResult<()> {
+        self.remember_admitted(
+            (None, None),
+            computer_id,
+            owner_user_id,
+            ticket_digest_hex,
+            stream_id,
+            expires_at,
+        )
+    }
+
+    pub(crate) fn remember_admitted(
+        &self,
+        admission: Issuer,
+        computer_id: impl Into<String>,
+        owner_user_id: impl Into<String>,
+        ticket_digest_hex: &str,
+        stream_id: impl Into<String>,
+        expires_at: i64,
+    ) -> TalosResult<()> {
         let computer_id = computer_id.into();
         let owner_user_id = owner_user_id.into();
         let stream_id = stream_id.into();
@@ -119,6 +142,7 @@ impl DesktopTicketRouter {
         }
         let ttl = Duration::from_secs(remaining as u64).min(DESKTOP_TICKET_MAX_TTL);
         let entry = DesktopTicketEntry {
+            admission,
             computer_id: computer_id.clone(),
             owner_user_id: owner_user_id.clone(),
             stream_id,
@@ -175,6 +199,20 @@ impl DesktopTicketRouter {
         ticket: &str,
         expected_stream_id: Option<&str>,
     ) -> TalosResult<DesktopTicketRoute> {
+        self.consume_admitted(actor, ticket, expected_stream_id)
+            .map(|(route, _, _)| route)
+    }
+
+    pub(crate) fn consume_admitted(
+        &self,
+        actor: &Actor,
+        ticket: &str,
+        expected_stream_id: Option<&str>,
+    ) -> TalosResult<(
+        DesktopTicketRoute,
+        Option<Admission>,
+        Option<RelayAttachment>,
+    )> {
         let denied = || {
             TalosError::new(
                 ErrorCode::PermissionDenied,
@@ -201,10 +239,27 @@ impl DesktopTicketRouter {
         }
 
         let entry = entries.remove(&key).ok_or_else(denied)?;
-        Ok(DesktopTicketRoute {
-            computer_id: entry.computer_id,
-            stream_id: entry.stream_id,
-        })
+        if entry
+            .admission
+            .0
+            .as_ref()
+            .is_some_and(|guard| !guard.valid())
+            || entry
+                .admission
+                .1
+                .as_ref()
+                .is_some_and(|attachment| !attachment.active())
+        {
+            return Err(denied());
+        }
+        Ok((
+            DesktopTicketRoute {
+                computer_id: entry.computer_id,
+                stream_id: entry.stream_id,
+            },
+            entry.admission.0,
+            entry.admission.1,
+        ))
     }
 
     pub fn revoke_computer(&self, computer_id: &str) {
@@ -227,6 +282,7 @@ pub struct OAuthCallbackRoute {
 }
 
 struct OAuthCallbackEntry {
+    admission: Issuer,
     computer_id: String,
     owner_user_id: String,
     expires_at: Instant,
@@ -277,6 +333,23 @@ impl OAuthCallbackRouter {
 
     pub fn remember_digest(
         &self,
+        computer_id: impl Into<String>,
+        owner_user_id: impl Into<String>,
+        state_digest_hex: &str,
+        expires_at: i64,
+    ) -> TalosResult<()> {
+        self.remember_admitted(
+            (None, None),
+            computer_id,
+            owner_user_id,
+            state_digest_hex,
+            expires_at,
+        )
+    }
+
+    pub(crate) fn remember_admitted(
+        &self,
+        admission: Issuer,
         computer_id: impl Into<String>,
         owner_user_id: impl Into<String>,
         state_digest_hex: &str,
@@ -344,6 +417,7 @@ impl OAuthCallbackRouter {
         entries.insert(
             key,
             OAuthCallbackEntry {
+                admission,
                 computer_id,
                 owner_user_id,
                 expires_at: now + ttl,
@@ -353,6 +427,17 @@ impl OAuthCallbackRouter {
     }
 
     pub fn consume(&self, state: &str) -> TalosResult<OAuthCallbackRoute> {
+        self.consume_admitted(state).map(|(route, _, _)| route)
+    }
+
+    pub(crate) fn consume_admitted(
+        &self,
+        state: &str,
+    ) -> TalosResult<(
+        OAuthCallbackRoute,
+        Option<Admission>,
+        Option<RelayAttachment>,
+    )> {
         if state.trim().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -372,10 +457,30 @@ impl OAuthCallbackRouter {
                 "The OAuth callback is unavailable or expired.",
             )
         })?;
-        Ok(OAuthCallbackRoute {
-            computer_id: entry.computer_id,
-            owner_user_id: entry.owner_user_id,
-        })
+        if entry
+            .admission
+            .0
+            .as_ref()
+            .is_some_and(|guard| !guard.valid())
+            || entry
+                .admission
+                .1
+                .as_ref()
+                .is_some_and(|attachment| !attachment.active())
+        {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Callback authorization expired.",
+            ));
+        }
+        Ok((
+            OAuthCallbackRoute {
+                computer_id: entry.computer_id,
+                owner_user_id: entry.owner_user_id,
+            },
+            entry.admission.0,
+            entry.admission.1,
+        ))
     }
 
     pub fn revoke_computer(&self, computer_id: &str) {

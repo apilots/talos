@@ -26,6 +26,7 @@ macro_rules! impl_app_server_gateway_client {
                 request: AuthLogoutRequest,
             ) -> TalosResult<AuthLogoutResponse> {
                 if let Some(http) = &self.computer_http {
+                    http.invalidate_routes();
                     http.tasks.shutdown().await;
                 }
                 let response = self.request_typed("auth/logout", request).await?;
@@ -115,6 +116,9 @@ macro_rules! impl_app_server_gateway_client {
                 request: talos_types::FileUploadRequest,
                 data: bytes::Bytes,
             ) -> TalosResult<talos_types::FileUploadResponse> {
+                if let Some(http) = self.computer_http.as_ref().filter(|http| http.routes.is_some()) {
+                    return http.post_multipart("v1/files", files::encode_multipart(&request, &data, "file")?).await;
+                }
                 self.request_typed("file/upload", files::file_upload_params(request, data))
                     .await
             }
