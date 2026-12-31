@@ -43,7 +43,17 @@ def _make_report(
     }
     from positive import SCENARIO, examples, probes
     from probe_server import route
+    traces = {}
     for scenario in BEHAVIOR["scenarios"]:
+        if "streams" in scenario:
+            requests[scenario["id"]] = requests["history-and-timeline-resume"]
+        if "steps" in scenario:
+            trace = []
+            for wave in scenario["steps"]:
+                for op, params, _ in wave:
+                    method, path = route(bundle["_flowRoutes"][op]["http"], params)
+                    trace.append(dict(method=method, path=path, status=200, body={"method": op, "params": params}))
+            traces[scenario["id"]] = trace
         if "examples" in scenario:
             requests[scenario["id"]] = [
                 route(bundle["_remote"][op]["http"], case["params"] or {})
@@ -59,6 +69,9 @@ def _make_report(
             if path == "/v1/app/request":
                 event["body"] = {"method": op, "params": case["params"]}
             generated.append(event)
+    traces[SCENARIO] = generated
+    for sid, calls in requests.items():
+        traces[sid] = [dict(method=m, path=p, status=206 if "/resources/" in p else 200) for m, p in calls]
     report = {
         "contractVersion": bundle["contractVersion"],
         "protocol": bundle["protocol"],
@@ -74,8 +87,8 @@ def _make_report(
         "generatedAt": generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "passed": True,
         "results": [
-            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(generated) if sid == SCENARIO else len(requests.get(sid, [])),
-             "trace": generated if sid == SCENARIO else [{"method": m, "path": p, "status": 206 if "/resources/" in p else 200} for m, p in requests.get(sid, [])]}
+            {"scenario": sid, "passed": True, "errors": [], "traceCount": len(traces.get(sid, [])),
+             "trace": traces.get(sid, [])}
             for sid in sc_ids
         ],
     }
@@ -197,6 +210,7 @@ class TestAggregateEvidence(unittest.TestCase):
             )
             self.assertTrue(res["passed"], res["errors"])
             for target in res["targets"].values():
+                self.assertEqual(target["statefulScenarios"], sorted(self.bundle["statefulScenarios"]))
                 self.assertEqual(target["positiveOperations"]["discovery/capabilities"],
                                  {"supported-relay-discovery": "GET /v1/capabilities"})
             self.assertTrue(res["targets"]["typescript:web:remote_client"]["compatibleOlderClient"])

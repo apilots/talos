@@ -8,17 +8,16 @@
 #[path = "s3_conformance_adapter/positive.rs"]
 mod positive;
 
-use std::collections::HashSet;
 use std::time::Duration;
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use talos_sdk::{
-    AppServerClient, AuthLogoutRequest, ErrorCode, EventUnsubscribeRequest, FilePreviewByteRange,
-    FilePreviewCloseRequest, FilePreviewPrepareRequest, FilePreviewReadRequest, FilePreviewSource,
-    GatewayClient, RecoverTimelineRequest, SessionActiveTurnRequest, SessionHistoryRequest,
-    StartTurnRequest, SubscribeTimelineRequest, TalosError,
+    AppServerClient, AuthLogoutRequest, ErrorCode, FilePreviewByteRange, FilePreviewCloseRequest,
+    FilePreviewPrepareRequest, FilePreviewReadRequest, FilePreviewSource, GatewayClient,
+    SessionHistoryRequest, StartTurnOutcome, StartTurnRequest, SubscribeTimelineRequest,
+    TalosError,
 };
 
 #[derive(Deserialize)]
@@ -29,6 +28,8 @@ struct AdapterInput {
     alternate_computer: Option<String>,
     session_id: String,
     bearer_token: String,
+    expected_event_count: Option<usize>,
+    interruption_count: Option<usize>,
     #[serde(default)]
     case_payloads: serde_json::Map<String, Value>,
 }
@@ -97,12 +98,6 @@ fn summarize_error(step: &str, err: &TalosError, secret: &str) -> String {
     let api = err.to_api_error();
     let msg = api.message.replace(secret, "[REDACTED]");
     format!("{step}: code={:?}, message={msg}", api.code)
-}
-
-fn record_event_id(seen: &mut HashSet<String>, received_ids: &mut Vec<String>, id: String) {
-    if seen.insert(id.clone()) {
-        received_ids.push(id);
-    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -350,129 +345,35 @@ async fn run_history_and_timeline_resume(
         Err(output) => return *output,
     };
 
-    let history_cursor = match client
-        .get_session_history(SessionHistoryRequest {
-            passive: false,
-            sort: None,
-            session_id: input.session_id.clone(),
-            cursor: None,
-            limit: None,
-        })
-        .await
-    {
-        Ok(resp) => resp.last_stable_event_id,
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "history_failed",
-                summarize_error("get_session_history", &err, &input.bearer_token),
-            );
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+        let (_, mut timeline) = client
+            .open_resumable_timeline(
+                input.session_id.clone(),
+                input.interruption_count.unwrap_or(1),
+            )
+            .await?;
+        let mut ids = Vec::new();
+        while ids.len() < input.expected_event_count.unwrap_or(3) {
+            let Some(event) = timeline.recv().await? else {
+                break;
+            };
+            ids.push(event.event_id);
         }
-    };
-
-    let mut seen = HashSet::new();
-    let mut received_ids = Vec::new();
-    let step_timeout = Duration::from_millis((timeout_ms / 4).clamp(200, 1200));
-
-    let mut initial_sub = match client
-        .open_timeline_stream(SubscribeTimelineRequest {
-            session_id: input.session_id.clone(),
-            turn_id: None,
-            since_event_id: history_cursor,
-            replay_limit: None,
-            close_when_idle: Some(false),
-            close_on_terminal: None,
-        })
-        .await
-    {
-        Ok(sub) => sub,
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "sse_open_failed",
-                summarize_error("open_timeline_stream(initial)", &err, &input.bearer_token),
-            );
-        }
-    };
-
-    loop {
-        match tokio::time::timeout(step_timeout, initial_sub.stream.recv_with_termination()).await {
-            Ok(Ok(event)) => record_event_id(&mut seen, &mut received_ids, event.event_id),
-            Ok(Err(_terminated)) => break,
-            Err(_) => break,
-        }
-    }
-    let _ = client
-        .unsubscribe_timeline(EventUnsubscribeRequest {
-            subscription_id: initial_sub.response.subscription_id,
-        })
-        .await;
-
-    let last_before_recovery = received_ids.last().cloned();
-    let recovery = match client
-        .recover_timeline(RecoverTimelineRequest {
-            session_id: input.session_id.clone(),
-            after_event_id: last_before_recovery,
-            replay_limit: None,
-        })
-        .await
-    {
-        Ok(recovery) => recovery,
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "recovery_failed",
-                summarize_error("recover_timeline", &err, &input.bearer_token),
-            );
-        }
-    };
-
-    for event in recovery.replay.events {
-        record_event_id(&mut seen, &mut received_ids, event.event_id);
-    }
-    let resume_cursor = recovery
-        .replay
-        .high_water_mark_event_id
-        .or_else(|| received_ids.last().cloned());
-
-    let mut resumed_sub = match client
-        .open_timeline_stream(SubscribeTimelineRequest {
-            session_id: input.session_id.clone(),
-            turn_id: None,
-            since_event_id: resume_cursor,
-            replay_limit: None,
-            close_when_idle: Some(false),
-            close_on_terminal: None,
-        })
-        .await
-    {
-        Ok(sub) => sub,
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "sse_resume_failed",
-                summarize_error("open_timeline_stream(resumed)", &err, &input.bearer_token),
-            );
-        }
-    };
-
-    loop {
-        match tokio::time::timeout(step_timeout, resumed_sub.stream.recv_with_termination()).await {
-            Ok(Ok(event)) => record_event_id(&mut seen, &mut received_ids, event.event_id),
-            Ok(Err(_terminated)) => break,
-            Err(_) => break,
-        }
-    }
-    let _ = client
-        .unsubscribe_timeline(EventUnsubscribeRequest {
-            subscription_id: resumed_sub.response.subscription_id,
-        })
-        .await;
+        Ok::<_, TalosError>(ids)
+    })
+    .await;
     let _ = client.shutdown().await;
-
-    let mut out = AdapterOutput::ok();
-    out.received_event_ids = Some(received_ids);
-    out
+    match result {
+        Ok(Ok(ids)) => AdapterOutput {
+            received_event_ids: Some(ids),
+            ..AdapterOutput::ok()
+        },
+        Ok(Err(err)) => AdapterOutput::error(
+            "timeline_failed",
+            summarize_error("timeline", &err, &input.bearer_token),
+        ),
+        Err(_) => AdapterOutput::error("timeline_timeout", "Timed out following the timeline"),
+    }
 }
 
 async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) -> AdapterOutput {
@@ -488,9 +389,8 @@ async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) ->
         );
     };
 
-    let result = client.start_turn(start_req).await;
     if scenario == "project-turn-admission" {
-        return match result {
+        return match client.start_turn(start_req).await {
             Ok(ack)
                 if ack.session_id == input.session_id
                     && ack.status == talos_sdk::TurnCommandStatus::Accepted =>
@@ -503,55 +403,30 @@ async fn run_project_turn(origin: &str, input: &AdapterInput, scenario: &str) ->
             _ => AdapterOutput::error("invalid_admission", "Expected an accepted project turn"),
         };
     }
-    let write_uncertain = match result {
-        Ok(_) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "unexpected_write_success",
-                "Expected uncertain transport drop on start_turn, but call succeeded",
-            );
+    let result = client.start_turn_with_reconciliation(start_req).await;
+    let _ = client.shutdown().await;
+    match result {
+        Ok(StartTurnOutcome::Acknowledged(_)) => {
+            AdapterOutput::error("unexpected_write_success", "Expected a lost write reply")
         }
-        Err(err) if err.is_code(ErrorCode::ServiceUnavailable) => true,
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
-                "write_failed",
-                summarize_error("start_turn", &err, &input.bearer_token),
-            );
-        }
-    };
-
-    let reconciled_turn_id = match client
-        .get_active_turn(SessionActiveTurnRequest {
-            session_id: input.session_id.clone(),
-        })
-        .await
-    {
-        Ok(resp) => resp
-            .active_turn
-            .map(|active| active.active_turn.identity.turn_id),
-        Err(err) => {
-            let _ = client.shutdown().await;
-            return AdapterOutput::error(
+        Err(err) => AdapterOutput::error(
+            "write_failed",
+            summarize_error("start_turn", &err, &input.bearer_token),
+        ),
+        Ok(StartTurnOutcome::Uncertain { observation, .. }) => match *observation {
+            Err(err) => AdapterOutput::error(
                 "reconcile_failed",
                 summarize_error("get_active_turn", &err, &input.bearer_token),
-            );
-        }
-    };
-
-    let _ = client.shutdown().await;
-
-    match reconciled_turn_id {
-        Some(turn_id) => {
-            let mut out = AdapterOutput::ok();
-            out.reconciled_turn_id = Some(turn_id);
-            out.write_uncertain = Some(write_uncertain);
-            out
-        }
-        None => AdapterOutput::error(
-            "reconcile_missing_turn",
-            "Active turn reconciliation returned no active turn",
-        ),
+            ),
+            Ok(resp) => match resp.active_turn {
+                Some(active) => AdapterOutput {
+                    reconciled_turn_id: Some(active.active_turn.identity.turn_id),
+                    write_uncertain: Some(true),
+                    ..AdapterOutput::ok()
+                },
+                None => AdapterOutput::error("reconcile_missing_turn", "No active turn observed"),
+            },
+        },
     }
 }
 

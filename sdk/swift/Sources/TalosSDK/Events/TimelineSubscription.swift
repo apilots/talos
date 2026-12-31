@@ -111,15 +111,10 @@ struct TimelineSink: Sendable {
             }
             notification = .messageQueueChanged(revision: revision)
         case let name where name.hasPrefix("timeline/"):
-            guard let record = try? value.decode(Wire.TimelineEvent.self), !record.eventId.isEmpty else {
+            guard let record = try? value.decode(Wire.TimelineEvent.self) else {
                 throw ServiceError.invalidResponse
             }
-            let identity: Wire.AgentTurnRef
-            switch record.event {
-            case .agent(let event): identity = event.identity
-            case .systemNotice(let notice): identity = notice.identity
-            }
-            guard identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
+            try record.validateSession(sessionID)
             notification = .timeline(method: name, record: record)
         default: return true
         }
@@ -132,4 +127,15 @@ struct TimelineSink: Sendable {
     }
 
     static let interrupted = TimelineTermination(reason: "interrupted", message: "Timeline stream closed.", error: nil)
+}
+
+extension Wire.TimelineEvent {
+    func validateSession(_ sessionID: String) throws {
+        let identity: Wire.AgentTurnRef
+        switch event {
+        case .agent(let event): identity = event.identity
+        case .systemNotice(let notice): identity = notice.identity
+        }
+        guard !eventId.isEmpty, identity.sessionId == sessionID else { throw ServiceError.invalidResponse }
+    }
 }

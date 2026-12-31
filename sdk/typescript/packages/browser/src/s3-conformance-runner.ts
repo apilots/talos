@@ -6,6 +6,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { AppProtocol, GatewayRpcMethodMap } from "./index";
 
 export interface S3ScenarioInput {
+  expectedEventCount?: number;
+  interruptionCount?: number;
   targetComputer: string;
   alternateComputer?: string | null;
   sessionId: string;
@@ -37,12 +39,6 @@ function ensureBrowserEventSourceGlobals(): void {
   if (typeof g.window === "undefined") {
     g.window = { clearTimeout, setTimeout };
   }
-}
-
-function classifyError(error: unknown, sdk: typeof import("./index"), fallback = "sdk_error"): string {
-  if (error instanceof sdk.TalosApiError) return error.code;
-  if (error instanceof sdk.TalosHttpError) return `http_${error.status}`;
-  return fallback;
 }
 
 function delay(ms: number): Promise<void> {
@@ -109,43 +105,13 @@ export async function runS3Scenario(
     }
 
     case "history-and-timeline-resume": {
-      await scoped.sessions.historyById(input.sessionId);
-      const seen = new Set<string>();
       const receivedEventIds: string[] = [];
-      let cursor: string | undefined;
-
-      const record = (event: AppProtocol.TimelineEvent) => {
-        const validated = sdk.parseTimelineEvent(event);
-        if (!seen.has(validated.eventId)) {
-          seen.add(validated.eventId);
-          receivedEventIds.push(validated.eventId);
-        }
-        cursor = validated.eventId;
-      };
-
-      try {
-        await scoped.turns.events(input.sessionId, undefined, record);
-        if (!cursor) {
-          return {
-            status: "error",
-            errorCode: "missing_initial_event",
-            receivedEventIds,
-          };
-        }
-        const recovery = await scoped.sessions.recoverTimelineById(input.sessionId, cursor);
-        for (const event of recovery.replay.events) {
-          record(event);
-        }
-        const resumeCursor = recovery.replay.highWaterMarkEventId ?? cursor;
-        await scoped.turns.events(input.sessionId, resumeCursor, record);
-        return { status: "ok", receivedEventIds };
-      } catch (error) {
-        return {
-          status: "error",
-          errorCode: classifyError(error, sdk),
-          receivedEventIds,
-        };
-      }
+      const stop = new AbortController();
+      await scoped.observeTimeline(input.sessionId, event => {
+        receivedEventIds.push(event.eventId);
+        if (receivedEventIds.length === input.expectedEventCount) stop.abort();
+      }, stop.signal, input.interruptionCount);
+      return { status: "ok", receivedEventIds };
     }
 
     case "retry-admission": {
@@ -164,38 +130,12 @@ export async function runS3Scenario(
 
     case "write-uncertain-reconcile": {
       const startRequest = input.casePayloads["project-first-turn"] as AppProtocol.StartTurnRequest;
-      let writeUncertain = false;
-      let reconciledTurnId: string | null = null;
-
-      try {
-        const ack = await scoped.turns.start(startRequest);
-        reconciledTurnId = ack.turnId;
-      } catch (error) {
-        if (error instanceof sdk.TalosApiError || error instanceof sdk.TalosHttpError) {
-          return {
-            status: "error",
-            errorCode: classifyError(error, sdk),
-            writeUncertain: false,
-            reconciledTurnId: null,
-          };
-        }
-        writeUncertain = true;
-      }
-
-      if (writeUncertain) {
-        const active = await scoped.sessions.activeTurnById(input.sessionId);
-        reconciledTurnId = active.activeTurn?.identity?.turnId ?? null;
-      }
-
-      if (!reconciledTurnId) {
-        return {
-          status: "error",
-          errorCode: "invalid_active_turn_shape",
-          writeUncertain,
-          reconciledTurnId: null,
-        };
-      }
-      return { status: "ok", writeUncertain, reconciledTurnId };
+      const result = await scoped.startTurnWithReconciliation(startRequest);
+      return {
+        status: "ok",
+        writeUncertain: result.uncertain,
+        reconciledTurnId: result.uncertain ? result.activeTurn?.identity.turnId : result.admission.turnId,
+      };
     }
 
     case "preview-cancel-and-range": {

@@ -97,13 +97,20 @@ func pin(_ sessionID: String, on gateway: GatewayClient) async throws -> Wire.Se
   Complete business error envelopes expose typed `GatewayAPIError.detail`.
   The high-level service interfaces use `ServiceError`.
 - Keep the same client request ID across retries of an uncertain Turn.
+  `gateway.api.startTurnWithReconciliation(_:)` dispatches once. On a lost
+  response it reads the active turn once.
+  An `.uncertain` result may include a candidate turn ID.
+  This does not establish that the request was accepted.
   `prepareAutomation(text:mode:)` resolves slash input and checks the
   Computer's enabled System Skills. Persist the resolved activation with the
   original Turn. Scheduling and execution remain Gateway responsibilities.
 - Use `subscribeTimeline` on the Computer client or JSON-RPC transport and
   consume the ordered event stream. SSE handles have local IDs. RPC handles
   retain the server subscription ID. Refresh queue and automation snapshots
-  after reconnect. Recover missed Timeline events from the last applied ID.
+  after reconnect. For persisted events only, `gateway.followTimeline` starts
+  after a supplied event ID or the latest stable history. It follows replay
+  pages and deduplicates by session sequence before reconnecting. Return
+  false from the callback to stop. Set `maxRecoveries` to bound reconnects.
 - Use `uploadFile` and `publishArtifact` with Data, `downloadFile` for
   in-memory downloads and `streamFilePreview` for chunked consumption.
   HTTP multipart uploads buffer the request. `connectDesktop` accepts a

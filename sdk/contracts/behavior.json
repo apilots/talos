@@ -10,10 +10,10 @@
     "invocation": "Runner executes the adapter command once per scenario with environment variables below.",
     "env": {
       "TALOS_S3_ORIGIN": "Loopback HTTP origin, e.g. http://127.0.0.1:54321",
-      "TALOS_S3_SCENARIO": "Scenario id, or positive-operations for scenarios with examples",
+      "TALOS_S3_SCENARIO": "Scenario id, or positive-operations for examples and generated flows",
       "TALOS_S3_INPUT": "JSON object with targetComputer, alternateComputer, sessionId, bearerToken (synthetic), and casePayloads resolved from cases.json",
-      "TALOS_S3_CASES": "For positive-operations only, input JSON file mapping operation IDs to public call parameters.",
-      "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by operation ID to this JSON file.",
+      "TALOS_S3_CASES": "For positive-operations only, operation-to-input map or ordered waves of concurrent {id, op, params} calls.",
+      "TALOS_S3_RESULTS": "For positive-operations only, write decoded SDK results keyed by step ID for waves, otherwise operation ID to this JSON file.",
       "TALOS_S3_TIMEOUT_MS": "Per-scenario timeout in milliseconds"
     },
     "stdout": {
@@ -33,6 +33,40 @@
       }
     }
   },
+  "statefulScenarios": [
+    "history-and-timeline-resume",
+    "timeline-overlapping-window",
+    "timeline-paged-backlog",
+    "timeline-empty-replay",
+    "timeline-two-reconnects",
+    "timeline-live-rejoin",
+    "write-uncertain-reconcile",
+    "session-fork-and-open",
+    "session-two-turns",
+    "session-reenter",
+    "session-rename",
+    "parallel-sessions",
+    "parallel-follow-ups",
+    "parallel-reverse-return",
+    "parallel-session-isolation",
+    "goal-create-and-edit",
+    "goal-pause-resume-clear",
+    "loop-edit-stop-history",
+    "swarm-confirm-plan",
+    "queue-add-and-list",
+    "queue-edit-in-place",
+    "queue-reorder",
+    "queue-delete-selected",
+    "queue-start-and-steer",
+    "team-dispatch",
+    "team-continue-chat",
+    "team-report-back",
+    "team-multiple-branches",
+    "team-cancel-branch",
+    "team-approve-work",
+    "team-answer-question",
+    "team-consecutive-approvals"
+  ],
   "scenarios": [
     {
       "id": "positive-operations",

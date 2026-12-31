@@ -10,6 +10,8 @@ private struct AdapterInput: Decodable {
     let previewId: String?
     let entryPath: String?
     let bearerToken: String
+    let expectedEventCount: Int?
+    let interruptionCount: Int?
     let casePayloads: [String: GatewayValue]?
 }
 
@@ -65,7 +67,33 @@ struct TalosS3Adapter {
             throw ServiceError.invalidRequest
         }
         let data = try Data(contentsOf: URL(fileURLWithPath: source))
-        let cases = try JSONDecoder().decode([String: GatewayValue].self, from: data)
+        struct Step: Decodable, Sendable {
+            let id: String
+            let op: String
+            let params: GatewayValue
+        }
+        var results: [String: GatewayValue] = [:]
+        if let waves = try? JSONDecoder().decode([[Step]].self, from: data) {
+            for wave in waves {
+                try await withThrowingTaskGroup(of: (String, GatewayValue).self) { group in
+                    for step in wave {
+                        group.addTask {
+                            (step.id, try await positiveRPC(step.op, step.params, gateway.api))
+                        }
+                    }
+                    for try await (id, result) in group { results[id] = result }
+                }
+            }
+        } else {
+            let cases = try JSONDecoder().decode([String: GatewayValue].self, from: data)
+            results = try await runCases(cases, http: http, gateway: gateway)
+        }
+        try JSONEncoder().encode(results).write(to: URL(fileURLWithPath: destination))
+    }
+
+    private static func runCases(
+        _ cases: [String: GatewayValue], http: HTTPClient, gateway: GatewayClient
+    ) async throws -> [String: GatewayValue] {
         var results: [String: GatewayValue] = [:]
         for (method, params) in cases.sorted(by: { $0.key < $1.key }) {
             switch method {
@@ -90,7 +118,7 @@ struct TalosS3Adapter {
                 results[method] = try await positiveRPC(method, params, gateway.api)
             }
         }
-        try JSONEncoder().encode(results).write(to: URL(fileURLWithPath: destination))
+        return results
     }
 
     static func main() async {
@@ -247,52 +275,17 @@ struct TalosS3Adapter {
         talos: TalosClient, input: AdapterInput, credential: Credential
     ) async throws -> AdapterOutput {
         let gateway = try talos.forComputer(input.targetComputer, credential: credential)
-        let history = try await gateway.api.sessionHistory(.init(sessionId: input.sessionId))
-
-        var seen = Set<String>()
         var ordered: [String] = []
-        var cursor: String? = history.lastStableEventId.value
-
-        func record(_ eventID: String) {
-            if seen.insert(eventID).inserted {
-                ordered.append(eventID)
-            }
-            cursor = eventID
-        }
-
-        let initial = try gateway.subscribeTimeline(sessionID: input.sessionId)
         do {
-            for try await notification in initial.events {
-                if case .timeline(_, let event) = notification {
-                    record(event.eventId)
-                }
+            try await gateway.followTimeline(
+                sessionID: input.sessionId, maxRecoveries: input.interruptionCount ?? 1
+            ) { event in
+                ordered.append(event.eventId)
+                return ordered.count != input.expectedEventCount
             }
-        } catch let termination as TimelineTermination where termination.reason == "interrupted" {
-            // Expected stream interruption before recovery.
+        } catch let end as TimelineTermination where end.reason == "interrupted" && input.expectedEventCount == nil {
+            // Older runners use EOF instead of an explicit event count.
         }
-
-        let recovery = try await gateway.api.timelineRecover(.init(
-            afterEventId: cursor.map(GatewayField.value) ?? .absent,
-            sessionId: input.sessionId
-        ))
-        for event in recovery.replay.events {
-            record(event.eventId)
-        }
-        if let hwm = recovery.replay.highWaterMarkEventId.value {
-            cursor = hwm
-        }
-
-        let resumed = try gateway.subscribeTimeline(sessionID: input.sessionId, sinceEventID: cursor)
-        do {
-            for try await notification in resumed.events {
-                if case .timeline(_, let event) = notification {
-                    record(event.eventId)
-                }
-            }
-        } catch let termination as TimelineTermination where termination.reason == "interrupted" {
-            // Stream closed after final event.
-        }
-
         return AdapterOutput(status: "ok", receivedEventIds: ordered)
     }
 
@@ -307,26 +300,16 @@ struct TalosS3Adapter {
             guard ack.status == .accepted, ack.sessionId == input.sessionId else { throw ServiceError.invalidResponse }
             return AdapterOutput(status: "ok", turnId: ack.turnId)
         }
-        var writeUncertain = false
-        do {
-            _ = try await gateway.api.turnStart(startRequest)
-        } catch ServiceError.network {
-            writeUncertain = true
-        }
-
-        guard writeUncertain else {
+        switch try await gateway.api.startTurnWithReconciliation(startRequest) {
+        case .acknowledged:
             return AdapterOutput(status: "error", errorCode: "expected_uncertain_write", writeUncertain: false)
+        case .uncertain(let candidate):
+            return AdapterOutput(
+                status: candidate == nil ? "error" : "ok",
+                errorCode: candidate == nil ? "turn_not_reconciled" : nil,
+                reconciledTurnId: candidate, writeUncertain: true
+            )
         }
-
-        let active = try await gateway.api.sessionActiveTurn(.init(sessionId: input.sessionId))
-        if let turnID = active.activeTurn.value?.identity.turnId {
-            return AdapterOutput(status: "ok", reconciledTurnId: turnID, writeUncertain: true)
-        }
-        let recovery = try await gateway.api.timelineRecover(.init(sessionId: input.sessionId))
-        if let turnID = recovery.activeTurn.value?.identity.turnId {
-            return AdapterOutput(status: "ok", reconciledTurnId: turnID, writeUncertain: true)
-        }
-        return AdapterOutput(status: "error", errorCode: "turn_not_reconciled", writeUncertain: true)
     }
 
     private static func runPreviewCancelAndRange(

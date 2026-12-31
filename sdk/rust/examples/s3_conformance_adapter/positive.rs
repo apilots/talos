@@ -15,7 +15,7 @@ pub(super) async fn run(origin: &str, input: &AdapterInput) -> AdapterOutput {
         Ok(client) => client,
         Err(output) => return *output,
     };
-    let result = run_cases(&mut client).await;
+    let result = run_cases(&mut client, origin, input).await;
     let _ = client.shutdown().await;
     match result {
         Ok(()) => AdapterOutput::ok(),
@@ -26,15 +26,49 @@ pub(super) async fn run(origin: &str, input: &AdapterInput) -> AdapterOutput {
     }
 }
 
-async fn run_cases(client: &mut AppServerClient) -> ProbeResult<()> {
-    let cases: BTreeMap<String, Value> =
-        serde_json::from_slice(&fs::read(env::var("TALOS_S3_CASES")?)?)?;
+#[derive(serde::Deserialize)]
+struct Step {
+    id: String,
+    op: String,
+    params: Value,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Cases {
+    Independent(BTreeMap<String, Value>),
+    Waves(Vec<Vec<Step>>),
+}
+
+async fn run_cases(
+    client: &mut AppServerClient,
+    origin: &str,
+    input: &AdapterInput,
+) -> ProbeResult<()> {
+    let cases: Cases = serde_json::from_slice(&fs::read(env::var("TALOS_S3_CASES")?)?)?;
     let mut results = BTreeMap::new();
-    for (name, params) in cases {
-        let result = invoke(client, &name, params)
-            .await
-            .map_err(|err| format!("{name}: {err}"))?;
-        results.insert(name, result);
+    match cases {
+        Cases::Independent(operations) => {
+            for (name, params) in operations {
+                let result = invoke(client, &name, params)
+                    .await
+                    .map_err(|err| format!("{name}: {err}"))?;
+                results.insert(name, result);
+            }
+        }
+        Cases::Waves(waves) => {
+            for wave in waves {
+                let calls = wave.into_iter().map(|step| async move {
+                    let mut scoped =
+                        connect_scoped(origin, input).map_err(|_| "connection failed")?;
+                    let result = invoke(&mut scoped, &step.op, step.params).await;
+                    let _ = scoped.shutdown().await;
+                    let value = result.map_err(|err| format!("{}: {err}", step.id))?;
+                    Ok::<_, String>((step.id, value))
+                });
+                results.extend(futures_util::future::try_join_all(calls).await?);
+            }
+        }
     }
     fs::write(env::var("TALOS_S3_RESULTS")?, serde_json::to_vec(&results)?)?;
     Ok(())

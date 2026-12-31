@@ -32,12 +32,19 @@ this client, including streams on other Computers.
   failure on the last settled turn, including historical turns. Its timestamp
   is in seconds. Only animate fresh transitions after loading the baseline.
   On interruption, start a new collection to rebuild from server state.
+  Use `observeTimelineCursors(sessionId)` for IDs of newly applied records
+  after the baseline, including individual records from replay pages.
+  This stream skips duplicates and ends when the session becomes idle.
 - Generate and persist the session ID, request ID and text and files before
   `send`. New sessions bind the optional project and choose a supported Provider or inherit the kernel model and
   permission defaults. Continuations omit the provider. A transport error
   leaves admission uncertain. Reconcile against history before attempting
   an explicit retry with identical arguments. Never treat admission as
   completion.
+  For typed requests, `startTurnWithReconciliation(request)` submits once.
+  On a network or availability error it reads the session's active turn.
+  `TurnStartResult.Uncertain` carries the original error and a possible
+  matching turn. Verify the match against history before retrying.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
 

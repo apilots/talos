@@ -44,6 +44,7 @@ export interface SessionEventStreamOptions {
   closeOnTerminal?: boolean;
   turnId?: string;
   onOpen?: () => void;
+  onCompleted?: () => void;
   onAutomationChanged?: (notification: AppProtocol.AutomationChangedNotification) => void;
   onMessageQueueChanged?: (notification: AppProtocol.MessageQueueChangedNotification) => void;
   onActiveTurnChanged?: (notification: AppProtocol.SessionActiveTurnChangedNotification) => void;
@@ -639,6 +640,68 @@ export class TalosClient {
   builtinJobs = createBuiltinJobRpc(this.httpCall);
   messageQueue = createMessageQueueRpc(this.httpCall);
 
+  /** Observe from the durable history boundary. Close the subscription by aborting the signal. */
+  async observeTimeline(
+    sessionId: string,
+    onEvent: (event: AppProtocol.TimelineEvent) => void,
+    signal: AbortSignal,
+    maxRecoveries = 3,
+  ): Promise<void> {
+    const lifetime = AbortSignal.any([signal, (this.routeRoot ?? this).streamLifetime.signal]);
+    if (lifetime.aborted) return;
+    let cursor = (await this.sessions.historyById(sessionId)).lastStableEventId ?? undefined;
+    let completed = false;
+    let delivering = false;
+    let sequence = -1;
+    const deliver = (event: AppProtocol.TimelineEvent) => {
+      if (lifetime.aborted || event.eventSeq <= sequence || event.eventId === cursor) return;
+      delivering = true;
+      onEvent(event);
+      delivering = false;
+      sequence = event.eventSeq;
+      cursor = event.eventId;
+    };
+    for (let attempt = 0; !lifetime.aborted; attempt++) {
+      try {
+        await this.turns.events(sessionId, cursor, deliver, lifetime, {
+          persistent: true,
+          onCompleted: () => { completed = true; },
+        });
+      } catch (error) {
+        if (lifetime.aborted) return;
+        const interrupted = error instanceof TalosStreamTerminatedError && error.reason === "interrupted";
+        if (delivering || (!interrupted && !(error instanceof TypeError)) || attempt >= maxRecoveries) throw error;
+      }
+      if (lifetime.aborted || completed) return;
+      if (attempt >= maxRecoveries) throw new Error("Timeline recovery limit reached");
+      const pages = new Set(cursor ? [cursor] : []);
+      let page = cursor;
+      while (!lifetime.aborted) {
+        const { replay } = await this.sessions.recoverTimelineById(sessionId, page);
+        for (const event of replay.events) deliver(event);
+        if (replay.nextCursor == null) {
+          cursor = replay.highWaterMarkEventId ?? cursor;
+          break;
+        }
+        if (!replay.nextCursor || pages.has(replay.nextCursor)) throw new Error("Invalid timeline cursor");
+        pages.add(replay.nextCursor);
+        page = replay.nextCursor;
+      }
+    }
+  }
+
+  /** After a transport interruption, expose the current candidate without resending the write. */
+  async startTurnWithReconciliation(request: AppProtocol.StartTurnRequest) {
+    const lifetime = (this.routeRoot ?? this).streamLifetime.signal;
+    try {
+      return { uncertain: false as const, admission: await this.turns.start(request) };
+    } catch (error) {
+      if (lifetime.aborted || !(error instanceof TypeError)) throw error;
+      const { activeTurn } = await this.sessions.activeTurnById(request.sessionId);
+      return { uncertain: true as const, activeTurn };
+    }
+  }
+
   turns = {
     withdrawInput: (request: AppProtocol.WithdrawTurnInputRequest) =>
       this.httpCall("turn/withdrawInput", request),
@@ -724,7 +787,10 @@ export class TalosClient {
           }
           const terminated = normalizeSubscriptionTerminatedEvent(payload);
           if (terminated) {
-            if (terminated.reason === "completed") return;
+            if (terminated.reason === "completed") {
+              options?.onCompleted?.();
+              return;
+            }
             throw new TalosStreamTerminatedError(terminated);
           }
           onEvent(parseTimelineEvent(payload));

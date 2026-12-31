@@ -17,7 +17,7 @@ function publicOperation(client: TalosClient, operation: string) {
     "plugin/source": client.plugin.sources, plugin: client.plugin, browser: client.browser, desktop: client.desktop,
     "mcp/server": client.mcp, "mcp/server/credentials": { update: client.mcp.updateCredentials },
     "mcp/server/auth": { start: client.mcp.startAuthentication, read: client.mcp.readAuthentication },
-    auth: client.auth, user: client.user,
+    swarm: client.swarm, auth: client.auth, user: client.user,
   };
   const split = operation.lastIndexOf("/");
   return groups[operation.slice(0, split)][operation.slice(split + 1)] as (params: object) => Promise<unknown>;
@@ -86,10 +86,16 @@ async function invoke(client: TalosClient, operation: string, params: object) {
 export async function runPositiveOperations(client: TalosClient): Promise<void> {
   const { TALOS_S3_CASES, TALOS_S3_RESULTS } = process.env;
   if (!TALOS_S3_CASES || !TALOS_S3_RESULTS) throw new Error("Missing positive operation paths");
-  const cases = JSON.parse(readFileSync(TALOS_S3_CASES, "utf8")) as Record<string, object>;
+  type Call = { id: string; op: string; params: object };
+  const cases = JSON.parse(readFileSync(TALOS_S3_CASES, "utf8")) as Record<string, object> | Call[][];
   const results: Record<string, unknown> = {};
-  for (const operation of Object.keys(cases).sort()) {
-    results[operation] = await invoke(client, operation, cases[operation]);
+  const waves = Array.isArray(cases) ? cases : Object.keys(cases).sort().map(
+    op => [{ id: op, op, params: cases[op] }],
+  );
+  for (const wave of waves) {
+    await Promise.all(wave.map(async ({ id, op, params }) => {
+      results[id] = await invoke(client, op, params);
+    }));
   }
   writeFileSync(TALOS_S3_RESULTS, JSON.stringify(results));
 }

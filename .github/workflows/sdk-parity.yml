@@ -76,7 +76,7 @@ jobs:
             --language rust --platform linux --profile remote_client \
             --source-rev "${{ github.sha }}" --client-rev "${{ github.sha }}" \
             --report output/s3-reports/rust-linux.json
-      - name: Run TypeScript S3 conformance smoke
+      - name: Run TypeScript S3 positive scenarios
         run: |
           mkdir -p output/s3-reports
           python3 -B sdk/contracts/conformance.py \
@@ -98,7 +98,7 @@ jobs:
         run: python3 -B sdk/contracts/check_parity.py bundle --source-rev "${{ github.sha }}"
 
   swift-sdk:
-    name: Swift SDK · bindings, tests, and S3 smoke
+    name: Swift SDK · bindings, tests, and S3 scenarios
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -107,7 +107,7 @@ jobs:
         run: sh sdk/swift/scripts/test.sh
       - name: Build Swift S3 conformance adapter
         run: swift build --package-path sdk/swift
-      - name: Run Swift S3 conformance smoke
+      - name: Run Swift S3 positive scenarios
         run: |
           mkdir -p output/s3-reports
           python3 -B sdk/contracts/conformance.py \
@@ -127,7 +127,7 @@ jobs:
           retention-days: 3
 
   kotlin-sdk:
-    name: Kotlin SDK · bindings, JVM tests, and S3 smoke
+    name: Kotlin SDK · bindings, JVM tests, and S3 scenarios
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -145,7 +145,7 @@ jobs:
           python3 -B -m unittest sdk/kotlin/scripts/test_generate_gateway_bindings.py
       - name: Run Kotlin JVM tests and export S3 classpath
         run: gradle -p sdk/kotlin test writeS3Classpath --no-daemon
-      - name: Run Kotlin S3 conformance smoke
+      - name: Run Kotlin S3 positive scenarios
         run: |
           mkdir -p output/s3-reports
           python3 -B sdk/contracts/conformance.py \
@@ -207,6 +207,14 @@ jobs:
             args+=(--report "$report")
           done
           python3 -B "${args[@]}"
+          python3 - <<'PY'
+          import json, os
+          with open("output/s3-parity-report.json") as f:
+              report = json.load(f)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for target, data in report["targets"].items():
+                  print(f"- {target} — {len(data['statefulScenarios'])} stateful scenarios passed", file=summary)
+          PY
       - name: Upload aggregated S3 parity report
         if: always()
         uses: actions/upload-artifact@v7

@@ -37,7 +37,7 @@ pub use talos_types::swarm::{
 pub use app_server::{
     AppServerClient, AppServerClientConfig, AppServerOwnership, DesktopStream,
     FilePreviewByteRange, FilePreviewResourceResponse, GatewayHealth, GatewayLoginClient,
-    McpOAuthCallback,
+    McpOAuthCallback, ResumableTimeline, StartTurnOutcome,
 };
 pub use contract::{
     AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,

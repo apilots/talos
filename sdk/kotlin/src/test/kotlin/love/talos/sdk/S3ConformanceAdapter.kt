@@ -3,17 +3,25 @@ package love.talos.sdk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -23,6 +31,7 @@ import love.talos.sdk.generated.FilePreviewPrepareRequest
 import love.talos.sdk.generated.FilePreviewReadRequest
 import love.talos.sdk.generated.FilePreviewCloseRequest
 import love.talos.sdk.generated.FilePreviewSource
+import love.talos.sdk.generated.TurnCommandStatus
 import java.io.File
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
@@ -60,7 +69,9 @@ internal object S3ConformanceAdapter {
                         runAccountDirectory(gateway, cases)
                     }
                     "target-isolation-and-logout" -> runTargetIsolationAndLogout(client, gateway, credential, sessionId)
-                    "history-and-timeline-resume" -> runHistoryAndTimelineResume(gateway, sessionId)
+                    "history-and-timeline-resume" -> runHistoryAndTimelineResume(
+                        gateway, sessionId, input["expectedEventCount"]?.jsonPrimitive?.int ?: 3
+                    )
                     "retry-admission" -> {
                         val retry = input.obj("casePayloads").obj("retry-user-message")
                         val ack = gateway.turnRetry(sessionId, retry.required("clientMessageId"),
@@ -71,16 +82,23 @@ internal object S3ConformanceAdapter {
                             put("admittedTurnId", ack.turnId)
                         }
                     }
-                    "project-turn-admission" -> {
-                        val ack = gateway.turnStart(input.obj("casePayloads").obj("project-first-turn"))
-                            .turnAdmission(sessionId)
-                        if (ack.status != AdmissionStatus.ACCEPTED) fail()
+                    "project-turn-admission", "write-uncertain-reconcile" -> {
+                        val request = input.obj("casePayloads").obj("project-first-turn")
+                        val result = gateway.startTurnWithReconciliation(request.read())
                         0 to buildJsonObject {
                             put("status", "ok")
-                            put("turnId", ack.turnId)
+                            when (result) {
+                                is TurnStartResult.Acknowledged -> {
+                                    if (result.response.status != TurnCommandStatus.accepted) fail()
+                                    put("turnId", result.response.turnId)
+                                }
+                                is TurnStartResult.Uncertain -> {
+                                    put("writeUncertain", true)
+                                    put("reconciledTurnId", result.activeTurn?.identity?.turnId)
+                                }
+                            }
                         }
                     }
-                    "write-uncertain-reconcile" -> runWriteUncertainReconcile(gateway, sessionId, input)
                     "preview-cancel-and-range" -> runPreviewCancelAndRange(gateway, input)
                     "supported-relay-discovery" -> {
                         client.checkService()
@@ -100,8 +118,9 @@ internal object S3ConformanceAdapter {
     private suspend fun runPositiveOperations(origin: String, gateway: GatewayClient) {
         val source = File(requireNotNull(System.getenv("TALOS_S3_CASES")))
         val destination = File(requireNotNull(System.getenv("TALOS_S3_RESULTS")))
-        val cases = json.parseToJsonElement(source.readText()).jsonObject
-        val results = cases.toSortedMap().mapValues { (method, params) ->
+        val cases = json.parseToJsonElement(source.readText())
+        val results = if (cases is JsonArray) runWaves(cases, gateway)
+        else cases.jsonObject.toSortedMap().mapValues { (method, params) ->
             when (method) {
                 "auth/mcpOauthCallback" -> JsonPrimitive(TalosClient.mcpOauthCallbackUrl(
                     origin, params.jsonObject.required("state"), code = params.jsonObject.required("code")
@@ -116,6 +135,21 @@ internal object S3ConformanceAdapter {
             }
         }
         destination.writeText(JsonObject(results).toString())
+    }
+
+    private suspend fun runWaves(waves: JsonArray, gateway: GatewayClient): Map<String, JsonElement> = coroutineScope {
+        val results = mutableMapOf<String, JsonElement>()
+        val api = gateway.typed
+        for (wave in waves) {
+            val calls = wave.jsonArray.map { row ->
+                async {
+                    val call = row.jsonObject
+                    call.required("id") to positiveRpc(call.required("op"), call.getValue("params"), api)
+                }
+            }
+            results.putAll(calls.awaitAll())
+        }
+        results
     }
 
     private suspend fun runAccountDirectory(gateway: GatewayClient, cases: JsonObject): Pair<Int, JsonObject> {
@@ -187,65 +221,12 @@ internal object S3ConformanceAdapter {
     private suspend fun runHistoryAndTimelineResume(
         gateway: GatewayClient,
         sessionId: String,
+        count: Int,
     ): Pair<Int, JsonObject> {
-        val observedIds = mutableListOf<String>()
-        withTimeout(5000L) {
-            kotlinx.coroutines.coroutineScope {
-                val job = launch {
-                    gateway.observe(sessionId).collect { snapshot ->
-                        val eventId = snapshot.lastEventId
-                        if (!snapshot.reconnecting && eventId != null) {
-                            observedIds.add(eventId)
-                            if (observedIds.size >= 3) cancel()
-                        }
-                    }
-                }
-                job.join()
-            }
-        }
+        val ids = gateway.observeTimelineCursors(sessionId).take(count).toList()
         return 0 to buildJsonObject {
-            put("status", if (observedIds.isNotEmpty()) "ok" else "error")
-            if (observedIds.isEmpty()) put("errorCode", "no_timeline_events_observed")
-            put("receivedEventIds", buildJsonArray {
-                for (id in observedIds) add(JsonPrimitive(id))
-            })
-        }
-    }
-
-    private suspend fun runWriteUncertainReconcile(
-        gateway: GatewayClient,
-        sessionId: String,
-        input: JsonObject,
-    ): Pair<Int, JsonObject> {
-        var writeUncertain = false
-        try {
-            gateway.turnStart(input.obj("casePayloads").obj("project-first-turn"))
-        } catch (e: TalosException) {
-            if (e.reason == TalosException.Reason.NETWORK || e.reason == TalosException.Reason.UNAVAILABLE) {
-                writeUncertain = true
-            } else {
-                throw e
-            }
-        }
-
-        // Reconcile via real GatewayClient active-turn read without retrying POST /v1/turns/start.
-        val activeResponse = gateway.sessionActiveTurn(buildJsonObject {
-            put("sessionId", sessionId)
-        })
-        val turnId = activeResponse.obj("activeTurn").obj("identity").required("turnId")
-
-        return if (writeUncertain) {
-            0 to buildJsonObject {
-                put("status", "ok")
-                put("writeUncertain", true)
-                put("reconciledTurnId", turnId)
-            }
-        } else {
-            1 to buildJsonObject {
-                put("status", "error")
-                put("errorCode", "reconciliation_failed")
-                put("writeUncertain", writeUncertain)
-            }
+            put("status", "ok")
+            put("receivedEventIds", JsonArray(ids.map(::JsonPrimitive)))
         }
     }
 

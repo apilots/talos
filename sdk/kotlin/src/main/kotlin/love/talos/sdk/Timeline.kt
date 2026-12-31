@@ -37,11 +37,24 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
         fail()
     }
 
-    fun observe(keepListening: Boolean = false): Flow<Snapshot> = http.subscription(observeTimeline(keepListening))
+    fun observe(keepListening: Boolean = false): Flow<Snapshot> = http.subscription(flow<Snapshot> {
+        follow(keepListening, publish = { state, reconnecting ->
+            val snapshot = state.snapshot()
+            emit(if (reconnecting) snapshot.copy(reconnecting = true) else snapshot)
+        })
+    }.distinctUntilChanged().flowOn(Dispatchers.Default))
 
-    private fun observeTimeline(keepListening: Boolean): Flow<Snapshot> = flow {
+    fun cursors(): Flow<String> = http.subscription(flow<String> {
+        follow(keepListening = false, publish = { _, _ -> }, advance = { emit(it) })
+    }.flowOn(Dispatchers.Default))
+
+    private suspend fun follow(
+        keepListening: Boolean,
+        publish: suspend (Projection, Boolean) -> Unit,
+        advance: suspend (String) -> Unit = {},
+    ) {
         var state = load()
-        emit(state.snapshot())
+        publish(state, false)
         var attempts = 0
         var cursorExpired = false
         while (state.running || keepListening) {
@@ -62,14 +75,14 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
                     when {
                         frame.event == "subscription/terminated" -> return@takeWhile false
                         frame.event.startsWith("timeline/") -> {
-                            val change = state.apply(decode<Record>(frame.data))
+                            val change = state.applyAndAdvance(decode<Record>(frame.data), advance)
                             when (change) {
                                 Change.GAP -> return@takeWhile false
                                 Change.RELOAD -> reload = true
                                 Change.PUBLISH -> {
                                     attempts = 0
                                     cursorExpired = false
-                                    emit(state.snapshot())
+                                    publish(state, false)
                                 }
                                 Change.IGNORE -> Unit
                             }
@@ -94,28 +107,37 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
             } else {
                 // EOF and [DONE] are not terminal acknowledgements.
                 if (++attempts > 3) fail(NETWORK)
-                emit(state.snapshot().copy(reconnecting = true))
+                publish(state, true)
                 delay((250L shl (attempts - 1)) + Random.nextLong(150))
                 state = try {
-                    recover(state)
+                    val previous = state.sequence
+                    recover(state, advance).also { if (it.sequence > previous) attempts = 0 }
                 } catch (error: TalosException) {
                     if (!error.cursorExpired) throw error
                     cursorExpired = true
                     load()
                 }
             }
-            emit(state.snapshot())
+            publish(state, false)
         }
-    }.distinctUntilChanged().flowOn(Dispatchers.Default)
+    }
 
-    private suspend fun recover(state: Projection): Projection {
+    private suspend fun Projection.applyAndAdvance(record: Record, advance: suspend (String) -> Unit): Change {
+        val previous = sequence
+        val change = apply(record)
+        // An unrendered notice can advance the cursor even when it doesn't change the snapshot.
+        if (sequence > previous) advance(record.eventId)
+        return change
+    }
+
+    private suspend fun recover(state: Projection, advance: suspend (String) -> Unit): Projection {
         var cursor = state.cursor
         val seen = mutableSetOf<String>()
         do {
             val query = queryParams("sessionId" to sessionId, "afterEventId" to cursor, "replayLimit" to "100")
             val page = http.api.timelineRecover(query).obj("replay").read<Replay>()
             for (record in page.events) {
-                when (state.apply(record)) {
+                when (state.applyAndAdvance(record, advance)) {
                     Change.GAP, Change.RELOAD -> return load()
                     else -> Unit
                 }
