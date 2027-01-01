@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+pub use talos_cloud_sdk::talos_cloud_types::DeviceClientKindDto as CloudLoginClientKind;
 use talos_cloud_sdk::talos_cloud_types::{
     AuthResponseDto, CurrentUserDto, DeviceLoginCancelRequestDto, DeviceLoginPollRequestDto,
     DeviceLoginPollResponseDto, DeviceLoginStartRequestDto, IntrospectionResponseDto,
@@ -47,16 +48,6 @@ impl CloudAuthService {
 pub struct CloudLoginStartRequest {
     pub client_name: String,
     pub client_kind: CloudLoginClientKind,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CloudLoginClientKind {
-    Web,
-    Desktop,
-    Tui,
-    Cli,
-    Mobile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,22 +139,11 @@ impl CloudLoginService {
         persistence: CloudLoginPersistence,
     ) -> TalosResult<CloudLoginStartResponse> {
         self.cleanup_expired_pending(CloudSessionCache::now_ms())?;
-        // The Gateway owns schema export. Let the linked Cloud SDK validate the
-        // shared wire value before starting a grant. Older SDKs lack mobile.
-        let client_kind = serde_json::to_value(request.client_kind)
-            .and_then(serde_json::from_value)
-            .map_err(|error| {
-                TalosError::from_source(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "This Cloud SDK does not support the requested login client kind.",
-                    error,
-                )
-            })?;
         let response = self
             .client
             .device_start(DeviceLoginStartRequestDto {
                 client_name: request.client_name,
-                client_kind,
+                client_kind: request.client_kind,
                 scopes: vec!["talos:runtime".to_string()],
                 code_challenge: None,
             })

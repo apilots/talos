@@ -174,9 +174,7 @@ impl Drop for LoginFixture {
 }
 
 #[tokio::test]
-async fn login_forwards_supported_identities_without_falling_back_to_web() {
-    use talos_cloud_sdk::talos_cloud_types::DeviceClientKindDto;
-
+async fn login_forwards_each_client_kind_unchanged() {
     for kind in ["web", "desktop", "tui", "cli", "mobile"] {
         let fixture = LoginFixture::new().await;
         let request = serde_json::from_value(serde_json::json!({
@@ -187,21 +185,11 @@ async fn login_forwards_supported_identities_without_falling_back_to_web() {
         let result = fixture
             .login
             .start(request, CloudLoginPersistence::None)
-            .await;
-        let starts = fixture.issuer.starts.lock().unwrap();
-        // Exercise both the published SDK and a mobile-capable SDK.
-        if kind == "mobile" && serde_json::from_str::<DeviceClientKindDto>(r#""mobile""#).is_err() {
-            assert_eq!(
-                result.unwrap_err().error_code(),
-                talos_error::ErrorCode::InvalidRequest
-            );
-            assert!(starts.is_empty());
-            assert!(fixture.login.pending.lock().unwrap().is_empty());
-            continue;
-        }
-        assert_eq!(result.unwrap().login_id, LOGIN_ID);
+            .await
+            .unwrap();
+        assert_eq!(result.login_id, LOGIN_ID);
         assert_eq!(
-            *starts,
+            *fixture.issuer.starts.lock().unwrap(),
             [serde_json::json!({
                 "client_name": "Test client",
                 "client_kind": kind,
