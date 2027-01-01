@@ -49,7 +49,11 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/v1/capabilities") where !authorized:
             success(host == "missing.test" ? #"{"relay":false}"# : #"{"relay":true}"#)
         case ("POST", "/v1/auth/login/start") where !authorized:
-            guard fields() == ["client_kind": "web", "client_name": "Talos Swift"] else {
+            let expected = host == "mobile.test"
+                ? ["client_kind": "mobile", "client_name": "Talos iOS"]
+                : ["client_kind": "web", "client_name": "Talos Swift"]
+            guard target == nil, request.value(forHTTPHeaderField: "Authorization") == nil,
+                  fields() == expected else {
                 return respond("Unexpected login request", status: 400)
             }
             let loginHost = host == "rogue.test" ? "cloud.talos.love.other.test" : "cloud.talos.love"
@@ -108,6 +112,14 @@ struct ConnectionTests {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ConnectionURLProtocol.self]
         return HTTPClient(origin: URL(string: "https://" + host)!, configuration: configuration)
+    }
+
+    @Test func mobileLoginUsesTheAppIdentity() async throws {
+        let profile = BrowserLoginProfile(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile)
+        let client = ConnectionClient(http: http("mobile.test"), profile: profile)
+        let attempt = try await client.startLogin()
+        #expect(attempt.id == "a+b")
+        #expect(attempt.url.host == profile.host)
     }
 
     @Test func browserHandoffAndDirectory() async throws {

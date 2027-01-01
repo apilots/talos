@@ -14,6 +14,7 @@ const POLL_INTERVAL_MS: u64 = 1700;
 
 #[derive(Clone, Default)]
 struct LoginIssuer {
+    starts: Arc<Mutex<Vec<serde_json::Value>>>,
     polls: Arc<AtomicUsize>,
     fail_verification: Arc<AtomicBool>,
     hold_verification: Arc<AtomicBool>,
@@ -36,7 +37,8 @@ impl LoginFixture {
         let app = Router::new()
             .route(
                 "/v1/auth/device/start",
-                post(|| async {
+                post(|State(issuer): State<LoginIssuer>, Json(body): Json<serde_json::Value>| async move {
+                    issuer.starts.lock().unwrap().push(body);
                     Json(serde_json::json!({
                         "session_id": LOGIN_ID,
                         "device_code": "device-a",
@@ -168,6 +170,45 @@ impl LoginFixture {
 impl Drop for LoginFixture {
     fn drop(&mut self) {
         self.server.abort();
+    }
+}
+
+#[tokio::test]
+async fn login_forwards_supported_identities_without_falling_back_to_web() {
+    use talos_cloud_sdk::talos_cloud_types::DeviceClientKindDto;
+
+    for kind in ["web", "desktop", "tui", "cli", "mobile"] {
+        let fixture = LoginFixture::new().await;
+        let request = serde_json::from_value(serde_json::json!({
+            "client_name": "Test client",
+            "client_kind": kind,
+        }))
+        .unwrap();
+        let result = fixture
+            .login
+            .start(request, CloudLoginPersistence::None)
+            .await;
+        let starts = fixture.issuer.starts.lock().unwrap();
+        // Exercise both the published SDK and a mobile-capable SDK.
+        if kind == "mobile" && serde_json::from_str::<DeviceClientKindDto>(r#""mobile""#).is_err() {
+            assert_eq!(
+                result.unwrap_err().error_code(),
+                talos_error::ErrorCode::InvalidRequest
+            );
+            assert!(starts.is_empty());
+            assert!(fixture.login.pending.lock().unwrap().is_empty());
+            continue;
+        }
+        assert_eq!(result.unwrap().login_id, LOGIN_ID);
+        assert_eq!(
+            *starts,
+            [serde_json::json!({
+                "client_name": "Test client",
+                "client_kind": kind,
+                "scopes": ["talos:runtime"],
+                "code_challenge": null
+            })]
+        );
     }
 }
 

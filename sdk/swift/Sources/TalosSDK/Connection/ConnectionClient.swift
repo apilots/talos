@@ -1,16 +1,22 @@
-import TalosModels
 import Foundation
+import TalosModels
+import TalosWire
 
-/// The Gateway and Cloud 0.1.3 support browser login, but no native mobile kind.
-/// Identify the initiating app explicitly while using the browser ceremony.
+/// The host constrains the browser destination. The calling app chooses its login identity.
 public struct BrowserLoginProfile: Sendable {
     public static let standard = BrowserLoginProfile(clientName: "Talos Swift", host: "cloud.talos.love")
     public let clientName: String
     public let host: String
+    public let clientKind: Wire.CloudLoginClientKind
 
     public init(clientName: String, host: String) {
+        self.init(clientName: clientName, host: host, clientKind: .web)
+    }
+
+    public init(clientName: String, host: String, clientKind: Wire.CloudLoginClientKind) {
         self.clientName = clientName
         self.host = host
+        self.clientKind = clientKind
     }
 
     func accepts(_ url: URL) -> Bool {
@@ -111,7 +117,7 @@ public struct ConnectionClient: ConnectionService {
             let interval_ms: UInt64
         }
         let result: Start = try await http.post("/v1/auth/login/start", [
-            "client_name": profile.clientName, "client_kind": "web"
+            "client_name": profile.clientName, "client_kind": profile.clientKind.rawValue
         ])
         guard !result.login_id.isEmpty, !result.user_code.isEmpty,
               profile.accepts(result.login_url) else { throw ServiceError.invalidResponse }

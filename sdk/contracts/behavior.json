@@ -82,6 +82,10 @@
     },
     {
       "id": "account-directory",
+      "loginVariants": {
+        "account-directory-ios": {"client_kind": "mobile", "client_name": "Talos iOS"},
+        "account-directory-android": {"client_kind": "mobile", "client_name": "Talos Android"}
+      },
       "profiles": ["remote_client"],
       "positiveOperations": [
         "auth/login/start", "auth/login/status", "auth/login/cancel", "user/current",

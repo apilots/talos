@@ -183,11 +183,11 @@ app package targets and three independent SDK targets, the app composition root 
 runs before the package tests. The iPhone app links the [Swift SDK](../../sdk/swift/README.md) products TalosModels and TalosSDK, plus the
 Features library products. Features groups several modules for the app.
 
-The production origin is fixed to `https://connections.talos.love`. Cloud
-currently has no mobile client kind. The browser flow explicitly identifies
-`Talos iOS` using the existing `web` kind and accepts only HTTPS on
-`cloud.talos.love`. Confirm this compatibility choice with the service
-owner and validate with an authorized account before distribution.
+The production origin is fixed to `https://connections.talos.love`.
+The browser flow identifies `Talos iOS` using the existing `web` kind
+and accepts only HTTPS on `cloud.talos.love`. Switch the browser profile
+to `.mobile` when [Cloud and Connections support it](../contracts/README.md#identity-and-routing).
+Validate login with an authorized account before distribution.
 No app password field, embedded login, redirect token or provider key is used.
 
 Credentials use `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`. The

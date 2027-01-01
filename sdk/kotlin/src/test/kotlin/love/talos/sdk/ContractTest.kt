@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
+import love.talos.sdk.generated.CloudLoginClientKind
+import love.talos.sdk.generated.CloudLoginStartRequest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import java.util.concurrent.TimeUnit
@@ -54,6 +56,22 @@ class ContractTest {
             assertEquals(code != "cancelled", snapshot.lastTurnFailed)
             assertEquals(setOf("demo-turn"), snapshot.completedTurnIds)
         }
+    }
+
+    @Test
+    fun mobileLoginUsesTheAppIdentity() = runBlocking {
+        success(
+            """{"login_id":"mobile","user_code":"ABCD","login_url":"https://cloud.talos.love/authorize","interval_ms":1200,"expires_at_ms":1800000000000}""",
+        )
+        val attempt = api.startLogin(CloudLoginStartRequest(CloudLoginClientKind.mobile, "Talos Android"))
+        assertEquals("mobile", attempt.loginId)
+        val start = request()
+        assertEquals("/v1/auth/login/start", start.path)
+        assertNull(start.getHeader("Authorization"))
+        assertNull(start.getHeader("x-talos-computer"))
+        val identity = decode<JsonObject>(start.body.readUtf8())
+        assertEquals("mobile", identity.string("client_kind"))
+        assertEquals("Talos Android", identity.string("client_name"))
     }
 
     @Test

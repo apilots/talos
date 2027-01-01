@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use talos_cloud_sdk::talos_cloud_types::{
-    AuthResponseDto, CurrentUserDto, DeviceClientKindDto, DeviceLoginCancelRequestDto,
-    DeviceLoginPollRequestDto, DeviceLoginPollResponseDto, DeviceLoginStartRequestDto,
-    IntrospectionResponseDto, LogoutResponseDto, UserRoleDto, UserStatusDto, UserTypeDto,
+    AuthResponseDto, CurrentUserDto, DeviceLoginCancelRequestDto, DeviceLoginPollRequestDto,
+    DeviceLoginPollResponseDto, DeviceLoginStartRequestDto, IntrospectionResponseDto,
+    LogoutResponseDto, UserRoleDto, UserStatusDto, UserTypeDto,
 };
 use talos_cloud_sdk::{CloudSdkError, TalosCloudClient};
 use talos_error::{TalosError, TalosResult};
@@ -56,6 +56,7 @@ pub enum CloudLoginClientKind {
     Desktop,
     Tui,
     Cli,
+    Mobile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,11 +148,22 @@ impl CloudLoginService {
         persistence: CloudLoginPersistence,
     ) -> TalosResult<CloudLoginStartResponse> {
         self.cleanup_expired_pending(CloudSessionCache::now_ms())?;
+        // The Gateway owns schema export. Let the linked Cloud SDK validate the
+        // shared wire value before starting a grant. Older SDKs lack mobile.
+        let client_kind = serde_json::to_value(request.client_kind)
+            .and_then(serde_json::from_value)
+            .map_err(|error| {
+                TalosError::from_source(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "This Cloud SDK does not support the requested login client kind.",
+                    error,
+                )
+            })?;
         let response = self
             .client
             .device_start(DeviceLoginStartRequestDto {
                 client_name: request.client_name,
-                client_kind: map_client_kind(request.client_kind),
+                client_kind,
                 scopes: vec!["talos:runtime".to_string()],
                 code_challenge: None,
             })
@@ -406,15 +418,6 @@ impl AuthService for CloudAuthService {
 
     fn retain_access_token(&self, token: &str) -> TalosResult<crate::AccessTokenLease> {
         self.contexts.retain(token)
-    }
-}
-
-fn map_client_kind(value: CloudLoginClientKind) -> DeviceClientKindDto {
-    match value {
-        CloudLoginClientKind::Web => DeviceClientKindDto::Web,
-        CloudLoginClientKind::Desktop => DeviceClientKindDto::Desktop,
-        CloudLoginClientKind::Tui => DeviceClientKindDto::Tui,
-        CloudLoginClientKind::Cli => DeviceClientKindDto::Cli,
     }
 }
 

@@ -307,7 +307,7 @@ extension GatewaySchema {
         }
     }
     public enum CloudLoginClientKind: String, Codable, Sendable {
-        case web, desktop, tui, cli
+        case web, desktop, tui, cli, mobile
     }
     public enum ContextCompactionOutcome: String, Codable, Sendable {
         case applied, no_changes, rejected_missing_summary, trimmed_fallback_applied, failed_context_still_too_large, failed_provider_error, failed_internal_error
