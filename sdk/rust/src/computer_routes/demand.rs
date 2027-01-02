@@ -1,18 +1,22 @@
 //! Cloudflare Tunnel demand activation, coalescing, and activation handle lifetime.
 
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use talos_types::computer_routes::{
     validate_https_origin, AcquireRouteDemandRequest, PublicForwarderKind,
     ResolveComputerRouteResponse, RouteFailureKind, RouteKind, RouteOperation, RouteReadiness,
+    MAX_ROUTE_DESCRIPTOR_CACHE_SECS,
 };
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::discovery::RouteControlClient;
 use super::selection::{
-    await_coalesced, is_closed_without_result, remaining_budget, ActiveAlternateSession,
-    AdmissionOutcome, ComputerConnectionManager, DemandOutcome, InFlightGuard, SelectedRoute,
+    is_closed_without_result, remaining_budget, ActiveAlternateSession, AdmissionOutcome,
+    CachedResolve, ComputerConnectionManager, DemandOutcome, InFlightGuard, ResolveCacheKey,
+    SelectedRoute,
 };
 use super::transport::RouteError;
 
@@ -20,8 +24,8 @@ use super::transport::RouteError;
 /// `DELETE /v1/computers/{id}/demand/{demandId}` even if the awaiting task is
 /// cancelled or aborted mid-handoff. Fenced by the original operation's
 /// `lifecycle_generation` so a logout-discarded Cloud token is never sent.
-struct DemandReleaseGuard {
-    demand_id: Option<String>,
+pub(super) struct DemandReleaseGuard {
+    demand_id: Mutex<Option<String>>,
     control: RouteControlClient,
     computer_id: String,
     device_key_id: String,
@@ -38,7 +42,7 @@ impl DemandReleaseGuard {
         expected_lifecycle: u64,
     ) -> Self {
         Self {
-            demand_id: Some(demand_id),
+            demand_id: Mutex::new(Some(demand_id)),
             control: manager.control.clone(),
             computer_id: manager.scope.computer_id.clone(),
             device_key_id: manager.device_key_id.clone(),
@@ -52,16 +56,16 @@ impl DemandReleaseGuard {
         *self.lifecycle_rx.borrow() != self.expected_lifecycle
     }
 
-    fn disarm(&mut self) -> Option<String> {
-        self.demand_id.take()
+    fn disarm(&self) -> Option<String> {
+        self.demand_id.lock().expect("demand id").take()
     }
 
-    async fn release_now(&mut self) {
+    async fn release_now(&self) {
         if self.is_fenced() {
-            self.demand_id = None;
+            let _ = self.disarm();
             return;
         }
-        let Some(demand_id) = self.demand_id.take() else {
+        let Some(demand_id) = self.disarm() else {
             return;
         };
         let control = self.control.clone();
@@ -80,10 +84,10 @@ impl DemandReleaseGuard {
 impl Drop for DemandReleaseGuard {
     fn drop(&mut self) {
         if self.is_fenced() {
-            self.demand_id = None;
+            let _ = self.disarm();
             return;
         }
-        let Some(demand_id) = self.demand_id.take() else {
+        let Some(demand_id) = self.disarm() else {
             return;
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -111,6 +115,39 @@ impl Drop for DemandReleaseGuard {
     }
 }
 
+async fn release_shared_demand(guard: Option<Arc<DemandReleaseGuard>>) {
+    if let Some(guard) = guard {
+        if let Ok(owned) = Arc::try_unwrap(guard) {
+            owned.release_now().await;
+        }
+    }
+}
+
+async fn await_coalesced_wake(
+    mut rx: watch::Receiver<Option<Result<DemandOutcome, RouteError>>>,
+    deadline: Instant,
+) -> Result<Option<DemandOutcome>, RouteError> {
+    let remaining = remaining_budget(deadline)?;
+    tokio::time::timeout(remaining, async {
+        loop {
+            if let Some(value) = rx.borrow().clone() {
+                return value.map(Some);
+            }
+            if rx.changed().await.is_err() {
+                // Leader task was cancelled before publishing wake readiness.
+                return Ok(None);
+            }
+        }
+    })
+    .await
+    .map_err(|_| {
+        RouteError::new(
+            RouteFailureKind::ReachabilityTimeout,
+            "Coalesced route operation exceeded deadline.",
+        )
+    })?
+}
+
 impl ComputerConnectionManager {
     pub(super) async fn select_cloudflare_tunnel(
         &self,
@@ -125,30 +162,41 @@ impl ComputerConnectionManager {
         let mut reopen_attempted = false;
 
         loop {
-            let mut demand_guard: Option<DemandReleaseGuard> = None;
+            let mut demand_guard: Option<Arc<DemandReleaseGuard>> = None;
 
             match active_resolved.public_forwarder.readiness {
                 RouteReadiness::Ready => {}
                 RouteReadiness::Wakeable | RouteReadiness::Starting | RouteReadiness::Draining => {
-                    let (outcome, is_leader) = self
+                    let (leader_resolved, guard) = self
                         .activate_tunnel_demand_coalesced(
                             operation,
                             target_session_id,
                             lifecycle_gen,
+                            network_gen,
                             deadline,
                         )
                         .await?;
-                    active_resolved = outcome.resolved;
-                    if is_leader {
-                        if let Ok(token) = self.ensure_active(lifecycle_gen) {
-                            demand_guard = Some(DemandReleaseGuard::new(
-                                self,
-                                outcome.demand_id,
-                                token,
-                                lifecycle_gen,
-                            ));
+                    demand_guard = Some(guard);
+                    active_resolved = match leader_resolved {
+                        Some(resolved) => resolved,
+                        None => {
+                            match self
+                                .resolve_scoped_after_wake(
+                                    target_session_id,
+                                    operation,
+                                    lifecycle_gen,
+                                    deadline,
+                                )
+                                .await
+                            {
+                                Ok(resolved) => resolved,
+                                Err(err) => {
+                                    release_shared_demand(demand_guard).await;
+                                    return Err(err);
+                                }
+                            }
                         }
-                    }
+                    };
                 }
                 RouteReadiness::Unavailable => {
                     return Err(RouteError::new(
@@ -170,9 +218,7 @@ impl ComputerConnectionManager {
                 )
                 .await;
 
-            if let Some(mut guard) = demand_guard {
-                guard.release_now().await;
-            }
+            release_shared_demand(demand_guard).await;
 
             match result {
                 Ok(session) => return Ok(SelectedRoute::Alternate(session)),
@@ -209,6 +255,40 @@ impl ComputerConnectionManager {
         }
     }
 
+    async fn resolve_scoped_after_wake(
+        &self,
+        target_session_id: &str,
+        operation: RouteOperation,
+        lifecycle_gen: u64,
+        deadline: Instant,
+    ) -> Result<ResolveComputerRouteResponse, RouteError> {
+        let resolved = self
+            .resolve_coalesced(
+                target_session_id,
+                vec![operation],
+                None,
+                lifecycle_gen,
+                self.network_generation(),
+                deadline,
+            )
+            .await?;
+        if resolved.public_forwarder.provider != PublicForwarderKind::Cloudflare {
+            return Err(RouteError::new(
+                RouteFailureKind::ConflictingRouteMode,
+                "Resolved public forwarder conflicts with negotiated Cloudflare mode.",
+            )
+            .with_route_kind(RouteKind::Tunnel));
+        }
+        if resolved.public_forwarder.readiness != RouteReadiness::Ready {
+            return Err(RouteError::new(
+                RouteFailureKind::LeaseUnavailableOrExpired,
+                "Cloudflare Tunnel did not remain ready for scoped route resolution.",
+            )
+            .with_route_kind(RouteKind::Tunnel));
+        }
+        Ok(resolved)
+    }
+
     fn invalidate_tunnel_descriptor_cache(&self, target_session_id: &str) {
         let mut state = self.state.lock().expect("manager state");
         state
@@ -217,6 +297,56 @@ impl ComputerConnectionManager {
         state.session_cache.retain(|k, _| {
             !(k.route_kind == RouteKind::Tunnel && k.target_session_id == target_session_id)
         });
+    }
+
+    fn publish_wake_readiness_cache(
+        &self,
+        target_session_id: &str,
+        operation: RouteOperation,
+        lifecycle_gen: u64,
+        network_gen: u64,
+        resolved: &ResolveComputerRouteResponse,
+    ) {
+        let mut state = self.state.lock().expect("manager state");
+        // Evict stale non-Ready resolve entries for this session so followers
+        // resolve fresh operation-scoped descriptors from Control after wake.
+        state.resolve_cache.retain(|k, entry| {
+            !(k.target_session_id == target_session_id
+                && entry.response.public_forwarder.readiness != RouteReadiness::Ready)
+        });
+        if self.lifecycle_generation() == lifecycle_gen
+            && self.network_generation() == network_gen
+            && !self.disposed.load(Ordering::SeqCst)
+        {
+            let ttl_secs = (resolved.expires_at - self.now_secs())
+                .clamp(1, MAX_ROUTE_DESCRIPTOR_CACHE_SECS) as u64;
+            let key = ResolveCacheKey {
+                device_key_id: self.device_key_id.clone(),
+                target_session_id: target_session_id.to_string(),
+                operations: vec![operation],
+                lan_direct_version: None,
+                network_generation: network_gen,
+            };
+            const MAX_BINDINGS: usize = 256;
+            if state.resolve_cache.len() >= MAX_BINDINGS && !state.resolve_cache.contains_key(&key)
+            {
+                if let Some(oldest) = state
+                    .resolve_cache
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.monotonic_expires_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    state.resolve_cache.remove(&oldest);
+                }
+            }
+            state.resolve_cache.insert(
+                key,
+                CachedResolve {
+                    response: resolved.clone(),
+                    monotonic_expires_at: Instant::now() + Duration::from_secs(ttl_secs),
+                },
+            );
+        }
     }
 
     async fn open_tunnel_session_from_resolved(
@@ -291,44 +421,88 @@ impl ComputerConnectionManager {
         }
     }
 
+    /// Coalesce cold Tunnel wake readiness across concurrent operations targeting
+    /// the same session without sharing one caller's operation-scoped descriptor.
+    /// If the current wake leader is cancelled before completion, a surviving
+    /// waiter takes over wake leadership instead of failing spuriously.
     async fn activate_tunnel_demand_coalesced(
         &self,
         operation: RouteOperation,
         target_session_id: &str,
         lifecycle_gen: u64,
+        network_gen: u64,
         deadline: Instant,
-    ) -> Result<(DemandOutcome, bool), RouteError> {
+    ) -> Result<
+        (
+            Option<ResolveComputerRouteResponse>,
+            Arc<DemandReleaseGuard>,
+        ),
+        RouteError,
+    > {
         let key = target_session_id.to_string();
-        let leader = {
-            let mut state = self.state.lock().expect("manager state");
-            if state
-                .in_flight_demands
-                .get(&key)
-                .is_some_and(is_closed_without_result)
-            {
-                state.in_flight_demands.remove(&key);
-            }
-            if let Some(rx) = state.in_flight_demands.get(&key).cloned() {
-                Err(rx)
-            } else {
-                let (tx, rx) = watch::channel(None);
-                state.in_flight_demands.insert(key.clone(), rx.clone());
-                Ok((tx, rx))
-            }
-        };
-        let (leader_tx, leader_rx) = match leader {
-            Ok(pair) => pair,
-            Err(rx) => return await_coalesced(rx, deadline).await.map(|o| (o, false)),
-        };
-        let _guard = InFlightGuard::new(&self.state, key, leader_rx, |s| &mut s.in_flight_demands);
+        loop {
+            self.ensure_active(lifecycle_gen)?;
+            let leader = {
+                let mut state = self.state.lock().expect("manager state");
+                if state
+                    .in_flight_demands
+                    .get(&key)
+                    .is_some_and(is_closed_without_result)
+                {
+                    state.in_flight_demands.remove(&key);
+                }
+                if let Some(rx) = state.in_flight_demands.get(&key).cloned() {
+                    Err(rx)
+                } else {
+                    let (tx, rx) = watch::channel(None);
+                    state.in_flight_demands.insert(key.clone(), rx.clone());
+                    Ok((tx, rx))
+                }
+            };
+            let (leader_tx, leader_rx) = match leader {
+                Ok(pair) => pair,
+                Err(rx) => match await_coalesced_wake(rx, deadline).await? {
+                    Some(outcome) => return Ok((None, outcome.demand_guard)),
+                    None => {
+                        self.ensure_active(lifecycle_gen)?;
+                        let _ = remaining_budget(deadline)?;
+                        continue;
+                    }
+                },
+            };
+            let _guard = InFlightGuard::new(&self.state, key.clone(), leader_rx, |s| {
+                &mut s.in_flight_demands
+            });
 
-        let result = self
-            .execute_tunnel_demand(operation, target_session_id, lifecycle_gen, deadline)
-            .await;
+            let result = self
+                .execute_tunnel_demand(operation, target_session_id, lifecycle_gen, deadline)
+                .await;
 
-        drop(_guard);
-        let _ = leader_tx.send(Some(result.clone()));
-        result.map(|o| (o, true))
+            match result {
+                Ok((resolved, demand_guard)) => {
+                    self.publish_wake_readiness_cache(
+                        target_session_id,
+                        operation,
+                        lifecycle_gen,
+                        network_gen,
+                        &resolved,
+                    );
+                    drop(_guard);
+                    let outcome = DemandOutcome {
+                        demand_guard: demand_guard.clone(),
+                    };
+                    let _ = leader_tx.send(Some(Ok(outcome)));
+                    drop(leader_tx);
+                    return Ok((Some(resolved), demand_guard));
+                }
+                Err(err) => {
+                    drop(_guard);
+                    let _ = leader_tx.send(Some(Err(err.clone())));
+                    drop(leader_tx);
+                    return Err(err);
+                }
+            }
+        }
     }
 
     async fn execute_tunnel_demand(
@@ -337,7 +511,7 @@ impl ComputerConnectionManager {
         target_session_id: &str,
         lifecycle_gen: u64,
         deadline: Instant,
-    ) -> Result<DemandOutcome, RouteError> {
+    ) -> Result<(ResolveComputerRouteResponse, Arc<DemandReleaseGuard>), RouteError> {
         let token = self.ensure_active(lifecycle_gen)?;
         let demand_deadline = deadline.min(Instant::now() + self.demand_max_wait);
         let demand = self
@@ -356,8 +530,7 @@ impl ComputerConnectionManager {
             )
             .await?;
 
-        let mut guard =
-            DemandReleaseGuard::new(self, demand.demand_id.clone(), token, lifecycle_gen);
+        let guard = DemandReleaseGuard::new(self, demand.demand_id.clone(), token, lifecycle_gen);
         let mut retry_delay = Duration::from_millis(demand.retry_after_ms.clamp(10, 5_000));
 
         loop {
@@ -398,13 +571,18 @@ impl ComputerConnectionManager {
                 }
             };
 
+            if resolved.public_forwarder.provider != PublicForwarderKind::Cloudflare {
+                guard.release_now().await;
+                return Err(RouteError::new(
+                    RouteFailureKind::ConflictingRouteMode,
+                    "Resolved public forwarder conflicts with negotiated Cloudflare mode.",
+                )
+                .with_route_kind(RouteKind::Tunnel));
+            }
+
             match resolved.public_forwarder.readiness {
                 RouteReadiness::Ready => {
-                    let demand_id = guard.disarm().unwrap_or(demand.demand_id);
-                    return Ok(DemandOutcome {
-                        resolved,
-                        demand_id,
-                    });
+                    return Ok((resolved, Arc::new(guard)));
                 }
                 RouteReadiness::Wakeable | RouteReadiness::Starting | RouteReadiness::Draining => {
                     retry_delay = (retry_delay * 2).min(Duration::from_secs(2));

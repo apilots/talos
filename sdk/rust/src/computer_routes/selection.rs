@@ -18,6 +18,7 @@ use talos_types::computer_routes::{
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use super::demand::DemandReleaseGuard;
 use super::discovery::{validate_cloud_access_token, validate_control_origin, RouteControlClient};
 use super::network::NetworkObserverState;
 use super::transport::{RemotePlatformAdapter, RemoteRouteTransport, RouteError};
@@ -164,8 +165,7 @@ type CoalescedDemandRx = watch::Receiver<Option<Result<DemandOutcome, RouteError
 
 #[derive(Clone)]
 pub(super) struct DemandOutcome {
-    pub resolved: ResolveComputerRouteResponse,
-    pub demand_id: String,
+    pub demand_guard: Arc<DemandReleaseGuard>,
 }
 
 #[derive(Default)]
