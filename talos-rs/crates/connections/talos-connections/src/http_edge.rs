@@ -398,13 +398,7 @@ pub(super) async fn relay_fallback(
     let forward = server.relay.forward(&actor, &computer_id, request);
     let response = tokio::select! {
         biased;
-        () = guard.revoked() => {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Native device authorization expired.",
-            )
-            .into());
-        }
+        () = guard.revoked() => return Err(guard.interruption_error().into()),
         response = forward => response?,
     };
     let mut response = guard.guard(response);

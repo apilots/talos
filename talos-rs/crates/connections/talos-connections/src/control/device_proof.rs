@@ -263,9 +263,28 @@ pub(super) fn access_scope(
 
 impl Admission {
     pub(crate) fn valid(&self) -> bool {
+        self.attachment.active() && self.authorized()
+    }
+
+    // A lost transport also cancels admission. Only report it as unavailable
+    // while the account, device and lease still authorize this request.
+    pub(crate) fn interruption_error(&self) -> TalosError {
+        if !self.attachment.active() && self.authorized() {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Personal computer product connection is unavailable.",
+            )
+        } else {
+            TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Native device authorization expired.",
+            )
+        }
+    }
+
+    fn authorized(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
         !self.lease_cancel.is_cancelled()
-            && self.attachment.active()
             && self.deployment == self.control.deployment_revision()
             && self.epoch == self.control.authority_epoch()
             && self.proof.verify_current(now, &self.account).is_ok()
