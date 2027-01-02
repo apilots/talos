@@ -147,7 +147,9 @@ struct TalosS3Adapter {
             account: Account(id: "s3-conformance-user", username: "conformance"),
             token: input.bearerToken
         )
-        let talos = TalosClient(http: http)
+        // S3 exercises the existing HTTP contract against a loopback fixture.
+        // Device signing and route selection have separate cryptographic tests.
+        let talos = TalosClient(http: http, automaticDevice: false)
 
         do {
             switch scenario {

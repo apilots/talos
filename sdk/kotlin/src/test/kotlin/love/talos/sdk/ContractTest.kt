@@ -10,6 +10,10 @@ import love.talos.sdk.generated.CloudLoginStartRequest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import java.util.concurrent.TimeUnit
+import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.Signature
+import java.util.Base64
 import kotlin.test.*
 
 class ContractTest {
@@ -698,6 +702,28 @@ class ContractTest {
         val mode = Connections(server.url("/")).negotiatedMode()
         assertEquals(PublicForwarderKind.CLOUDFLARE, (mode as NegotiatedRouteMode.RouteAware).publicForwarder)
         assertEquals("/v1/capabilities", request().path)
+    }
+
+    @Test
+    fun nativeProofVerifiesExactRequestBinding() = runBlocking {
+        val key = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        val publicBytes = key.public.encoded.takeLast(32).toByteArray()
+        val id = "ed25519:" + encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(publicBytes).copyOf(16))
+        val device = RouteDevice(key, id, emptyList())
+        val fields = device.signNative("computer", id, "v2:binding").split('.')
+        assertEquals(5, fields.size)
+        assertEquals("v2", fields[0])
+        assertContentEquals(publicBytes, Base64.getUrlDecoder().decode(fields[1]))
+        val signature = Base64.getUrlDecoder().decode(fields[4])
+        val prefix = "talos-native-v2\ncomputer\n$id\n${fields[2]}\n${fields[3]}\n"
+        fun verifies(binding: String): Boolean = Signature.getInstance("Ed25519").run {
+            initVerify(key.public)
+            update((prefix + binding).encodeToByteArray())
+            verify(signature)
+        }
+        assertTrue(verifies("v2:binding"))
+        assertFalse(verifies("v2:changed"))
     }
 
     @Test

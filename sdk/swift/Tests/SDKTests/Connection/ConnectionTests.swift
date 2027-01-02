@@ -311,6 +311,33 @@ struct ConnectionTests {
         #expect(standalone == .standalone)
     }
 
+    @Test func nativeProofVerifiesExactRequestBinding() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        func url64(_ data: Data) -> String {
+            data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        let id = "ed25519:" + url64(Data(SHA256.hash(data: key.publicKey.rawRepresentation).prefix(16)))
+        let device = try RouteDevice(key: key, approvedDeviceKeyID: id, hosts: [])
+        let proof = try await device.signNative(computerID: "computer", deviceKeyID: id, binding: "v2:binding")
+        let fields = proof.split(separator: ".").map(String.init)
+        #expect(fields.count == 5)
+        guard fields.count == 5 else { return }
+        func decode(_ value: String) -> Data? {
+            let padded = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                + String(repeating: "=", count: (4 - value.count % 4) % 4)
+            return Data(base64Encoded: padded)
+        }
+        let publicBytes = try #require(decode(fields[1]))
+        let signature = try #require(decode(fields[4]))
+        let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: publicBytes)
+        #expect(fields[0] == "v2")
+        #expect(publicBytes == key.publicKey.rawRepresentation)
+        let prefix = "talos-native-v2\ncomputer\n\(id)\n\(fields[2])\n\(fields[3])\n"
+        #expect(publicKey.isValidSignature(signature, for: Data((prefix + "v2:binding").utf8)))
+        #expect(!publicKey.isValidSignature(signature, for: Data((prefix + "v2:changed").utf8)))
+    }
+
     @Test func eventBoundaries() throws {
         var parser = EventParser()
         let input = "\u{FEFF}: keepalive\r\nid: 7\r\nevent: first\r\ndata: 你好\r\ndata: two\r\n\r\ndata: second\r\rdata: incomplete"

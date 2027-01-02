@@ -144,7 +144,12 @@ def make_health() -> dict:
 
 
 def make_capabilities() -> dict:
-    return {"relay": True, "sessionArtifacts": True, "swarm": False}
+    return {
+        "relay": True,
+        "sessionArtifacts": True,
+        "swarm": False,
+        "computerRoutes": {"versions": [1]},
+    }
 
 
 def make_history(scenario_id: str) -> dict:
