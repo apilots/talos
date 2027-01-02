@@ -401,6 +401,37 @@ async fn prewarm_discard_eviction_and_ttl_expiry_reap_cleanly() {
 }
 
 #[tokio::test]
+async fn prewarm_hot_disable_retires_candidates_on_reselection_or_first_turn() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    let mut harness = PrewarmTestHarness::start("prewarm-hot-disable", true, 0, 30).await;
+    let ttl = Arc::new(AtomicU64::new(30));
+    let policy = ttl.clone();
+    harness.provider = harness
+        .provider
+        .with_cache_policy(move || talos_config::AcpConfig {
+            prewarm_ttl_secs: policy.load(Ordering::Relaxed),
+            prewarm_debounce_ms: 0,
+            ..Default::default()
+        });
+    let a = harness.workspace("a");
+    let b = harness.workspace("b");
+    for ws in [&a, &b] {
+        harness.provider.prewarm_standard_session(ws).await.unwrap();
+    }
+    harness.wait_method_count("session/new", 2).await;
+    ttl.store(0, Ordering::Relaxed);
+    harness.provider.prewarm_standard_session(&a).await.unwrap();
+    harness.wait_method_count("session/close", 1).await;
+    let session = harness.run_first_turn(&b, "chat-b", None).await;
+    harness.wait_method_count("session/close", 2).await;
+    assert_eq!(harness.method_count("session/new"), 3);
+    assert_eq!(harness.provider.inner.prewarm.len(), 0);
+    session.close(harness.control.clone()).await.unwrap();
+    harness.shutdown().await;
+}
+
+#[tokio::test]
 async fn prewarm_disabled_missing_dir_or_mismatched_cwd_falls_back_safely() {
     // Non-opted-in provider (Antigravity/Pi/custom) never prewarms.
     let disabled = PrewarmTestHarness::start("prewarm-optout", false, 0, 30).await;

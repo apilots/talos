@@ -35,6 +35,23 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
+  it("falls back to the default when refreshing removes the draft model", async () => {
+    const page = () => <MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
+      <ChatHomePage />
+    </MemoryRouter>;
+    const view = render(page());
+    fireEvent.click(screen.getByText("Select Llama"));
+    expect(screen.getByTestId("composer-model")).toHaveTextContent("ollama:llama-3.3");
+    composer.catalog.mockReturnValue({
+      defaultModelSelection: { modelRef: { provider: "codex", id: "default" }, reasoningEffort: null, agentOptions: {} },
+      models: [],
+    });
+    view.rerender(page());
+    expect(screen.getByTestId("composer-model")).toHaveTextContent("codex:default");
+    fireEvent.click(screen.getByText("Send"));
+    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: null })));
+  });
+
   it("shows Computer defaults without pinning a model or permissions for a new chat", async () => {
     composer.real = true;
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>

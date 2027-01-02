@@ -89,7 +89,11 @@ impl PrewarmPool {
         debounce: Duration,
         ttl: Duration,
     ) -> AgentResult<()> {
-        if ttl.is_zero() || !workspace.root.is_absolute() || !workspace.root.is_dir() {
+        if ttl.is_zero() {
+            inner.prewarm.discard_workspace(workspace);
+            return Ok(());
+        }
+        if !workspace.root.is_absolute() || !workspace.root.is_dir() {
             return Ok(());
         }
         let (tasks, mut shutdown) = {

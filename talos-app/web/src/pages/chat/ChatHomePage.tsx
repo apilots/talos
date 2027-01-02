@@ -181,7 +181,11 @@ export function ChatHomeForm({
   );
   const { data: modelCatalog, isError: catalogError } = catalog;
   const models = modelCatalog?.models;
-  const savedSelection = draftSelection ?? initialModelSelection;
+  const requested = draftSelection ?? initialModelSelection;
+  const defaultRef = modelCatalog?.defaultModelSelection?.modelRef;
+  const removed = requested?.modelRef.id && models && !modelInfoForRef(models, requested.modelRef)
+    && (!defaultRef || modelRefKey(defaultRef) !== modelRefKey(requested.modelRef));
+  const savedSelection = removed ? undefined : requested;
   const nativeSelection = agentModelSelection(modelCatalog, savedSelection);
   const selection = nativeSelection ?? savedSelection ?? modelCatalog?.defaultModelSelection;
   const selectedModel = selection?.modelRef;

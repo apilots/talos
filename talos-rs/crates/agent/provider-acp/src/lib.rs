@@ -67,11 +67,13 @@ pub struct AcpProviderParams {
     pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
 }
 
+type CachePolicy = Arc<dyn Fn() -> talos_config::AcpConfig + Send + Sync>;
+
 /// Shared ACP implementation used by external Agent launch profiles.
 #[derive(Clone)]
 pub struct AcpProvider {
     idle: talos_config::AcpConfig,
-    cache_policy: Option<Arc<dyn Fn() -> talos_config::AcpConfig + Send + Sync>>,
+    cache_policy: Option<CachePolicy>,
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
@@ -520,6 +522,7 @@ impl AgentProvider for AcpProvider {
             self.inspector.clone(),
             self.terminal_stop_grace,
             self.concurrent_prompts,
+            self.cache_policy.clone(),
         ))
     }
 

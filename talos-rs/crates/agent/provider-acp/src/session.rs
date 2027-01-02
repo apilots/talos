@@ -30,6 +30,7 @@ pub struct AcpSession {
     binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
+    cache_policy: Option<crate::CachePolicy>,
     pub(crate) inspection: tokio::sync::RwLock<()>,
     connection: Mutex<Option<crate::connection::Connection>>,
     live: Mutex<Option<LiveSession>>,
@@ -103,6 +104,7 @@ impl AcpSession {
         inspector: Arc<dyn crate::AcpProviderInspector>,
         terminal_stop_grace: Option<std::time::Duration>,
         concurrent_prompts: bool,
+        cache_policy: Option<crate::CachePolicy>,
     ) -> Self {
         let binding_key = AcpBindingKey::from_context(&provider.provider_id, &context);
         Self {
@@ -113,6 +115,7 @@ impl AcpSession {
             binding_key,
             terminal_stop_grace,
             concurrent_prompts,
+            cache_policy,
             inspection: Default::default(),
             connection: Mutex::new(None),
             live: Mutex::new(None),
@@ -209,7 +212,7 @@ impl AcpSession {
             && self.context.bound_agent_id.is_none()
             && prior.is_none()
             && cwd == self.context.workspace.root
-            && self.provider.supports_prewarm
+            && self.prewarm_enabled()
             && self.connection.lock().await.is_none()
         {
             let key = crate::prewarm::PrewarmKey::for_workspace(&self.context.workspace);
@@ -238,7 +241,9 @@ impl AcpSession {
                     }
                     _ => false,
                 };
-                if let (Some(handle), true) = (valid_handle, instructions_match) {
+                if let (Some(handle), true) =
+                    (valid_handle, instructions_match && self.prewarm_enabled())
+                {
                     let crate::prewarm::PreparedSession {
                         mut connection,
                         native,

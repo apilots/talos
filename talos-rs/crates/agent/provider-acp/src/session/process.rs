@@ -3,6 +3,23 @@
 use super::*;
 
 impl AcpSession {
+    pub(super) fn prewarm_enabled(&self) -> bool {
+        if !self.provider.supports_prewarm {
+            return false;
+        }
+        if self
+            .cache_policy
+            .as_ref()
+            .is_some_and(|read| read().prewarm_ttl_secs == 0)
+        {
+            self.provider
+                .prewarm
+                .discard_workspace(&self.context.workspace);
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn matches_binding(
         &self,
         provider: &Arc<ProviderInner>,
