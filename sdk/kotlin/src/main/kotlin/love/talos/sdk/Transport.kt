@@ -435,6 +435,8 @@ internal class Transport(
                             val code = errorObj?.string("code")
                             val message = errorObj?.string("message")
                             if (alternate && (response.code == 401 || response.code == 403 ||
+                                    (response.code == 410 && code != "eventCursorExpired") ||
+                                    response.code in 502..504 ||
                                     code in ALTERNATE_ROUTE_ERROR_CODES)
                             ) {
                                 throw mapAlternateHttpStatus(response.code, code, product!!.routeKind)

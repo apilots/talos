@@ -84,7 +84,10 @@ internal fun OkHttpClient.desktopFrames(
                 val failure = when {
                     response != null && response.code in 300..399 ->
                         TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, alternateKind, code)
-                    response != null && (response.code in listOf(401, 403) || code in ALTERNATE_ROUTE_ERROR_CODES) ->
+                    response != null && (response.code in listOf(401, 403) ||
+                            (response.code == 410 && code != "eventCursorExpired") ||
+                            response.code in 502..504 ||
+                            code in ALTERNATE_ROUTE_ERROR_CODES) ->
                         mapAlternateHttpStatus(response.code, code, alternateKind)
                     t is TalosRouteException -> t
                     else -> classifyAlternateThrowable(t, alternateKind, dispatched = opened.isCompleted)

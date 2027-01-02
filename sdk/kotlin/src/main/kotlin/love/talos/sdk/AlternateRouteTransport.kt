@@ -126,17 +126,20 @@ internal val ALTERNATE_ROUTE_ERROR_CODES = setOf(
     "grantInvalidOrConsumed",
     "staleAuthorityEpoch",
     "operationNotAllowed",
+    "resourceExpired",
 )
 
 internal fun mapAlternateHttpStatus(status: Int, code: String?, kind: RouteKind): IOException = when {
     status in 300..399 -> TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, kind, code)
+    code == "eventCursorExpired" -> TalosException(TalosException.Reason.INVALID_RESPONSE, code)
     status == 401 || code == "unauthenticated" -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, code)
     code == "accessRevoked" -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, kind, code)
     code == "operationNotAllowed" -> TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED, kind, code)
     code == "grantInvalidOrConsumed" -> TalosRouteException(RouteFailureKind.GRANT_INVALID_OR_CONSUMED, kind, code)
     code == "staleAuthorityEpoch" -> TalosRouteException(RouteFailureKind.STALE_AUTHORITY_EPOCH, kind, code)
     status == 403 || code == "permissionDenied" -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, code)
-    code == "eventCursorExpired" -> TalosException(TalosException.Reason.INVALID_RESPONSE, code)
+    status == 410 || code == "resourceExpired" || status in 502..504 ->
+        TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, kind, code)
     else -> TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind, code)
 }
 
