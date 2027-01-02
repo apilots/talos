@@ -196,6 +196,26 @@ async fn server_routes_own_cloud_uuid_locally_and_proxies_remote_http_and_sse() 
 
     let mock_connections = Router::new()
         .route(
+            "/v1/capabilities",
+            get(|| async {
+                let routes = talos_types::computer_routes::DeploymentRouteConfig {
+                    public_forwarder: talos_types::computer_routes::PublicForwarderKind::Native,
+                    relay_advertised: true,
+                    lan_direct_enabled: true,
+                    native_control_enabled: false,
+                }
+                .to_capabilities()
+                .unwrap();
+                Json(ApiResponse::success(
+                    talos_app_protocol::requests::ServerCapabilities {
+                        relay: true,
+                        computer_routes: Some(routes),
+                        ..Default::default()
+                    },
+                ))
+            }),
+        )
+        .route(
             "/v1/computers/:node_id",
             get(
                 move |headers: HeaderMap, AxumPath(node_id): AxumPath<String>| async move {
