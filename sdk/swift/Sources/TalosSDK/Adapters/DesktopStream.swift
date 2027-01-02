@@ -111,7 +111,12 @@ extension GatewayClient {
         } else {
             request.setValue(parts.string, forHTTPHeaderField: "Origin")
             var admission = ["ticket": grant.ticket, "accessToken": token]
-            admission["deviceProof"] = signed.value(forHTTPHeaderField: "x-talos-device-proof")
+            if product != nil {
+                guard let proof = signed.value(forHTTPHeaderField: "x-talos-device-proof") else {
+                    throw ServiceError.unauthorized
+                }
+                admission["deviceProof"] = proof
+            }
             payload = try JSONEncoder().encode(admission)
         }
         guard payload.count <= 8192 else { throw ServiceError.invalidRequest }

@@ -173,19 +173,11 @@ public struct ConnectionClient: ConnectionService {
     }
 
     public func checkService() async throws {
-        if routes != nil || network != nil {
-            do {
-                _ = try await checkServiceNegotiated()
-                return
-            } catch {
-                throw HTTPClient.failure(error)
-            }
+        do {
+            _ = try await checkServiceNegotiated()
+        } catch {
+            throw HTTPClient.failure(error)
         }
-        let health = try await http.health()
-        guard health.status == "healthy", health.service == "talos-connections",
-              health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else { throw ServiceError.unavailable }
-        let capabilities = try await http.capabilities()
-        guard capabilities.relay else { throw ServiceError.unavailable }
     }
 
     public func startLogin() async throws -> LoginAttempt {

@@ -205,20 +205,17 @@ public struct ClientNegotiationPolicy: Sendable, Equatable {
     public let supportedVersions: [UInt32]
     public let supportedLanDirectVersions: [UInt32]
     public let supportedNativeControlVersions: [UInt32]
-    public let allowLegacyNative: Bool
     public let allowStandalone: Bool
 
     public init(
         supportedVersions: [UInt32],
         supportedLanDirectVersions: [UInt32] = [],
         supportedNativeControlVersions: [UInt32] = [],
-        allowLegacyNative: Bool = true,
         allowStandalone: Bool = false
     ) {
         self.supportedVersions = supportedVersions
         self.supportedLanDirectVersions = supportedLanDirectVersions
         self.supportedNativeControlVersions = supportedNativeControlVersions
-        self.allowLegacyNative = allowLegacyNative
         self.allowStandalone = allowStandalone
     }
 
@@ -227,7 +224,6 @@ public struct ClientNegotiationPolicy: Sendable, Equatable {
             supportedVersions: [ComputerRoutesConstants.protocolV1],
             supportedLanDirectVersions: lanDirect ? [ComputerRoutesConstants.lanDirectV1] : [],
             supportedNativeControlVersions: nativeControl ? [ComputerRoutesConstants.nativeControlV1] : [],
-            allowLegacyNative: true,
             allowStandalone: false
         )
     }
@@ -240,7 +236,6 @@ public enum NegotiatedRouteMode: Sendable, Equatable {
         lanDirectVersion: UInt32?,
         nativeControlVersion: UInt32?
     )
-    case legacyNative
     case standalone
 }
 
@@ -266,8 +261,7 @@ public func negotiateComputerRoutes(
         )
     }
     if relay {
-        guard policy.allowLegacyNative else { throw RouteError(.upgradeRequired) }
-        return .legacyNative
+        throw RouteError(.upgradeRequired)
     }
     guard policy.allowStandalone else { throw RouteError(.upgradeRequired) }
     return .standalone

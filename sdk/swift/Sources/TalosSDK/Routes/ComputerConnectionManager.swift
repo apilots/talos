@@ -119,7 +119,7 @@ public actor ComputerConnectionManager {
     public let computerID: String
     let controlOrigin: URL
     private let policy: ClientNegotiationPolicy
-    private let platform: any RoutePlatformProvider
+    private let platform: any ComputerRequestPlatform
     private var automaticDevice: RouteDevice? {
         guard let device = platform as? RouteDevice, device.automatic else { return nil }
         return device
@@ -170,7 +170,7 @@ public actor ComputerConnectionManager {
         credential: Credential,
         computerID: String,
         policy: ClientNegotiationPolicy = .v1Remote(lanDirect: true, nativeControl: false),
-        platform: any RoutePlatformProvider,
+        platform: any ComputerRequestPlatform,
         alternateTransport: any AlternateOriginTransport = URLSessionAlternateTransport(),
         clock: any RouteClock = SystemRouteClock(),
         coldProbeBudgetMs: UInt64 = ComputerRoutesConstants.defaultColdProbeBudgetMs,
@@ -320,22 +320,6 @@ public actor ComputerConnectionManager {
 
     // MARK: - Pilot Operations & Non-Pilot Isolation
 
-    private func checkNativeAccess(_ mode: NegotiatedRouteMode) throws {
-        switch mode {
-        case .legacyNative:
-            return
-        case .standalone:
-            throw RouteError(.upgradeRequired)
-        case .routeAware(_, let forwarder, _, _):
-            switch forwarder {
-            case .native:
-                return
-            case .cloudflare:
-                throw RouteError(.operationNotAllowed, routeKind: .tunnel)
-            }
-        }
-    }
-
     /// Match only generated read routes. Queue listing uses POST on Native and a scoped GET on restricted ingress.
     func routedRead(method: String, path: String, query: [URLQueryItem], body: Data?) async throws -> Data? {
         if method == "POST", path == GatewayRoute.messageQueueList.path, let body {
@@ -382,9 +366,6 @@ public actor ComputerConnectionManager {
         allowWarmFallback: Bool
     ) async throws -> AsyncThrowingStream<ServerEvent, Error> {
         switch selected {
-        case .legacyNative:
-            lastRoute = ActiveRouteObservation(routeKind: .native, origin: nil, routeID: nil, sessionID: nil)
-            return fenceStream(nativeHTTP.events(path, query: query), expectedGeneration: startGen)
         case .nativeFallback(let deviceKeyID):
             lastRoute = ActiveRouteObservation(routeKind: .native, origin: nil, routeID: nil, sessionID: nil)
             let headers = Self.nativeFallbackHeaders(deviceKeyID: deviceKeyID)
@@ -540,11 +521,6 @@ public actor ComputerConnectionManager {
         allowWarmFallback: Bool
     ) async throws -> Data {
         switch selected {
-        case .legacyNative:
-            lastRoute = ActiveRouteObservation(routeKind: .native, origin: nil, routeID: nil, sessionID: nil)
-            let data = try await nativeRead(operation, sessionID: sessionID, path: path, query: query)
-            try ensureSameScope(startGen)
-            return data
         case .nativeFallback(let deviceKeyID):
             lastRoute = ActiveRouteObservation(routeKind: .native, origin: nil, routeID: nil, sessionID: nil)
             let headers = Self.nativeFallbackHeaders(deviceKeyID: deviceKeyID)
@@ -766,15 +742,8 @@ public actor ComputerConnectionManager {
         let gen = try ensureActiveScope()
         let mode = try await discover()
         try ensureSameScope(gen)
-        guard let signer = platform as? any ComputerRequestPlatform,
-              case .routeAware(_, let forwarder, let lanVersion, _) = mode else {
-            if desktop, case .routeAware = mode { throw RouteError(.unauthenticated) }
-            // Keep injected read-only adapters isolated from new restricted operations.
-            try checkNativeAccess(mode)
-            return (ProductRequest(
-                request: request, session: session, generation: gen, network: network, kind: .native,
-                sessionKey: nil, isWarm: false, suppressionKey: nil
-            ), .legacyNative)
+        guard case .routeAware(_, let forwarder, let lanVersion, _) = mode else {
+            throw RouteError(.upgradeRequired)
         }
         let selected: SelectedPath
         if let pinned {
@@ -789,11 +758,9 @@ public actor ComputerConnectionManager {
         }
         try ensureSameScope(gen)
         switch selected {
-        case .legacyNative:
-            throw RouteError(.conflictingRouteMode)
         case .nativeFallback(let deviceID):
             var signed = request
-            let proof = try await signer.signNative(
+            let proof = try await platform.signNative(
                 computerID: computerID, deviceKeyID: deviceID, binding: request.computerBinding(body: body)
             )
             guard HTTPClient.safeHeader(proof), HTTPClient.safeHeader(deviceID) else {
@@ -979,7 +946,6 @@ public actor ComputerConnectionManager {
     }
 
     private enum SelectedPath {
-        case legacyNative
         case nativeFallback(deviceKeyID: String)
         case alternate(SelectedAlternate)
     }
@@ -1005,8 +971,6 @@ public actor ComputerConnectionManager {
         try ensureSameScope(startGen)
 
         switch mode {
-        case .legacyNative:
-            return .legacyNative
         case .standalone:
             throw RouteError(.upgradeRequired)
         case .routeAware(_, let forwarder, let lanDirectVersion, _):
@@ -1481,7 +1445,7 @@ public actor ComputerConnectionManager {
     ) async throws -> CreateRouteSessionResponse {
         let challenge: RouteSessionChallengeResponse
         do {
-            let verifier: any RoutePlatformProvider = try automaticDevice?.pinned(
+            let verifier: any ComputerRequestPlatform = try automaticDevice?.pinned(
                 to: descriptor, resolve: resolved
             ) ?? platform
             if useProbeBudget {
@@ -1684,7 +1648,7 @@ public actor ComputerConnectionManager {
     }
 
     private func runDirectChallengeWithBudget(
-        descriptor: RouteEndpointDescriptor, verifier: any RoutePlatformProvider,
+        descriptor: RouteEndpointDescriptor, verifier: any ComputerRequestPlatform,
         startGen: UInt64
     ) async throws -> RouteSessionChallengeResponse {
         let budgetMs = coldProbeBudgetMs
@@ -1719,7 +1683,7 @@ public actor ComputerConnectionManager {
 
     private func runChallenge(
         descriptor: RouteEndpointDescriptor,
-        verifier: any RoutePlatformProvider,
+        verifier: any ComputerRequestPlatform,
         startGen: UInt64,
         observer: AlternateResponseObserver? = nil
     ) async throws -> RouteSessionChallengeResponse {
@@ -1727,8 +1691,7 @@ public actor ComputerConnectionManager {
             throw RouteError(.malformedDiscovery, routeKind: descriptor.kind)
         }
         try RouteOriginValidator.validateHTTPSOrigin(origin, kind: descriptor.kind)
-        if let signer = verifier as? any ComputerRequestPlatform,
-           !signer.trustsHost(computerID: computerID, origin: origin, keyRef: hostKeyRef, kind: descriptor.kind) {
+        guard verifier.trustsHost(computerID: computerID, origin: origin, keyRef: hostKeyRef, kind: descriptor.kind) else {
             throw RouteError(.originOrPeerMismatch, routeKind: descriptor.kind)
         }
         let nonce = platform.generateNonce()
@@ -1796,10 +1759,9 @@ public actor ComputerConnectionManager {
     private func sendDemand(
         _ method: String, path: String, deviceKeyID: String, body: Data? = nil, expectedGen: UInt64?
     ) async throws -> Data {
-        guard let signer = platform as? any NativeDeviceSigner else { throw RouteError(.unauthenticated) }
         let headers = method == "DELETE" ? ["x-talos-device-key": deviceKeyID] : [:]
         var request = try controlHTTP.makeRequest(method, path, [], body, headers)
-        let proof = try await signer.signNative(
+        let proof = try await platform.signNative(
             computerID: computerID, deviceKeyID: deviceKeyID, binding: request.computerBinding()
         )
         guard HTTPClient.safeHeader(proof) else { throw RouteError(.unauthenticated) }
