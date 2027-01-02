@@ -189,11 +189,25 @@ public struct HTTPClient: Sendable {
         guard let manager = routeGuard ?? selectedNative else {
             return try await send(request) { try await perform(session, request) }
         }
-        // Re-sign each Native read attempt. Restricted origins never trigger a Control bearer retry.
-        return try await send(request) {
-            try await manager.executeProduct(
-                request, session: session, body: body, nativeSelected: selectedNative != nil, perform: perform
-            )
+        // Re-sign each Native read attempt. Keep alternate credentials isolated.
+        do {
+            return try await send(request) {
+                try await manager.executeProduct(
+                    request, session: session, body: body, nativeSelected: selectedNative != nil, perform: perform
+                )
+            }
+        } catch let error as RouteError
+            where error.kind == .unauthenticated
+            && (error.routeKind == .direct || error.routeKind == .tunnel)
+            && externalModelCatalog
+            && request.httpMethod == "GET"
+            && request.url?.path == GatewayRoute.modelList.path {
+            guard let actor else { throw error }
+            let root = scoped(token: actor.token, userID: actor.userID)
+            _ = try await root.verifiedAccount(expectedID: actor.userID)
+            try Task.checkCancellation()
+            // The verified Cloud account remains signed in. Do not replay a denied call.
+            throw ServiceError.server(code: "providerAuthenticationRequired")
         }
     }
 

@@ -2454,19 +2454,22 @@ public actor ComputerConnectionManager {
 
     private func mapControlError(_ error: ServiceError, routeKind: RouteKind? = nil) -> RouteError {
         switch error {
-        case .unauthorized: return RouteError(.unauthenticated, routeKind: routeKind)
+        case .unauthorized: return RouteError(.unauthenticated)
         case .forbidden: return RouteError(.accessDenied, routeKind: routeKind)
         case .unavailable: return RouteError(.leaseUnavailableOrExpired, routeKind: routeKind)
         case .invalidRequest: return RouteError(.operationNotAllowed, routeKind: routeKind)
         case .invalidResponse: return RouteError(.malformedDiscovery, routeKind: routeKind)
-        case .server(let code): return mapServerCode(code, status: 400, routeKind: routeKind)
+        case .server(let code): return mapServerCode(code, status: 400, routeKind: routeKind, fromControl: true)
         case .network: return RouteError(.transportLostBeforeDispatch, routeKind: routeKind)
         }
     }
 
-    private func mapServerCode(_ code: String?, status: Int, routeKind: RouteKind?) -> RouteError {
+    private func mapServerCode(
+        _ code: String?, status: Int, routeKind: RouteKind?, fromControl: Bool = false
+    ) -> RouteError {
         switch code {
-        case "unauthenticated", "unauthorized": return RouteError(.unauthenticated, routeKind: routeKind)
+        case "unauthenticated", "unauthorized":
+            return RouteError(.unauthenticated, routeKind: fromControl ? nil : routeKind)
         case "permissionDenied": return RouteError(.accessDenied, routeKind: routeKind)
         case "accessRevoked": return RouteError(.accessRevoked, routeKind: routeKind)
         case "staleAuthorityEpoch": return RouteError(.staleAuthorityEpoch, routeKind: routeKind)

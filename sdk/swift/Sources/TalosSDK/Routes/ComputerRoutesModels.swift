@@ -141,6 +141,11 @@ public struct RouteError: Error, Sendable, Equatable, CustomStringConvertible {
     public var serviceError: ServiceError {
         switch kind {
         case .unauthenticated:
+            // Alternate-origin (Host) 401 reflects an ephemeral route session/proof rejection,
+            // never Cloud bearer expiry.
+            if routeKind == .direct || routeKind == .tunnel {
+                return .unavailable
+            }
             return .unauthorized
         case .accessDenied, .accessRevoked, .operationNotAllowed, .upgradeRequired:
             return .forbidden
