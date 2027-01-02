@@ -18,14 +18,12 @@ talos-auth.workspace = true
 talos-config.workspace = true
 talos-connections.workspace = true
 talos-error.workspace = true
+talos-fs.workspace = true
 talos-logging.workspace = true
 talos-storage.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
 tokio-util.workspace = true
 tracing.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
 
 [lints]
 workspace = true

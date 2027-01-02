@@ -483,6 +483,63 @@ impl FileSystem for StdFileSystem {
     }
 }
 
+/// Read a non-empty regular file owned by the current user or root, without following symlinks.
+#[cfg(unix)]
+pub fn read_bounded_owned_file(path: &Path, max_bytes: u64, private: bool) -> TalosResult<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+
+    let invalid = || {
+        TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "File must be an absolute path to a bounded, owned regular file with safe permissions.",
+        )
+    };
+
+    if !path.is_absolute() {
+        return Err(invalid());
+    }
+    // Validate the opened descriptor, even if the file is replaced concurrently.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|_| invalid())?;
+    let meta = file.metadata().map_err(|_| invalid())?;
+    // SAFETY: geteuid has no arguments or memory preconditions.
+    let euid = unsafe { libc::geteuid() };
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || (meta.uid() != euid && meta.uid() != 0)
+        || meta.mode() & 0o022 != 0
+        || (private && !matches!(meta.mode() & 0o7777, 0o400 | 0o600))
+        || !(1..=max_bytes).contains(&meta.len())
+    {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| invalid())?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(invalid());
+    }
+    Ok(bytes)
+}
+
+/// Read a non-empty regular file owned by the current user or root, without following symlinks.
+#[cfg(not(unix))]
+pub fn read_bounded_owned_file(
+    _path: &Path,
+    _max_bytes: u64,
+    _private: bool,
+) -> TalosResult<Vec<u8>> {
+    Err(TalosError::new(
+        talos_error::ErrorCode::InvalidRequest,
+        "Bounded owner-checked file reads require Unix file permissions.",
+    ))
+}
+
 /// Read a UTF-8 text file, returning `None` when the file does not exist.
 pub async fn read_file(path: &Path) -> TalosResult<Option<String>> {
     let path = path.to_path_buf();

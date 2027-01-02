@@ -5825,7 +5825,6 @@ name = "talos-connections-bin"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
  "base64 0.22.1",
- "libc",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5833,6 +5832,7 @@ dependencies = [
  "talos-config",
  "talos-connections",
  "talos-error",
+ "talos-fs",
  "talos-logging",
  "talos-storage",
  "tokio",
