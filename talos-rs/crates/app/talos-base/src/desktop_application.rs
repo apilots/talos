@@ -1,5 +1,5 @@
 //! Desktop identity and enrollment over the existing management runtime.
-use super::desktop_cloud::{CloudCall, DesktopCloud, SERVER_TICKET};
+use super::desktop_cloud::{CloudCall, DesktopCloud, ViewerConsumer, SERVER_TICKET};
 use async_trait::async_trait;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
@@ -66,7 +66,11 @@ impl DesktopApplication {
     async fn cloud(&self) -> TalosResult<&DesktopCloud> {
         self.cloud
             .get_or_try_init(|| async {
-                DesktopCloud::for_host(&self.host, &self.config.connections)
+                DesktopCloud::for_host(
+                    &self.host,
+                    &self.config.connections,
+                    ViewerConsumer::DesktopIpc,
+                )
             })
             .await
     }

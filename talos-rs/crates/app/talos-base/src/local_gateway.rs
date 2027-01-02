@@ -68,10 +68,16 @@ pub(super) async fn attach(host: &Arc<ApplicationHost>, host_id: &str, stop: &Ca
             Some(token.expose_secret()),
         )
     } else {
-        let http = http.with_computer_router(Arc::new(
-            crate::desktop_cloud::PersonalComputerRouter::new(host.clone()),
+        let personal_router = Arc::new(crate::desktop_cloud::PersonalComputerRouter::new(
+            host.clone(),
         ));
-        (http.local_router(), None)
+        let http = http.with_computer_router(personal_router.clone());
+        let router = http.local_router().route(
+            "/v1/desktop/stream",
+            axum::routing::get(crate::desktop_cloud::personal_desktop_stream_handler)
+                .with_state(personal_router),
+        );
+        (router, None)
     };
     let result = listen(
         &host.config.talos_paths().talos_home,
@@ -215,7 +221,8 @@ async fn listen(
                         let connection = hyper::server::conn::http1::Builder::new()
                             .timer(hyper_util::rt::TokioTimer::new())
                             .header_read_timeout(std::time::Duration::from_secs(10))
-                            .serve_connection(TokioIo::new(stream), service);
+                            .serve_connection(TokioIo::new(stream), service)
+                            .with_upgrades();
                         tokio::pin!(connection);
                         tokio::select! {
                             _ = &mut connection => {}
