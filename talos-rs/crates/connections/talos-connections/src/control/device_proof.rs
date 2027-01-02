@@ -368,9 +368,18 @@ impl Admission {
 
     pub(crate) fn guard(self, response: Response) -> Response {
         let (parts, body) = response.into_parts();
-        let stream = body
-            .into_data_stream()
-            .take_until(async move { self.revoked().await });
+        // A revoked download must not look like a successfully completed short file.
+        let revoked = Box::pin(async move { self.revoked().await });
+        let stream = futures_util::stream::try_unfold(
+            (body.into_data_stream(), revoked),
+            |(mut body, mut revoked)| async move {
+                tokio::select! {
+                    biased;
+                    () = &mut revoked => Err(axum::Error::new(denied())),
+                    chunk = body.next() => chunk.transpose().map(|item| item.map(|bytes| (bytes, (body, revoked)))),
+                }
+            },
+        );
         Response::from_parts(parts, Body::from_stream(stream))
     }
 }
