@@ -35,7 +35,6 @@ export const DEFAULT_NEGOTIATION_POLICY: ClientNegotiationPolicy = {
   supportedVersions: [COMPUTER_ROUTES_PROTOCOL_V1],
   supportedLanDirectVersions: [LAN_DIRECT_PROTOCOL_V1],
   supportedNativeControlVersions: [NATIVE_CONTROL_PROTOCOL_V1],
-  allowLegacyNative: true,
   allowStandalone: false,
 };
 
@@ -45,7 +44,7 @@ export function serverFeatures(caps?: ExtendedServerCapabilities | null) {
   if (caps && (caps.relay || caps.computerRoutes != null)) {
     try {
       const mode = negotiateComputerRoutes(caps.relay, caps.computerRoutes);
-      computerDirectory = mode.mode === "routeAware" || mode.mode === "legacyNative";
+      computerDirectory = mode.mode === "routeAware";
     } catch (error) {
       if (!(error instanceof RouteSelectionError)) throw error;
       // Never classify an incompatible directory as a local computer.
@@ -108,8 +107,7 @@ export function negotiateComputerRoutes(
   }
   if (advertised == null) {
     if (relay) {
-      if (policy.allowLegacyNative) return { mode: "legacyNative" };
-      throw new RouteSelectionError("upgradeRequired", "Legacy relay-only mode is disallowed by client policy.");
+      throw new RouteSelectionError("upgradeRequired", "Relay deployments must advertise computerRoutes.");
     }
     if (policy.allowStandalone) return { mode: "standalone" };
     throw new RouteSelectionError("upgradeRequired", "Standalone gateway mode is not permitted for a remote Computer.");

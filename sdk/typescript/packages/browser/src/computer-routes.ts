@@ -231,8 +231,11 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, options
       }
     };
     if (proof?.resolve) {
+      if (!device.signNativeRequest) {
+        throw new RouteSelectionError("upgradeRequired", "A Native device signer is required.");
+      }
       const endpoint = base === "talos-cloud://server" && source.fetch ? options.issuer : base;
-      if (!token || !endpoint || new URL(endpoint).protocol !== "https:" || !device.signNativeRequest) {
+      if (!token || !endpoint || new URL(endpoint).protocol !== "https:") {
         throw new RouteSelectionError("unauthenticated", "Automatic device access requires authenticated HTTPS.");
       }
       try {
@@ -244,7 +247,10 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, options
         if (signal?.aborted) throw abortAsRouteError();
         throw error;
       }
-    } else if (proof && device.signNativeRequest) {
+    } else if (proof) {
+      if (!device.signNativeRequest) {
+        throw new RouteSelectionError("upgradeRequired", "A Native device signer is required.");
+      }
       const target = new URL(url);
       const binding = await computerRequestBinding(method, target.pathname + target.search,
         new TextEncoder().encode(serialized), new Headers(headers));

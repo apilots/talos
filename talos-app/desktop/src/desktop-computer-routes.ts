@@ -312,6 +312,9 @@ export function createDesktopCloudRouteFetch(
       const headers = new Headers(request.headers);
       headers.set("authorization", `Bearer ${trustedToken}`);
       for (const [name, value] of Object.entries(binding.nativeHeaders ?? {})) headers.set(name, value);
+      if (!binding.signNativeRequest && !options.computerRoutes.policy?.allowStandalone) {
+        throw new RouteSelectionError("upgradeRequired", "A Native device signer is required.", "native");
+      }
       const native = { method: request.method, body: bytes, headers, signal: scopedSignal };
       const init = binding.signNativeRequest
         ? await signedRequest(request.url, native, binding.signNativeRequest)

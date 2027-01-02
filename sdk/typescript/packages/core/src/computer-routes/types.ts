@@ -41,7 +41,6 @@ export interface ClientNegotiationPolicy {
   supportedVersions: number[];
   supportedLanDirectVersions?: number[];
   supportedNativeControlVersions?: number[];
-  allowLegacyNative: boolean;
   allowStandalone: boolean;
 }
 
@@ -53,7 +52,6 @@ export type NegotiatedRouteMode =
       lanDirectVersion: number | null;
       nativeControlVersion: number | null;
     }
-  | { mode: "legacyNative" }
   | { mode: "standalone" };
 
 export interface RouteEndpointDescriptor {
@@ -476,7 +474,7 @@ export interface SelectedRouteBinding {
   origin: string | null;
   routeId: string | null;
   session: ActiveRouteSessionCredentials | null;
-  /** Present only on negotiated Native fallback (never on legacy Native or alternate origins). */
+  /** Present only on negotiated Native fallback (never on standalone or alternate origins). */
   nativeHeaders?: Record<string, string>;
   signNativeRequest?: (binding: string) => Promise<string>;
   /** Present only on Direct or Tunnel routes for per-request x-talos-device-proof signing. */

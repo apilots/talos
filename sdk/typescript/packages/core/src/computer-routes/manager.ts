@@ -316,7 +316,7 @@ export class ComputerConnectionManager {
     const deviceKeyId = initialKey || this.config.deviceProof.getDeviceKeyId();
     this.assertFenced(authGen, netGen, signal, deviceKeyId);
 
-    if (mode.mode === "legacyNative" || mode.mode === "standalone") {
+    if (mode.mode === "standalone") {
       return {
         kind: "native",
         origin: null,
@@ -765,8 +765,7 @@ export class ComputerConnectionManager {
   ): Promise<SelectedRouteBinding> {
     const authSignal = combineAbortSignals([this.authController.signal, signal]);
     if (provider === "native") {
-      if (!this.config.deviceProof.signNativeRequest && (operation === "computerRequest" ||
-          initialResolve.publicForwarder.descriptor?.capabilities.includes("computerRequest"))) {
+      if (!this.config.deviceProof.signNativeRequest) {
         throw new RouteSelectionError("upgradeRequired", "A Native device signer is required.", "native");
       }
       return {
@@ -774,12 +773,12 @@ export class ComputerConnectionManager {
         origin: null,
         routeId: initialResolve.publicForwarder.descriptor?.routeId ?? null,
         session: null,
-        signNativeRequest: this.config.deviceProof.signNativeRequest && (async binding => {
+        signNativeRequest: async binding => {
           this.assertFenced(authGen, undefined, signal, deviceKeyId);
           const proof = await this.config.deviceProof.signNativeRequest!(this.computerId, binding);
           this.assertFenced(authGen, undefined, signal, deviceKeyId);
           return proof;
-        }),
+        },
         nativeHeaders: {
           [HEADER_NEGOTIATED_NATIVE_FALLBACK]: NATIVE_FALLBACK_LAN_MISS,
           [HEADER_DEVICE_KEY_ID]: deviceKeyId,
@@ -804,8 +803,7 @@ export class ComputerConnectionManager {
           resolved.publicForwarder.readiness === "starting" ||
           resolved.publicForwarder.readiness === "draining"
         ) {
-          if (!this.config.deviceProof.signNativeRequest && (operation === "computerRequest" ||
-              resolved.publicForwarder.descriptor?.capabilities.includes("computerRequest"))) {
+          if (!this.config.deviceProof.signNativeRequest) {
             throw new RouteSelectionError("upgradeRequired", "Demand requires a Native device signer.", "tunnel");
           }
           const opDeadline = this.createDeadlineController(deadlineMs, authSignal);

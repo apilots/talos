@@ -33,9 +33,9 @@ import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
 import {
   combineAbortSignals,
+  negotiateComputerRoutes,
   parsePilotRouteOperation,
   restrictedSessionRead,
-  serverFeatures,
   RouteSelectionError,
   type ComputerConnectionRegistry,
 } from "./computer-routes";
@@ -266,20 +266,23 @@ export class TalosClient {
     const root = this.routeRoot ?? this;
     if (root.computerRoutes) {
       const mode = await root.computerRoutes.ensureNegotiated();
-      return mode.mode === "routeAware" || mode.mode === "legacyNative";
+      return mode.mode === "routeAware";
     }
+    let caps: AppProtocol.ServerCapabilities | null;
     if (root.cachedCapabilities !== undefined) {
-      return serverFeatures(root.cachedCapabilities).computerDirectory;
+      caps = root.cachedCapabilities;
+    } else {
+      if (!root.capabilitiesInFlight) {
+        root.capabilitiesInFlight = root.capabilities.read()
+          .catch(() => null)
+          .finally(() => {
+            root.capabilitiesInFlight = undefined;
+          });
+      }
+      caps = await root.capabilitiesInFlight;
     }
-    if (!root.capabilitiesInFlight) {
-      root.capabilitiesInFlight = root.capabilities.read()
-        .catch(() => null)
-        .finally(() => {
-          root.capabilitiesInFlight = undefined;
-        });
-    }
-    const caps = await root.capabilitiesInFlight;
-    return serverFeatures(caps).computerDirectory;
+    if (!caps || (!caps.relay && caps.computerRoutes == null)) return false;
+    return negotiateComputerRoutes(caps.relay, caps.computerRoutes).mode === "routeAware";
   }
 
   private url(path: string): string {
