@@ -48,6 +48,31 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         })
     }
 
+    fn provider_accounts(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+        refresh: bool,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentProviderAccountStatusResponse>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            self.enabled_definition()?;
+            let kind = self
+                .provider_kind()
+                .ok_or_else(|| TalosError::internal("Missing Provider kind"))?;
+            if !self.inner.capabilities.native_sessions {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Provider does not expose ACP accounts.",
+                ));
+            }
+            self.start_provider().await?;
+            self.inner
+                .provider
+                .provider_accounts(&workspace, kind, refresh)
+                .await
+        })
+    }
+
     fn model_catalog(
         &self,
         workspace: talos_config::EffectiveWorkspace,
@@ -113,6 +138,61 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
                 }
             }
             Ok(catalog)
+        })
+    }
+
+    fn prefetch_model_catalog(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            if !self.inner.capabilities.native_sessions
+                || !matches!(self.inner.key, talos_agent::ProviderInstanceKey::Shared(_))
+            {
+                return Ok(());
+            }
+            self.start_provider().await?;
+            self.inner.provider.prefetch_model_catalog(&workspace).await
+        })
+    }
+
+    fn prewarm_standard_session(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            if !self.inner.capabilities.native_sessions
+                || !matches!(self.inner.key, talos_agent::ProviderInstanceKey::Shared(_))
+            {
+                return Ok(());
+            }
+            self.start_provider().await?;
+            self.inner
+                .provider
+                .prewarm_standard_session(&workspace)
+                .await
+        })
+    }
+
+    fn discard_prewarm_standard_session(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, ()> {
+        Box::pin(async move {
+            let Ok(_permit) = self.execution_permit().await else {
+                return;
+            };
+            if !self.inner.capabilities.native_sessions
+                || !matches!(self.inner.key, talos_agent::ProviderInstanceKey::Shared(_))
+            {
+                return;
+            }
+            self.inner
+                .provider
+                .discard_prewarm_standard_session(&workspace)
+                .await;
         })
     }
 

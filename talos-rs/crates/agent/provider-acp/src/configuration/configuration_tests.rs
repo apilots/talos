@@ -35,56 +35,6 @@ fn model_option() -> schema::SessionConfigOption {
     .description("Active model".to_owned())
 }
 
-struct DummyMemory;
-
-impl talos_memory::UserWorkspaceMemoryReader for DummyMemory {
-    fn read<'a>(
-        &'a self,
-        _scope: &'a talos_memory::MemoryScope,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = talos_error::TalosResult<talos_memory::UserWorkspaceMemorySnapshot>,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async { unreachable!("unused in configuration tests") })
-    }
-
-    fn get_entry<'a>(
-        &'a self,
-        _scope: &'a talos_memory::MemoryScope,
-        _key: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = talos_error::TalosResult<
-                        Option<talos_memory::UserWorkspaceMemoryEntry>,
-                    >,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn list_entries<'a>(
-        &'a self,
-        _scope: &'a talos_memory::MemoryScope,
-        _query: talos_memory::UserWorkspaceMemoryEntryQuery,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = talos_error::TalosResult<Vec<talos_memory::UserWorkspaceMemoryEntry>>,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
 fn test_provider(provider_id: &str, command: &str, args: Vec<String>) -> crate::AcpProvider {
     crate::AcpProvider::new(
         crate::AcpProviderParams {
@@ -99,7 +49,7 @@ fn test_provider(provider_id: &str, command: &str, args: Vec<String>) -> crate::
             attachment_reader: Arc::new(|_| Err(invalid("unused"))),
             save_file: Arc::new(|_, _, _| Box::pin(async { Err(invalid("unused")) })),
             file_limits: Default::default(),
-            memory_reader: Arc::new(DummyMemory),
+            memory_reader: Arc::new(crate::tests::DummyMemory),
         },
         crate::PermissionMapping::FixedFullAccess,
     )

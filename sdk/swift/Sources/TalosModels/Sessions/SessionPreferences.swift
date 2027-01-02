@@ -1,13 +1,13 @@
 /// Existing Sessions retain their Agent Provider. A change targets one setting at a time.
 public protocol SessionPreferencesServing: Sendable {
-    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences
+    func sessionPreferences(sessionID: String, provider: String, refresh: Bool) async throws -> SessionPreferences
     func updateSessionPreferences(_ change: SessionPreferenceChange, expected: SessionPreferences,
                                   confirmedAccess: Bool) async throws -> SessionPreferences
 }
 
 /// Primary Sessions require the explicit Agent binding for model and attachment operations.
 public protocol AgentPrimaryServing: SessionPreferencesServing {
-    func agentPreferences(sessionID: String, provider: String, agentID: String) async throws -> SessionPreferences
+    func agentPreferences(sessionID: String, provider: String, agentID: String, refresh: Bool) async throws -> SessionPreferences
     func sendAgentFiles(_ submission: TurnSubmission, provider: String, agentID: String) async throws -> TurnAdmission
 }
 
@@ -79,7 +79,9 @@ public struct SessionPreferences: Equatable, Sendable {
 
 /// A single provider-scoped read keeps permission and model controls on the same revision.
 public protocol SessionCatalogServing: Sendable {
-    func sessionCatalog(provider: String) async throws -> SessionCatalog
+    func sessionCatalog(provider: String, refresh: Bool) async throws -> SessionCatalog
+    func sessionCatalog(provider: String, refresh: Bool, prewarm: String?) async throws -> SessionCatalog
+    func leaveDraftPrewarm() async
 }
 
 public struct SessionCatalog: Equatable, Sendable {
@@ -97,5 +99,29 @@ public struct SessionCatalog: Equatable, Sendable {
         self.choices = choices
         self.permissionModes = permissionModes
         self.defaultMode = defaultMode
+    }
+}
+
+public extension SessionCatalogServing {
+    func sessionCatalog(provider: String) async throws -> SessionCatalog {
+        try await sessionCatalog(provider: provider, refresh: false)
+    }
+
+    func sessionCatalog(provider: String, refresh: Bool, prewarm _: String?) async throws -> SessionCatalog {
+        try await sessionCatalog(provider: provider, refresh: refresh)
+    }
+
+    func leaveDraftPrewarm() async {}
+}
+
+public extension SessionPreferencesServing {
+    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
+        try await sessionPreferences(sessionID: sessionID, provider: provider, refresh: false)
+    }
+}
+
+public extension AgentPrimaryServing {
+    func agentPreferences(sessionID: String, provider: String, agentID: String) async throws -> SessionPreferences {
+        try await agentPreferences(sessionID: sessionID, provider: provider, agentID: agentID, refresh: false)
     }
 }

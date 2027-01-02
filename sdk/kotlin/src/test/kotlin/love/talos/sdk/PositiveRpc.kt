@@ -17,6 +17,7 @@ internal suspend fun positiveRpc(method: String, params: JsonElement, api: Typed
         "agent/read" -> wire.encodeToJsonElement(api.agentRead(params.jsonObject.read()))
         "agent/send" -> wire.encodeToJsonElement(api.agentSend(params.jsonObject.read()))
         "agent/update" -> wire.encodeToJsonElement(api.agentUpdate(params.jsonObject.read()))
+        "agentProvider/accountStatus" -> wire.encodeToJsonElement(api.agentProviderAccountStatus(params.jsonObject.read()))
         "agentProvider/list" -> wire.encodeToJsonElement(api.agentProviderList(params.jsonObject.read()))
         "agentTeam/create" -> wire.encodeToJsonElement(api.agentTeamCreate(params.jsonObject.read()))
         "agentTeam/list" -> wire.encodeToJsonElement(api.agentTeamList(params.jsonObject.read()))

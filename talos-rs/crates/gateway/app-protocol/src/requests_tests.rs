@@ -363,6 +363,10 @@ fn agent_management_binds_computer_target_from_alias() {
     let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
     for (method, params) in [
         ("agentProvider/list", json!({"nodeId":"personal-computer"})),
+        (
+            "agentProvider/accountStatus",
+            json!({"nodeId":"personal-computer","providerKind":"codex","refresh":true}),
+        ),
         ("agent/list", json!({"nodeId":"personal-computer"})),
         ("agent/read", json!({"agentRef":agent_ref})),
         (

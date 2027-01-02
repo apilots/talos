@@ -12,6 +12,16 @@ export type AgentProviderAvailability = { providerKind: AgentProviderKind, avail
 
 export type AgentProviderListResponse = { data: Array<AgentProviderAvailability>, };
 
+export type AgentProviderAccountStatusRequest = { nodeId: string, providerKind: AgentProviderKind, refresh?: boolean, };
+
+export type AgentProviderAccountStatusResponse = { accounts: Array<AgentProviderAccount>,
+/**
+ * Observation time in Unix seconds.
+ */
+refreshedAt: bigint, };
+
+export type ModelPrewarmIntent = "draft" | "leave";
+
 export type AgentAvatarShape = "orbit" | "clover" | "kite" | "hex" | "capsule" | "pebble" | "arch" | "petal" | "frame" | "wedge" | "ghost" | "cloud" | "octo" | "star" | "screen" | "pentagon" | "drop" | "triangle" | "soft" | "heart" | "talosCat" | "talosClassic" | "forestCourier" | "skyPilot" | "lightKeeper" | "potSprout" | "luckyCat" | "trailTanuki" | "lionDance" | "redPanda";
 
 export type AgentAvatarColor = "ink" | "sand" | "orange" | "coral" | "red" | "pink" | "lilac" | "blue" | "cyan" | "mint" | "olive" | "slate";
@@ -170,7 +180,11 @@ agentId?: string | null,
 /**
  * Force a fresh Provider probe and rewrite the persisted observation snapshot.
  */
-refresh?: boolean, };
+refresh?: boolean,
+/**
+ * Optional new-chat draft selection/leave hint for server-controlled prewarming.
+ */
+prewarm?: ModelPrewarmIntent | null, };
 
 export type ModelListResponse = { permissionModes?: Array<UserPermissionMode>,
 /**
@@ -186,7 +200,7 @@ agentCapabilities?: AgentSessionCapabilities,
  */
 agentInput?: Array<ModelInputKind>, models: Array<ModelInfo>, defaultModelSelection: ModelSelection, agentOptions?: Array<AgentConfigOption>,
 /**
- * Provider-reported authentication, billing mode, and quota for each service.
+ * Legacy field. New clients read agentProvider/accountStatus independently.
  */
 accounts?: Array<AgentProviderAccount>,
 /**

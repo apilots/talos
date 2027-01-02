@@ -80,11 +80,24 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
         return response.data.filter { it.available && it.providerKind in knownProviders }.map { it.providerKind }.distinct()
     }
 
-    override suspend fun providerCatalog(provider: String, agentId: String?): ProviderCatalog {
+    override suspend fun providerCatalog(
+        provider: String,
+        agentId: String?,
+        refresh: Boolean,
+        prewarm: String?,
+    ): ProviderCatalog {
         if (provider !in knownProviders || agentId?.isBlank() == true) fail(INVALID_REQUEST)
-        val query = if (agentId == null) mapOf("nodeId" to node, "providerKind" to provider)
+        val base = if (agentId == null) mapOf("nodeId" to node, "providerKind" to provider)
             else mapOf("agentId" to agentId, "nodeId" to node)
-        return http.api.modelList(query.asParams()).read<Catalog>().project()
+        val withRefresh = if (refresh) base + ("refresh" to "true") else base
+        val params = if (agentId == null && prewarm != null) withRefresh + ("prewarm" to prewarm) else withRefresh
+        return http.api.modelList(params.asParams()).read<Catalog>().project()
+    }
+
+    override suspend fun leaveDraftPrewarm() {
+        runCatching {
+            http.api.modelList(mapOf("nodeId" to node, "prewarm" to "leave").asParams())
+        }
     }
 
     private fun check(row: JsonObject, id: String, provider: String, agent: String?): SessionConfig {
@@ -96,7 +109,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
         return session
     }
 
-    override suspend fun providerSettings(sessionId: String, provider: String, agentId: String?): ProviderSettings {
+    override suspend fun providerSettings(sessionId: String, provider: String, agentId: String?, refresh: Boolean): ProviderSettings {
         val response = try {
             http.api.sessionGet(sessionParams(sessionId))
         } catch (e: TalosException) {
@@ -104,7 +117,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
             val member = ComputerTeams(http).teamMember(agentId)
             if (!member.enabled || !member.available || member.providerKind != provider ||
                 member.conversationSessionId != sessionId) fail(FORBIDDEN)
-            val catalog = providerCatalog(provider, agentId)
+            val catalog = providerCatalog(provider, agentId, refresh)
             val selection = member.metadata?.modelSelection?.read<Selection>()
             val model = selection?.model(catalog.models, catalog.defaultInput) ?: catalog.defaultModel
             return ProviderSettings(sessionId, member.name, provider, agentId,
@@ -112,7 +125,7 @@ internal class ComputerProviders(private val http: Transport) : ProviderGateway 
                 if (selection != null) selection.reasoningEffort else catalog.defaultEffort, null, http.userId, node)
         }
         val session = check(response, sessionId, provider, agentId)
-        return session.project(providerCatalog(provider, agentId))
+        return session.project(providerCatalog(provider, agentId, refresh))
     }
 
     override suspend fun updateProviderSettings(

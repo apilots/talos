@@ -33,7 +33,7 @@ for line in sys.stdin:
     method, rid = req.get('method'), req.get('id')
     if method == 'initialize':
         send(id=rid, result={'protocolVersion':2,'info':{'name':'fixture','version':'1'},
-                             'capabilities':{'auth':{'status':{}},'session':{}}})
+                             'capabilities':{'auth':{'status':{}},'session':{},'quota':{}}})
         statuses = iter([
             ('authenticated', [inactive, dict(active,label='ChatGPT Plus')], None),
             ('authenticated', [dict(active,label='ChatGPT Plus')], 'gateway'),
@@ -49,12 +49,20 @@ for line in sys.stdin:
             ('authenticated', [dict(active,label='ChatGPT Plus')], 'clear'),
             ('unknown', [], 'delayed'),
             ('authenticated', [active], None),
+            ('unauthenticated', [], None),
         ])
+        fail_quota = False
+    elif method == 'quota/status':
+        if fail_quota:
+            send(id=rid, error={'code':-32603,'message':'quota offline'})
+        else:
+            send(id=rid, result={'pools':[]})
     elif method == 'auth/status':
         state, accounts, kind = next(statuses)
         if kind == 'clear':
             send(method='_auth/status_update', params={'authStatus':{'kind':False}})
         elif kind == 'delayed':
+            fail_quota = True
             send(id=rid, result={'state':state,'accounts':accounts})
             send(method='_auth/status_update', params={'authStatus':{'kind':'api_key','label':'Example'}})
             continue
@@ -96,5 +104,12 @@ for line in sys.stdin:
         assert!(!json.contains("private"));
         assert!(!json.contains("Example"));
     }
+    let signed_out = status(&handle, &TestInspector, true).await.unwrap();
+    assert_eq!(
+        signed_out.authentication,
+        Some(AgentAuthenticationState::Unauthenticated)
+    );
+    assert_eq!(signed_out.billing_mode, None);
+    assert_eq!(signed_out.quota, None);
     connection.shutdown().await.unwrap();
 }

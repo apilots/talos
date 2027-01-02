@@ -1,7 +1,7 @@
 //! Local persisted catalog snapshot for ACP Providers.
 //!
 //! Stores only sanitized [`talos_types::ModelListResponse`] observations
-//! (model capabilities, permission modes, and redacted account/quota status)
+//! (model capabilities and permission modes, without account or quota data)
 //! via [`talos_fs::write_json_pretty_with`].
 
 use std::path::{Path, PathBuf};
@@ -9,10 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use talos_fs::{FilePermissions, WriteOptions};
 use talos_types::ModelListResponse;
-
-/// Matches the existing V1 discovery probe TTL so non-refresh reads do not
-/// serve indefinitely stale models, permissions, or account status across upgrades.
-pub(crate) const SNAPSHOT_TTL: Duration = Duration::from_secs(600);
 
 fn snapshot_path(state_root: &Path, provider_id: &str, scope: [u8; 32]) -> PathBuf {
     let mut hex = String::with_capacity(16);
@@ -33,7 +29,7 @@ fn snapshot_path(state_root: &Path, provider_id: &str, scope: [u8; 32]) -> PathB
     state_root
         .join("acp")
         .join(safe_provider)
-        .join(format!("catalog-v2-{hex}.json"))
+        .join(format!("catalog-v3-{hex}.json"))
 }
 
 pub(crate) fn now_millis() -> Option<i64> {
@@ -48,7 +44,7 @@ pub(crate) fn is_fresh(catalog: &ModelListResponse, now_ms: i64, ttl: Duration) 
         return false;
     };
     let ttl_ms = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
-    now_ms >= refreshed_at && now_ms.saturating_sub(refreshed_at) <= ttl_ms
+    now_ms >= refreshed_at && now_ms.saturating_sub(refreshed_at) < ttl_ms
 }
 
 pub(crate) fn load(
@@ -72,7 +68,10 @@ pub(crate) fn load(
         }
     };
     match serde_json::from_slice::<ModelListResponse>(&bytes) {
-        Ok(catalog) => Some(catalog),
+        Ok(mut catalog) => {
+            catalog.accounts.clear();
+            Some(catalog)
+        }
         Err(error) => {
             talos_logging::report_error(
                 &talos_error::TalosError::internal("Invalid ACP catalog snapshot").context(
@@ -177,12 +176,18 @@ mod tests {
 
     #[test]
     fn snapshot_freshness_respects_ttl() {
-        let now = 1_000_000;
-        let fresh = catalog_with_models(1, Some(now - 60_000));
-        let expired = catalog_with_models(1, Some(now - 700_000));
+        let now = 100_000_000;
+        let ttl = Duration::from_secs(talos_config::AcpConfig::default().model_catalog_ttl_secs);
+        let fresh = catalog_with_models(1, Some(now - 86_399_999));
+        let expired = catalog_with_models(1, Some(now - 86_400_000));
         let unstamped = catalog_with_models(1, None);
-        assert!(is_fresh(&fresh, now, SNAPSHOT_TTL));
-        assert!(!is_fresh(&expired, now, SNAPSHOT_TTL));
-        assert!(!is_fresh(&unstamped, now, SNAPSHOT_TTL));
+        assert!(!is_fresh(
+            &catalog_with_models(1, Some(now)),
+            now,
+            Duration::ZERO
+        ));
+        assert!(is_fresh(&fresh, now, ttl));
+        assert!(!is_fresh(&expired, now, ttl));
+        assert!(!is_fresh(&unstamped, now, ttl));
     }
 }

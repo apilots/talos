@@ -1,4 +1,5 @@
 <resources>
+    <string name="provider_refresh_models">Refresh models</string>
     <string name="provider_title">Model and permissions</string>
     <string name="provider_model_title">Model and reasoning</string>
     <string name="provider_model">Model</string>

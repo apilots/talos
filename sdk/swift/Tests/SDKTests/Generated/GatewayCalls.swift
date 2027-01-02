@@ -14,6 +14,7 @@ import Testing
     try await probe.check("agent/read", GatewayAPI.agentRead)
     try await probe.check("agent/send", GatewayAPI.agentSend)
     try await probe.check("agent/update", GatewayAPI.agentUpdate)
+    try await probe.check("agentProvider/accountStatus", GatewayAPI.agentProviderAccountStatus)
     try await probe.check("agentProvider/list", GatewayAPI.agentProviderList)
     try await probe.check("agentTeam/create", GatewayAPI.agentTeamCreate)
     try await probe.check("agentTeam/list", GatewayAPI.agentTeamList)

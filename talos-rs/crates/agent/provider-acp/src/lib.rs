@@ -2,6 +2,7 @@
 
 mod account;
 mod binding;
+mod catalog;
 mod configuration;
 mod connection;
 mod files;
@@ -10,6 +11,7 @@ mod interaction;
 mod native;
 mod output;
 mod permissions;
+mod prewarm;
 mod prompt;
 pub mod provisioning;
 mod session;
@@ -65,10 +67,13 @@ pub struct AcpProviderParams {
     pub memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
 }
 
+type CachePolicy = Arc<dyn Fn() -> talos_config::AcpConfig + Send + Sync>;
+
 /// Shared ACP implementation used by external Agent launch profiles.
 #[derive(Clone)]
 pub struct AcpProvider {
     idle: talos_config::AcpConfig,
+    cache_policy: Option<CachePolicy>,
     discover_on_new: bool,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
@@ -80,6 +85,8 @@ pub struct AcpProvider {
 pub(crate) fn is_primary_session(context: &AgentSessionContext) -> bool {
     context.session_kind == talos_types::SessionKind::Primary
 }
+
+pub(crate) const MAX_BACKGROUND_PROBE_DRAINS: usize = 4;
 
 struct ProviderInner {
     host: Option<AcpHost>,
@@ -99,6 +106,10 @@ struct ProviderInner {
     session_artifacts: bool,
     file_limits: talos_config::FileStorageLimits,
     memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
+    supports_prewarm: bool,
+    probe_drains: Arc<tokio::sync::Semaphore>,
+    prewarm: prewarm::PrewarmPool,
+    catalogs: catalog::Catalogs,
     started: Mutex<Option<StartedProvider>>,
 }
 
@@ -117,6 +128,32 @@ impl ProviderInner {
         concurrent_prompts: bool,
         session: Option<(&AgentOperationControl, talos_types::SessionKind)>,
     ) -> AgentResult<connection::Connection> {
+        self.connect_with_kind(
+            concurrent_prompts,
+            session.map(|(control, _)| control),
+            session.map(|(_, kind)| kind),
+        )
+        .await
+    }
+
+    pub(crate) async fn connect_for_prewarm(
+        &self,
+        concurrent_prompts: bool,
+    ) -> AgentResult<connection::Connection> {
+        self.connect_with_kind(
+            concurrent_prompts,
+            None,
+            Some(talos_types::SessionKind::Standard),
+        )
+        .await
+    }
+
+    async fn connect_with_kind(
+        &self,
+        concurrent_prompts: bool,
+        session_control: Option<&AgentOperationControl>,
+        kind: Option<talos_types::SessionKind>,
+    ) -> AgentResult<connection::Connection> {
         // Subscribe under the start lock, then negotiate independently of other Sessions.
         let (control, shutdown) = {
             let started = self.started.lock().await;
@@ -127,13 +164,10 @@ impl ProviderInner {
                 )
             })?;
             (
-                session
-                    .map_or(&provider.control, |(control, _)| control)
-                    .clone(),
+                session_control.unwrap_or(&provider.control).clone(),
                 provider.shutdown.subscribe(),
             )
         };
-        let kind = session.map(|(_, kind)| kind);
         let mut launch = match kind {
             Some(talos_types::SessionKind::Primary) => {
                 self.primary_launch.as_ref().unwrap_or(&self.launch)
@@ -177,6 +211,19 @@ impl AcpProvider {
         self
     }
 
+    /// Read the published policy at request time without replacing live Sessions.
+    pub fn with_cache_policy(
+        mut self,
+        policy: impl Fn() -> talos_config::AcpConfig + Send + Sync + 'static,
+    ) -> Self {
+        self.cache_policy = Some(Arc::new(policy));
+        self
+    }
+
+    fn policy(&self) -> talos_config::AcpConfig {
+        self.cache_policy.as_ref().map_or(self.idle, |read| read())
+    }
+
     /// Allow cached discovery via a short-lived session when session/options is unavailable.
     pub fn discover_on_new(mut self) -> Self {
         self.discover_on_new = true;
@@ -198,6 +245,14 @@ impl AcpProvider {
     /// Opt in when the endpoint accepts concurrent prompts for mid-Turn steering.
     pub fn supports_concurrent_prompts(mut self) -> Self {
         self.concurrent_prompts = true;
+        self
+    }
+
+    /// Opt in to server-controlled first-turn prewarming for new Standard chats.
+    pub fn supports_prewarm(mut self) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("AcpProvider is not shared during construction")
+            .supports_prewarm = true;
         self
     }
 
@@ -275,6 +330,7 @@ impl AcpProvider {
         talos_types::harness_gateway::HarnessGateway::clear_overrides(&mut env);
         Ok(Self {
             idle: Default::default(),
+            cache_policy: None,
             discover_on_new: false,
             terminal_stop_grace: None,
             concurrent_prompts: false,
@@ -309,6 +365,10 @@ impl AcpProvider {
                 session_artifacts: params.session_artifacts,
                 file_limits: params.file_limits,
                 memory_reader: params.memory_reader,
+                supports_prewarm: false,
+                probe_drains: Arc::new(tokio::sync::Semaphore::new(MAX_BACKGROUND_PROBE_DRAINS)),
+                prewarm: prewarm::PrewarmPool::default(),
+                catalogs: catalog::Catalogs::default(),
                 started: Mutex::new(None),
             }),
         })
@@ -353,6 +413,16 @@ impl AgentProvider for AcpProvider {
         Ok(())
     }
 
+    async fn prefetch_model_catalog(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+    ) -> AgentResult<()> {
+        if self.policy().model_catalog_ttl_secs != 0 {
+            self.current_catalog(workspace).await?;
+        }
+        Ok(())
+    }
+
     async fn model_catalog(
         &self,
         workspace: &talos_config::EffectiveWorkspace,
@@ -362,24 +432,16 @@ impl AgentProvider for AcpProvider {
         cached: Option<&Self::Session>,
         refresh: bool,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+        let Some(session_id) = session_id else {
+            return self.provider_catalog(workspace, refresh).await.map(Some);
+        };
         let scope = configuration::scope_hash(&self.inner, workspace);
         if let Some(hash) = scope {
-            if let Some(mut cached) =
-                snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
-            {
-                // A refresh may only observe a subset of models before the probe deadline.
-                configuration::hydrate_from_catalog(hash, &cached.models);
-                if !refresh
-                    && session_id.is_none()
-                    && snapshot::now_millis()
-                        .is_some_and(|now| snapshot::is_fresh(&cached, now, snapshot::SNAPSHOT_TTL))
-                {
-                    configuration::apply_cached_thoughts(hash, &mut cached.models);
-                    return Ok(Some(cached));
-                }
+            if let Some(catalog) = self.cached_catalog(hash) {
+                configuration::hydrate_from_catalog(hash, &catalog.models);
             }
         }
-        let (binding, cached) = if let Some(session_id) = session_id {
+        let (binding, cached) = {
             let binding_key = binding::AcpBindingKey::from_context(
                 &self.inner.provider_id,
                 &AgentSessionContext {
@@ -397,8 +459,6 @@ impl AgentProvider for AcpProvider {
                 session.matches_binding(&self.inner, &binding_key, &workspace.root)
             });
             (binding, cached)
-        } else {
-            (None, None)
         };
         let _inspection = match cached {
             Some(session) => Some(session.inspection.read().await),
@@ -417,24 +477,47 @@ impl AgentProvider for AcpProvider {
                 .ok_or_else(connection::disconnected)?,
         };
         let result = self
-            .read_catalog(
-                connection,
-                workspace,
-                scope,
-                binding.as_ref(),
-                session_id.is_none(),
-                refresh,
-            )
+            .read_catalog(connection, workspace, scope, binding.as_ref(), refresh)
             .await;
-        if let Some(probe) = probe {
-            if let Err(error) = probe.shutdown().await {
-                if result.is_ok() {
-                    return Err(error);
-                }
-                talos_logging::report_error(&error);
-            }
+        catalog::finish_probe(probe, &self.inner.probe_drains, result)
+            .await
+            .map(Some)
+    }
+
+    async fn provider_accounts(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+        kind: talos_types::AgentProviderKind,
+        refresh: bool,
+    ) -> AgentResult<talos_types::AgentProviderAccountStatusResponse> {
+        self.read_accounts(workspace, kind, refresh).await
+    }
+
+    async fn prewarm_standard_session(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+    ) -> AgentResult<()> {
+        if !self.inner.supports_prewarm {
+            return Ok(());
         }
-        result
+        let policy = self.policy();
+        let debounce = std::time::Duration::from_millis(policy.prewarm_debounce_ms);
+        let ttl = std::time::Duration::from_secs(policy.prewarm_ttl_secs);
+        prewarm::PrewarmPool::schedule(
+            &self.inner,
+            self.concurrent_prompts,
+            workspace,
+            debounce,
+            ttl,
+        )
+        .await
+    }
+
+    async fn discard_prewarm_standard_session(&self, workspace: &talos_config::EffectiveWorkspace) {
+        if !self.inner.supports_prewarm {
+            return;
+        }
+        self.inner.prewarm.discard_workspace(workspace);
     }
 
     async fn session(
@@ -449,6 +532,7 @@ impl AgentProvider for AcpProvider {
             self.inspector.clone(),
             self.terminal_stop_grace,
             self.concurrent_prompts,
+            self.cache_policy.clone(),
         ))
     }
 
@@ -457,6 +541,7 @@ impl AgentProvider for AcpProvider {
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
+        self.inner.prewarm.discard_all();
         let started = self.inner.started.lock().await.take();
         if let Some(provider) = started {
             provider.shutdown.send_replace(());
@@ -473,9 +558,8 @@ impl AcpProvider {
         workspace: &talos_config::EffectiveWorkspace,
         scope: Option<[u8; 32]>,
         binding: Option<&binding::Binding>,
-        provider_catalog: bool,
         refresh: bool,
-    ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+    ) -> AgentResult<talos_types::ModelListResponse> {
         let live = binding.and_then(|b| connection.options(&b.session_id));
         let mut agent_options = match live {
             Some(options) if !refresh => configuration::project(&options)?,
@@ -516,7 +600,7 @@ impl AcpProvider {
             &workspace.root,
             &agent_options,
             refresh,
-            &connection,
+            Some(&connection),
             self.inspector.as_ref(),
         );
         if let Some(hash) = scope {
@@ -527,19 +611,6 @@ impl AcpProvider {
         }
         let (models, reasoning_effort) =
             configuration::models_for(&self.inner, workspace, &agent_options, &agent_input);
-        let accounts = if provider_catalog {
-            match self.inspector.catalog_accounts(&inspect_ctx).await {
-                Ok(accounts) => accounts,
-                Err(error) if refresh => return Err(error),
-                Err(error) => {
-                    // Ordinary model reads can still use the catalog without account data.
-                    talos_logging::report_error(&error);
-                    Vec::new()
-                }
-            }
-        } else {
-            Vec::new()
-        };
         let refreshed_at = snapshot::now_millis();
         let response = talos_types::ModelListResponse {
             permission_modes,
@@ -556,20 +627,10 @@ impl AcpProvider {
                 agent_options: Some(BTreeMap::new()),
             },
             agent_options,
-            accounts,
+            accounts: Vec::new(),
             refreshed_at,
         };
-        if provider_catalog {
-            if let Some(hash) = scope {
-                snapshot::save(
-                    &self.inner.state_root,
-                    &self.inner.provider_id,
-                    hash,
-                    &response,
-                );
-            }
-        }
-        Ok(Some(response))
+        Ok(response)
     }
 }
 
@@ -599,7 +660,70 @@ fn cancelled() -> TalosError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    pub(crate) struct DummyMemory;
+
+    impl talos_memory::UserWorkspaceMemoryReader for DummyMemory {
+        fn read<'a>(
+            &'a self,
+            _scope: &'a talos_memory::MemoryScope,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = talos_error::TalosResult<
+                            talos_memory::UserWorkspaceMemorySnapshot,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async {
+                let template = talos_memory::UserWorkspaceMemoryDocument::template(
+                    talos_memory::UserWorkspaceMemoryProducer::new(
+                        talos_memory::MemoryProducer::User("user-1".to_string()),
+                        0,
+                    ),
+                )
+                .unwrap();
+                Ok(talos_memory::UserWorkspaceMemorySnapshot::Missing { template })
+            })
+        }
+
+        fn get_entry<'a>(
+            &'a self,
+            _scope: &'a talos_memory::MemoryScope,
+            _key: &'a str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = talos_error::TalosResult<
+                            Option<talos_memory::UserWorkspaceMemoryEntry>,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(None) })
+        }
+
+        fn list_entries<'a>(
+            &'a self,
+            _scope: &'a talos_memory::MemoryScope,
+            _query: talos_memory::UserWorkspaceMemoryEntryQuery,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = talos_error::TalosResult<
+                            Vec<talos_memory::UserWorkspaceMemoryEntry>,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+    }
+
     #[test]
     fn preserves_authentication_error_without_rendering_auth_methods() {
         use agent_client_protocol::{Error, ErrorCode};

@@ -8,14 +8,15 @@ final class SessionPreferenceReader {
         let sessionID: String
         let provider: String
         let agentID: String?
+        let refresh: Bool
     }
 
     private var request: (key: Key, task: Task<SessionPreferences, Error>)?
 
     func read(_ service: any SessionPreferencesServing, sessionID: String, provider: String,
-              agentID: String? = nil) async throws -> SessionPreferences {
+              agentID: String? = nil, refresh: Bool = false) async throws -> SessionPreferences {
         try Task.checkCancellation()
-        let key = Key(sessionID: sessionID, provider: provider, agentID: agentID)
+        let key = Key(sessionID: sessionID, provider: provider, agentID: agentID, refresh: refresh)
         if let request, request.key == key, !request.task.isCancelled {
             let result = try await request.task.value
             try Task.checkCancellation()
@@ -26,9 +27,9 @@ final class SessionPreferenceReader {
             try Task.checkCancellation()
             if let agentID {
                 guard let primary = service as? any AgentPrimaryServing else { throw ServiceError.unavailable }
-                return try await primary.agentPreferences(sessionID: sessionID, provider: provider, agentID: agentID)
+                return try await primary.agentPreferences(sessionID: sessionID, provider: provider, agentID: agentID, refresh: refresh)
             }
-            return try await service.sessionPreferences(sessionID: sessionID, provider: provider)
+            return try await service.sessionPreferences(sessionID: sessionID, provider: provider, refresh: refresh)
         }
         request = (key, task)
         defer { if request?.task == task { request = nil } }

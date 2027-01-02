@@ -21,6 +21,7 @@ extension GatewayRoute {
     static func agentUpdate(_ id: String) throws -> GatewayRoute {
         GatewayRoute("PUT", "/v1/agents/\(try GatewayClient.component(id))", .json, .none)
     }
+    static let agentProviderAccountStatus = GatewayRoute("GET", "/v1/agent-providers/account-status", .query, .computer)
     static func agentProviderList(_ id: String) throws -> GatewayRoute {
         GatewayRoute("GET", "/v1/computers/\(try GatewayClient.component(id))/agent-providers", .none, .computer)
     }
@@ -191,6 +192,7 @@ extension GatewayRoute {
         case "agent/moveTeam": return try .agentMoveTeam(try resolve("agentRef.agentId"))
         case "agent/send": return try .agentSend(try resolve("agentRef.agentId"))
         case "agent/update": return try .agentUpdate(try resolve("agentRef.agentId"))
+        case "agentProvider/accountStatus": return .agentProviderAccountStatus
         case "agentProvider/list": return try .agentProviderList(try resolve("nodeId"))
         case "agentTeam/create": return .agentTeamCreate
         case "agentTeam/list": return .agentTeamList

@@ -8,6 +8,9 @@
 .triggerFast { color: rgb(var(--color-accent)); }
 .picker { --picker-accent: rgb(var(--color-accent)); width: 260px; max-width: calc(100vw - 24px); max-height: var(--radix-popover-content-available-height); padding: 7px; border: 1px solid rgb(var(--color-border)); border-radius: 17px; background: rgb(var(--color-card)); color: rgb(var(--color-ink)); box-shadow: var(--shadow-panel); z-index: 1200; }
 .picker[data-view=overview] { height: 118px; padding: 9px 11px 11px; display: flex; flex-direction: column; justify-content: space-between; }
+.picker[data-refresh][data-view=overview] { height: auto; gap: 7px; }
+.picker[data-refresh][data-view=models] { display: flex; flex-direction: column; }
+.picker[data-refresh] button:focus-visible { outline: 2px solid var(--picker-accent); }
 .picker button { outline: none; }
 .trigger:focus-visible, .picker button:focus-visible { outline: 2px solid rgb(var(--color-brand) / .4); outline-offset: 2px; }
 .overviewHead { display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; align-items: center; height: 24px; }

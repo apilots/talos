@@ -124,6 +124,7 @@ fn http_route_spec(
         return Some(("POST", kebab_path(wire), "json", scope));
     }
     let (verb, path, mode) = match wire {
+        "agentProvider/accountStatus" => ("GET", "/v1/agent-providers/account-status", "query"),
         "agentProvider/list" => ("GET", "/v1/computers/{nodeId}/agent-providers", "none"),
         "agentTeam/list" => ("GET", "/v1/agent-teams", "query"),
         "agentTeam/create" => ("POST", "/v1/agent-teams", "json"),

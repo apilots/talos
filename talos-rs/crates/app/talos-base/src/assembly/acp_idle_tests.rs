@@ -5,25 +5,10 @@ async fn fixture(script: &str, idle_timeout_secs: u64, max_idle_processes: usize
         make_provider(home, log, journal, script).with_idle_limits(talos_config::AcpConfig {
             idle_timeout_secs,
             max_idle_processes,
+            ..Default::default()
         })
     })
     .await
-}
-
-async fn wait_for_exit(fixture: &Fixture, count: usize) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while fixture
-            .requests()
-            .iter()
-            .filter(|c| c["event"] == "stdin_eof")
-            .count()
-            < count
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
 }
 
 #[tokio::test]

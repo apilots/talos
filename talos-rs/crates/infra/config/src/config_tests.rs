@@ -54,14 +54,22 @@ fn acp_process_limits_default_independently() {
         AcpConfig {
             idle_timeout_secs: 1800,
             max_idle_processes: 3,
+            model_catalog_ttl_secs: 86400,
+            account_status_ttl_secs: 300,
+            prewarm_debounce_ms: 300,
+            prewarm_ttl_secs: 30,
         }
     );
-    let config: Config = serde_yaml::from_str("agent:\n  acp:\n    max_idle_processes: 0").unwrap();
+    let config: Config = serde_yaml::from_str("agent:\n  acp:\n    max_idle_processes: 0\n    model_catalog_ttl_secs: 0\n    account_status_ttl_secs: 42\n    prewarm_debounce_ms: 150\n    prewarm_ttl_secs: 0").unwrap();
     assert_eq!(
         config.agent.acp,
         AcpConfig {
             idle_timeout_secs: 1800,
-            max_idle_processes: 0
+            max_idle_processes: 0,
+            model_catalog_ttl_secs: 0,
+            account_status_ttl_secs: 42,
+            prewarm_debounce_ms: 150,
+            prewarm_ttl_secs: 0,
         }
     );
 }

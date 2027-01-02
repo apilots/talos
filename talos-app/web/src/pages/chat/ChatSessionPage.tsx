@@ -250,6 +250,7 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            modelRefresh={native || (session?.providerKind && session.providerKind !== "kernel") ? catalog.manualRefresh : undefined}
             nativeSlashPassthrough={native}
             worktreeRecovery={worktreeRecovery}
             placeholder={composerPlaceholder}

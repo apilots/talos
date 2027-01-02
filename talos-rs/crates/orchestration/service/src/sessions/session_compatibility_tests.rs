@@ -110,6 +110,7 @@ async fn ordinary_creation_model_list_and_idempotency_enforce_a12_rules() {
                 provider_kind: Some(AgentProviderKind::Kernel),
                 agent_id: Some("agent-a".into()),
                 refresh: false,
+                prewarm: None,
             },
         )
         .await

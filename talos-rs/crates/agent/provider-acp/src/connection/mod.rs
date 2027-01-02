@@ -125,10 +125,16 @@ impl Handle {
     }
 }
 
+enum StopMode {
+    Force,
+    Drain(tokio::sync::OwnedSemaphorePermit),
+}
+
 pub(crate) struct Connection {
     unattached_since: Option<tokio::time::Instant>,
     handle: Handle,
-    stop: oneshot::Sender<()>,
+    stop: oneshot::Sender<StopMode>,
+    session_cancel: Option<oneshot::Sender<talos_run_control::Cancellation>>,
     client: mpsc::Receiver<Peer>,
     driver: RunTask<Result<(), Error>>,
 }
@@ -146,7 +152,7 @@ impl Connection {
         allow_v1: bool,
         v1_concurrent_prompt: bool,
         control: AgentOperationControl,
-        mut shutdown: tokio::sync::watch::Receiver<()>,
+        shutdown: tokio::sync::watch::Receiver<()>,
     ) -> AgentResult<Self> {
         Self::start_inner(
             launch,
@@ -154,9 +160,7 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
-            async move {
-                let _ = shutdown.changed().await;
-            },
+            Some(shutdown),
         )
         .await
     }
@@ -174,7 +178,7 @@ impl Connection {
             v1_concurrent_prompt,
             control.tasks(),
             control.cancellation(),
-            std::future::pending(),
+            None,
         )
         .await
     }
@@ -185,11 +189,13 @@ impl Connection {
         v1_concurrent_prompt: bool,
         tasks: talos_run_control::RunTaskGroup,
         cancellation: talos_run_control::Cancellation,
-        shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+        mut shutdown: Option<tokio::sync::watch::Receiver<()>>,
     ) -> AgentResult<Self> {
         let launch = resolve_launch(launch);
         let (ready_tx, mut ready) = mpsc::channel(1);
-        let (stop, stop_rx) = oneshot::channel();
+        let (stop, mut stop_rx) = oneshot::channel::<StopMode>();
+        let (session_cancel_tx, mut session_cancel_rx) =
+            oneshot::channel::<talos_run_control::Cancellation>();
         let routes = Routes::default();
         let client = ClientSetup {
             routes: routes.clone(),
@@ -208,14 +214,68 @@ impl Connection {
                 if allow_v1 {
                     connector = connector.with_v1(move || v1::Client(client.clone()));
                 }
-                let result = tokio::select! {
-                    result = connector.connect_to(move || AcpAgent::new(launch.clone())) => result,
-                    _ = cancellation.requested() => Ok(()),
-                    _ = stop_rx => Ok(()),
-                    _ = shutdown => Ok(()),
+                let mut drain_permit = None;
+                let mut session_cancel: Option<talos_run_control::Cancellation> = None;
+                let mut session_cancel_open = true;
+                let result = {
+                    let connect = connector.connect_to(move || AcpAgent::new(launch.clone()));
+                    tokio::pin!(connect);
+                    let result = loop {
+                        tokio::select! {
+                            result = &mut connect => break result,
+                            _ = cancellation.requested() => break Ok(()),
+                            _ = async {
+                                match session_cancel.as_ref() {
+                                    Some(cancel) => cancel.requested().await,
+                                    None => std::future::pending::<()>().await,
+                                }
+                            } => break Ok(()),
+                            bound = &mut session_cancel_rx, if session_cancel_open => {
+                                session_cancel_open = false;
+                                if let Ok(cancel) = bound {
+                                    session_cancel = Some(cancel);
+                                }
+                            }
+                            _ = async {
+                                match shutdown.as_mut() {
+                                    Some(rx) => {
+                                        let _ = rx.changed().await;
+                                    }
+                                    None => std::future::pending::<()>().await,
+                                }
+                            } => break Ok(()),
+                            // A dropped sender (forced Drop on caller cancellation) or Force
+                            // exits immediately and drops the transport. Drain transfers a
+                            // bounded permit so graceful stdin-close drain continues here.
+                            signal = &mut stop_rx, if drain_permit.is_none() => match signal {
+                                Ok(StopMode::Drain(permit)) => drain_permit = Some(permit),
+                                Ok(StopMode::Force) | Err(_) => break Ok(()),
+                            },
+                        }
+                    };
+                    if drain_permit.is_none() {
+                        // Close before try_recv so a concurrent detach_shutdown either
+                        // lands here or observes send Err and awaits the driver itself.
+                        stop_rx.close();
+                        if let Ok(StopMode::Drain(permit)) = stop_rx.try_recv() {
+                            drain_permit = Some(permit);
+                        }
+                    }
+                    result
                 };
+                // Transport has dropped (terminating any process group or Job)
+                // before reporting cleanup errors, releasing the drain permit,
+                // and finally dropping the shutdown watch receiver.
                 driver_routes.lock().unwrap().clear();
-                // Dropping the transport terminates the process group or Job.
+                let result = match (drain_permit.is_some(), result) {
+                    (true, Err(error)) => {
+                        talos_logging::report_error(&crate::sdk_error(error));
+                        Ok(())
+                    }
+                    (_, result) => result,
+                };
+                drop(drain_permit);
+                drop(shutdown);
                 RunTaskCompletion::Confirmed(result)
             })
             .map_err(|error| {
@@ -231,11 +291,12 @@ impl Connection {
                     unattached_since: Some(tokio::time::Instant::now()),
                     handle: Handle { peer, routes, auth_update },
                     stop,
+                    session_cancel: Some(session_cancel_tx),
                     client: ready,
                     driver,
                 }),
                 None => {
-                    let _ = stop.send(());
+                    let _ = stop.send(StopMode::Force);
                     driver_result(driver.await)?;
                     Err(TalosError::new(ErrorCode::ProviderUnavailable, "ACP connection ended before initialization"))
                 }
@@ -245,7 +306,7 @@ impl Connection {
                 Err(TalosError::new(ErrorCode::ProviderUnavailable, "ACP connection ended before initialization"))
             },
             _ = cancellation.requested() => {
-                let _ = stop.send(());
+                let _ = stop.send(StopMode::Force);
                 driver_result(driver.await)?;
                 Err(crate::cancelled())
             }
@@ -269,9 +330,39 @@ impl Connection {
         (!self.stop.is_closed() && !self.handle.disconnected()).then(|| self.handle.clone())
     }
 
+    /// Link an adopted prewarmed connection to its owning Session's cancellation
+    /// signal while keeping Provider supervision and shutdown ownership intact.
+    pub(crate) fn bind_session_cancellation(
+        &mut self,
+        cancellation: talos_run_control::Cancellation,
+    ) {
+        if let Some(tx) = self.session_cancel.take() {
+            let _ = tx.send(cancellation);
+        }
+    }
+
     pub(crate) async fn shutdown(mut self) -> AgentResult<()> {
         self.client.close();
         driver_result(self.driver.await)
+    }
+
+    /// Start graceful drain inside the existing `RunTaskGroup` driver when a
+    /// bounded permit is available, falling back to inline shutdown on saturation.
+    /// Dropping `Connection` without calling shutdown/detach closes `stop` and
+    /// forces immediate transport teardown.
+    pub(crate) async fn detach_shutdown(
+        mut self,
+        permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    ) -> AgentResult<()> {
+        let Some(permit) = permit else {
+            return self.shutdown().await;
+        };
+        let sent = self.stop.send(StopMode::Drain(permit));
+        self.client.close();
+        if sent.is_err() {
+            return driver_result(self.driver.await);
+        }
+        Ok(())
     }
 }
 

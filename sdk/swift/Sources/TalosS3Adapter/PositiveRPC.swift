@@ -17,6 +17,7 @@ func positiveRPC(_ method: String, _ params: GatewayValue, _ api: GatewayAPI) as
     case "agent/read": return try await invoke(api.agentRead)
     case "agent/send": return try await invoke(api.agentSend)
     case "agent/update": return try await invoke(api.agentUpdate)
+    case "agentProvider/accountStatus": return try await invoke(api.agentProviderAccountStatus)
     case "agentProvider/list": return try await invoke(api.agentProviderList)
     case "agentTeam/create": return try await invoke(api.agentTeamCreate)
     case "agentTeam/list": return try await invoke(api.agentTeamList)

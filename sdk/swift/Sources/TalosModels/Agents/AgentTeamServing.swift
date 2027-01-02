@@ -5,7 +5,7 @@ public protocol AgentTeamServing: SessionCatalogServing {
     func createAgentTeam(name: String, teamID: String) async throws -> AgentTeam
     func agentMembers(teamID: String?) async throws -> [AgentMember]
     func agentMember(agentID: String) async throws -> AgentMember
-    func agentCatalog(agentID: String) async throws -> SessionCatalog
+    func agentCatalog(agentID: String, refresh: Bool) async throws -> SessionCatalog
     func createAgent(teamID: String, draft: AgentDraft) async throws -> AgentMember
     func updateAgent(_ member: AgentMember, draft: AgentDraft) async throws -> AgentMember
     func deleteAgent(_ member: AgentMember) async throws
@@ -235,5 +235,11 @@ public struct AgentReceipt: Identifiable, Equatable, Sendable {
         self.text = text
         self.messageID = messageID
         self.occurredAt = occurredAt
+    }
+}
+
+public extension AgentTeamServing {
+    func agentCatalog(agentID: String) async throws -> SessionCatalog {
+        try await agentCatalog(agentID: agentID, refresh: false)
     }
 }

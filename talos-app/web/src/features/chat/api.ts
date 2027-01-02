@@ -59,11 +59,18 @@ export async function listModels(
   agentId?: string,
   providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind,
   refresh?: boolean,
+  prewarm?: import("@talos/sdk-core").AppProtocol.ModelPrewarmIntent,
+  signal?: AbortSignal,
 ) {
   const client = nodeId ? await getTalosClient({ nodeId, service: "models" }) : getTalosClient();
+  signal?.throwIfAborted();
   const target = agentId ? { agentId } : providerKind ? { providerKind } : {};
-  return agentId || providerKind || refresh
-    ? client.models.list({ ...target, ...(refresh ? { refresh: true } : {}) })
+  return agentId || providerKind || refresh || prewarm
+    ? client.models.list({
+      ...target,
+      ...(refresh ? { refresh: true } : {}),
+      ...(prewarm ? { prewarm } : {}),
+    })
     : client.models.list();
 }
 

@@ -1,4 +1,5 @@
 mod compact;
+mod live;
 mod process;
 mod relocation;
 mod turn;
@@ -29,10 +30,11 @@ pub struct AcpSession {
     binding_key: AcpBindingKey,
     terminal_stop_grace: Option<std::time::Duration>,
     concurrent_prompts: bool,
+    cache_policy: Option<crate::CachePolicy>,
     pub(crate) inspection: tokio::sync::RwLock<()>,
     connection: Mutex<Option<crate::connection::Connection>>,
     live: Mutex<Option<LiveSession>>,
-    work: crate::connection::SessionWork,
+    work: std::sync::RwLock<crate::connection::SessionWork>,
 }
 
 struct LiveSession {
@@ -102,6 +104,7 @@ impl AcpSession {
         inspector: Arc<dyn crate::AcpProviderInspector>,
         terminal_stop_grace: Option<std::time::Duration>,
         concurrent_prompts: bool,
+        cache_policy: Option<crate::CachePolicy>,
     ) -> Self {
         let binding_key = AcpBindingKey::from_context(&provider.provider_id, &context);
         Self {
@@ -112,10 +115,11 @@ impl AcpSession {
             binding_key,
             terminal_stop_grace,
             concurrent_prompts,
+            cache_policy,
             inspection: Default::default(),
             connection: Mutex::new(None),
             live: Mutex::new(None),
-            work: Default::default(),
+            work: std::sync::RwLock::new(Default::default()),
         }
     }
 
@@ -161,7 +165,7 @@ impl AcpSession {
     ) -> AgentResult<tokio::sync::MutexGuard<'_, Option<LiveSession>>> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
-        if self.work.lock().unwrap().has_active() {
+        if self.work().lock().unwrap().has_active() {
             return Err(busy());
         }
         if let Some(live) = state.as_mut() {
@@ -200,6 +204,74 @@ impl AcpSession {
             self.check_binding_policy(binding)?;
         }
         let cancellation = turn.control.cancellation();
+        if self.context.session_kind == talos_types::SessionKind::Standard
+            && self.context.bound_agent_id.is_none()
+            && prior.is_none()
+            && cwd == self.context.workspace.root
+            && self.prewarm_enabled()
+            && self.connection.lock().await.is_none()
+        {
+            let key = crate::prewarm::PrewarmKey::for_workspace(&self.context.workspace);
+            let session_cancel = self.control.cancellation();
+            if let Some(prepared) = crate::prewarm::PrewarmPool::take_for_adoption(
+                &self.provider,
+                &key,
+                &cancellation,
+                &session_cancel,
+            )
+            .await?
+            {
+                let valid_handle = (!prepared.native.disconnected())
+                    .then(|| prepared.connection.handle())
+                    .flatten();
+                let instructions_match = match &valid_handle {
+                    Some(handle) if prepared.cwd == cwd => {
+                        let expected = prompt::workspace_instructions(
+                            &self.context.workspace,
+                            handle.supports_system_prompt(),
+                        )
+                        .await?
+                        .as_deref()
+                        .map(prompt::instructions_fingerprint);
+                        prepared.delivered_instructions == expected
+                    }
+                    _ => false,
+                };
+                if let (Some(handle), true) =
+                    (valid_handle, instructions_match && self.prewarm_enabled())
+                {
+                    let crate::prewarm::PreparedSession {
+                        mut connection,
+                        native,
+                        work,
+                        cwd: prepared_cwd,
+                        delivered_instructions,
+                    } = prepared;
+                    let binding =
+                        Binding::new(prepared_cwd, native.session.session_id().to_string());
+                    if let Err(error) = binding
+                        .save(self.provider.bindings.as_ref(), &self.binding_key)
+                        .await
+                    {
+                        let _ = native.session.close().await;
+                        let permit = self.provider.probe_drains.clone().try_acquire_owned().ok();
+                        let _ = connection.detach_shutdown(permit).await;
+                        return Err(error);
+                    }
+                    connection.bind_session_cancellation(self.control.cancellation());
+                    *self.work.write().unwrap() = work;
+                    *self.connection.lock().await = Some(connection);
+                    return Ok(LiveSession::new(
+                        handle,
+                        binding,
+                        native,
+                        delivered_instructions,
+                    ));
+                }
+                crate::prewarm::discard_prepared_detached(prepared, &self.provider.probe_drains)
+                    .await;
+            }
+        }
         let connection = tokio::select! {
             biased;
             _ = cancellation.requested() => return Err(crate::cancelled()),
@@ -217,9 +289,7 @@ impl AcpSession {
         let delivered_instructions = instructions
             .as_deref()
             .map(prompt::instructions_fingerprint);
-        let native = connection
-            .create(&cwd, self.work.clone(), instructions)
-            .await?;
+        let native = connection.create(&cwd, self.work(), instructions).await?;
         let mut binding = Binding::new(cwd, native.session.session_id().to_string());
         if let Some(reset) = prior {
             binding.segments = reset.segments;
@@ -263,7 +333,7 @@ impl AcpSession {
             LiveSession::discard_disconnected(&mut state);
         }
         if let Some(connection) = self.existing_handle().await {
-            if connection.owns_work(&binding.session_id, &self.work) {
+            if connection.owns_work(&binding.session_id, &self.work()) {
                 return Ok(connection);
             }
         }
@@ -302,7 +372,8 @@ impl AcpSession {
             .resume(
                 &binding.session_id,
                 &binding.cwd,
-                self.work.clone(),
+                // Preserve the work registry inherited from an adopted prewarmed session.
+                self.work(),
                 instructions,
             )
             .await?;
@@ -313,51 +384,6 @@ impl AcpSession {
             native,
             delivered_instructions,
         ))
-    }
-}
-
-impl LiveSession {
-    fn new(
-        connection: Handle,
-        binding: Binding,
-        mut native: NativeSession,
-        delivered_instructions: Option<String>,
-    ) -> Self {
-        let mut context_window = crate::output::ContextWindowState::default();
-        if let Some(usage) = native.initial_usage.take() {
-            context_window.apply(&usage);
-        }
-        let available_commands = std::mem::take(&mut native.available_commands);
-        let mut session = Self {
-            connection,
-            binding,
-            native,
-            idle_close: None,
-            foreground: None,
-            pending: None,
-            prompt: Prompt::default(),
-            context_window,
-            available_commands: Vec::new(),
-            delivered_instructions,
-        };
-        session.set_available_commands(available_commands);
-        session
-    }
-
-    pub(crate) fn set_available_commands(&mut self, commands: Vec<schema::AvailableCommand>) {
-        self.available_commands = commands;
-    }
-
-    pub(crate) fn observe_update(&mut self, update: &schema::SessionUpdate) {
-        match update {
-            schema::SessionUpdate::UsageUpdate(usage) => {
-                self.context_window.apply(usage);
-            }
-            schema::SessionUpdate::AvailableCommandsUpdate(commands) => {
-                self.available_commands = commands.available_commands.clone();
-            }
-            _ => {}
-        }
     }
 }
 
@@ -424,7 +450,7 @@ impl AgentSession for AcpSession {
                 &self.context.workspace.root,
                 &[],
                 false,
-                &handle,
+                Some(&handle),
                 self.inspector.as_ref(),
             );
             let status = self.inspector.account_status(&ctx).await?.ok_or_else(|| {
@@ -461,7 +487,8 @@ impl AgentSession for AcpSession {
         let connection = self
             .work_connection(&binding, action == Action::BackgroundWork)
             .await?;
-        let work = &self.work;
+        let work = self.work();
+        let work = &work;
         if let Action::CancelWork { kind, id } = action {
             connection
                 .cancel_work(work, &binding.session_id, kind, &id)
@@ -585,7 +612,7 @@ impl AgentSession for AcpSession {
                     .map_err(crate::output::turn_setup_error)?;
                 live.binding.require_cwd(cwd)?;
                 if live.connection.supports_system_prompt()
-                    && !self.work.lock().unwrap().has_active()
+                    && !self.work().lock().unwrap().has_active()
                 {
                     let current_instructions = prompt::session_instructions(&self.context, true)
                         .await?
@@ -773,14 +800,22 @@ impl AgentSession for AcpSession {
                 live.require_idle_prompt()?;
             }
             let cancellation = control.cancellation();
-            tokio::select! {
+            let work = self.work();
+            let close_result = tokio::select! {
                 biased;
-                _ = cancellation.requested() => return Err(crate::cancelled()),
-                result = live.native.session.close_with_work(&self.work, self.terminal_stop_grace) => {
-                    result.map_err(crate::sdk_error)?;
+                _ = cancellation.requested() => Err(crate::cancelled()),
+                result = live.native.session.close_with_work(&work, self.terminal_stop_grace) => {
+                    result.map_err(crate::sdk_error)
                 }
-            }
+            };
             state.take();
+            if let Err(error) = close_result {
+                // Always drop/reap the transport on abrupt cancelled close.
+                if let Some(connection) = self.connection.lock().await.take() {
+                    drop(connection);
+                }
+                return Err(error);
+            }
         }
         let mut slot = self.connection.lock().await;
         if let Some(connection) = slot.take() {

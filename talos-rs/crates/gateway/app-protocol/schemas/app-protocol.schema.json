@@ -1983,6 +1983,45 @@
       ],
       "type": "object"
     },
+    "AgentProviderAccountStatusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
+        "refresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "nodeId",
+        "providerKind"
+      ],
+      "type": "object"
+    },
+    "AgentProviderAccountStatusResponse": {
+      "properties": {
+        "accounts": {
+          "items": {
+            "$ref": "#/definitions/AgentProviderAccount"
+          },
+          "type": "array"
+        },
+        "refreshedAt": {
+          "description": "Observation time in Unix seconds.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "accounts",
+        "refreshedAt"
+      ],
+      "type": "object"
+    },
     "AgentProviderAvailability": {
       "additionalProperties": false,
       "description": "Provider execution support on the selected Computer, independent of account state.",
@@ -5740,6 +5779,24 @@
             },
             "params": {
               "$ref": "#/definitions/GetNodeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agentProvider/accountStatus"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentProviderAccountStatusRequest"
             }
           },
           "required": [
@@ -10785,6 +10842,9 @@
         "agent/update": {
           "$ref": "#/definitions/AgentInfo"
         },
+        "agentProvider/accountStatus": {
+          "$ref": "#/definitions/AgentProviderAccountStatusResponse"
+        },
         "agentProvider/list": {
           "$ref": "#/definitions/AgentProviderListResponse"
         },
@@ -11192,6 +11252,7 @@
         "agent/read",
         "agent/send",
         "agent/update",
+        "agentProvider/accountStatus",
         "agentProvider/list",
         "agentTeam/create",
         "agentTeam/list",
@@ -14844,6 +14905,17 @@
             "null"
           ]
         },
+        "prewarm": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelPrewarmIntent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional new-chat draft selection/leave hint for server-controlled prewarming."
+        },
         "providerKind": {
           "anyOf": [
             {
@@ -14865,7 +14937,7 @@
     "ModelListResponse": {
       "properties": {
         "accounts": {
-          "description": "Provider-reported authentication, billing mode, and quota for each service.",
+          "description": "Legacy field. New clients read agentProvider/accountStatus independently.",
           "items": {
             "$ref": "#/definitions/AgentProviderAccount"
           },
@@ -14935,6 +15007,25 @@
         "models"
       ],
       "type": "object"
+    },
+    "ModelPrewarmIntent": {
+      "description": "Optional client intent hint for server-controlled new-chat prewarming.",
+      "oneOf": [
+        {
+          "description": "User selected this provider in a new Standard chat draft.",
+          "enum": [
+            "draft"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "User left the new Standard chat draft without sending.",
+          "enum": [
+            "leave"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "ModelReadiness": {
       "properties": {
@@ -25138,6 +25229,12 @@
     "agent_move_team_response": {
       "$ref": "#/definitions/AgentMoveTeamResponse"
     },
+    "agent_provider_account_status_request": {
+      "$ref": "#/definitions/AgentProviderAccountStatusRequest"
+    },
+    "agent_provider_account_status_response": {
+      "$ref": "#/definitions/AgentProviderAccountStatusResponse"
+    },
     "agent_provider_list_response": {
       "$ref": "#/definitions/AgentProviderListResponse"
     },
@@ -25659,6 +25756,8 @@
     "agent_list_response",
     "agent_merge_response",
     "agent_move_team_response",
+    "agent_provider_account_status_request",
+    "agent_provider_account_status_response",
     "agent_provider_list_response",
     "agent_team",
     "agent_team_list_response",
