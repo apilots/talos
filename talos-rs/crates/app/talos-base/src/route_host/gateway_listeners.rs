@@ -110,14 +110,10 @@ impl RestrictedGatewayListeners {
                     .with_direct_publication(direct.publication.clone())?;
         }
         if let Some(tunnel) = &tunnel_spec {
-            if !tunnel.bind_addr.ip().is_loopback() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Tunnel restricted listener must bind explicitly to a loopback interface.",
-                ));
-            }
-            let _ =
-                RestrictedHttpsListenerConfig::new(tunnel.bind_addr, tunnel.tls_identity.clone())?;
+            RestrictedHttpsListenerConfig::new_local_connector(
+                tunnel.bind_addr,
+                tunnel.tls_identity.clone(),
+            )?;
         }
 
         Ok(Self {
@@ -438,8 +434,10 @@ async fn start_tunnel_listener(
     key: TunnelBindingKey,
     slot: &mut Option<ActiveTunnel>,
 ) -> TalosResult<RestrictedListenerStatus> {
-    let listener_config =
-        RestrictedHttpsListenerConfig::new(spec.bind_addr, spec.tls_identity.clone())?;
+    let listener_config = RestrictedHttpsListenerConfig::new_local_connector(
+        spec.bind_addr,
+        spec.tls_identity.clone(),
+    )?;
     let computer_id = computer_id.to_owned();
     let http_server = Arc::clone(http_server);
     let route_host = Arc::clone(route_host);

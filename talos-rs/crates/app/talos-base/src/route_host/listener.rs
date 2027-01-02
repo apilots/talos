@@ -198,6 +198,24 @@ impl RestrictedHttpsListenerConfig {
         Ok(config)
     }
 
+    /// The connector multiplexes clients through a single, explicitly bound
+    /// loopback source. The listener's aggregate connection cap still applies.
+    pub fn new_local_connector(
+        bind_addr: SocketAddr,
+        identity: RestrictedTlsIdentity,
+    ) -> TalosResult<Self> {
+        if !bind_addr.ip().is_loopback() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Tunnel restricted listener must bind explicitly to a loopback interface.",
+            ));
+        }
+        let mut config = Self::new(bind_addr, identity)?;
+        config.max_connections_per_source = config.max_connections;
+        config.setup_rate_limit_max = 120;
+        Ok(config)
+    }
+
     pub fn with_direct_publication(
         mut self,
         publication: DirectPublicationConfig,

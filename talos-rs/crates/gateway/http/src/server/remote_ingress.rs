@@ -49,6 +49,7 @@ use talos_app_protocol::relay::RelayCallbackOrigin;
 
 pub(super) struct RestrictedIngressState {
     policy: ProductPolicy,
+    budget: Option<ConnectorBudget>,
     pub(super) desktop_slots: Arc<tokio::sync::Semaphore>,
     callbacks: talos_gateway::McpCallbackListener,
     config: Arc<ValidatedIngressConfig>,
@@ -141,6 +142,8 @@ impl HttpServer {
         ));
         let ingress_state = Arc::new(RestrictedIngressState {
             policy: ProductPolicy::new(self.gateway.max_upload_bytes())?,
+            budget: (validated.route_kind == talos_types::RouteKind::Tunnel)
+                .then(ConnectorBudget::new),
             desktop_slots: Arc::new(tokio::sync::Semaphore::new(16)),
             callbacks: Default::default(),
             config: validated.clone(),
@@ -400,6 +403,22 @@ async fn restricted_ingress_middleware(
                 }
             };
 
+            // Only use verified identity. Never infer fairness keys from network headers.
+            let permits = if let Some(budget) = &state.budget {
+                let Some(permits) = budget.admit(authorized.principal.device_key_id()) else {
+                    return apply_response_headers(
+                        *error_response(
+                            ErrorCode::ServiceUnavailable,
+                            "Remote request capacity exhausted.",
+                        ),
+                        allowed_origin.as_deref(),
+                    );
+                };
+                Some(permits)
+            } else {
+                None
+            };
+
             req.headers_mut().remove(HEADER_ROUTE_SESSION_TOKEN);
             req.headers_mut().remove(HEADER_ROUTE_DEVICE_PROOF);
             req.extensions_mut()
@@ -437,7 +456,8 @@ async fn restricted_ingress_middleware(
             };
 
             let (parts, body) = response.into_parts();
-            let response = Response::from_parts(parts, wrap_cancellable_body(body, cancellation));
+            let response =
+                Response::from_parts(parts, wrap_cancellable_body(body, cancellation, permits));
             apply_response_headers(response, allowed_origin.as_deref())
         }
     }
@@ -575,7 +595,44 @@ fn validate_requested_cors_headers(headers: &HeaderMap, allowed: &[&str]) -> Gua
     Ok(())
 }
 
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+type RequestPermits = (OwnedSemaphorePermit, OwnedSemaphorePermit);
+
+/// Keep capacity for listener setup and probes. The body owns both permits,
+/// including for long-lived streams. An idle device holds no semaphore.
+struct ConnectorBudget {
+    requests: Arc<Semaphore>,
+    devices: std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<Semaphore>>>,
+}
+
+impl ConnectorBudget {
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Semaphore::new(56)),
+            devices: Default::default(),
+        }
+    }
+
+    fn admit(&self, device: &str) -> Option<RequestPermits> {
+        let total = self.requests.clone().try_acquire_owned().ok()?;
+        let mut devices = self.devices.lock().expect("device budgets lock");
+        let slots = match devices.get(device).and_then(std::sync::Weak::upgrade) {
+            Some(slots) => slots,
+            None => {
+                if devices.len() >= 64 {
+                    devices.retain(|_, entry| entry.strong_count() > 0);
+                }
+                let slots = Arc::new(Semaphore::new(32));
+                devices.insert(device.to_owned(), Arc::downgrade(&slots));
+                slots
+            }
+        };
+        Some((total, slots.try_acquire_owned().ok()?))
+    }
+}
+
 struct CancellableBodyStream {
+    _permits: Option<RequestPermits>,
     inner: Option<Pin<Box<BodyDataStream>>>,
     cancelled: Pin<Box<WaitForCancellationFutureOwned>>,
 }
@@ -611,7 +668,11 @@ impl Stream for CancellableBodyStream {
     }
 }
 
-pub(super) fn wrap_cancellable_body(body: Body, cancellation: CancellationToken) -> Body {
+fn wrap_cancellable_body(
+    body: Body,
+    cancellation: CancellationToken,
+    permits: Option<RequestPermits>,
+) -> Body {
     if cancellation.is_cancelled() {
         drop(body);
         return Body::from_stream(futures_util::stream::once(async {
@@ -622,6 +683,7 @@ pub(super) fn wrap_cancellable_body(body: Body, cancellation: CancellationToken)
         }));
     }
     Body::from_stream(CancellableBodyStream {
+        _permits: permits,
         inner: Some(Box::pin(body.into_data_stream())),
         cancelled: Box::pin(cancellation.cancelled_owned()),
     })
