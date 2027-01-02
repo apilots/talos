@@ -20,6 +20,8 @@ import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+internal const val DEFAULT_MAX_ROUTE_CACHE_ENTRIES: Int = 64
+
 internal class ComputerConnectionManager(
     private val controlTransport: Transport,
     private val nativeTransport: Transport,
@@ -28,7 +30,9 @@ internal class ComputerConnectionManager(
     suppliedConfig: ComputerRoutesConfig?,
     private val automaticDevice: (() -> ComputerRoutesConfig)?,
     private val modeProvider: suspend () -> NegotiatedRouteMode,
+    maxCacheEntries: Int = DEFAULT_MAX_ROUTE_CACHE_ENTRIES,
 ) {
+    private val maxCacheEntries: Int = maxCacheEntries.coerceAtLeast(1)
     private val revoked = AtomicBoolean(false)
     private val scopeGeneration = AtomicLong(1L)
     private val networkGeneration = AtomicLong(1L)
@@ -72,12 +76,18 @@ internal class ComputerConnectionManager(
     private data class CachedResolve(
         val response: ResolveComputerRouteResponse,
         val expiresMonoMs: Long,
+        var lastAccess: Long,
     )
 
     private data class SuppressionKey(
         val routeId: String,
         val revision: Long,
         val networkGen: Long,
+    )
+
+    private data class CachedSuppression(
+        val untilMonoMs: Long,
+        var lastAccess: Long,
     )
 
     private data class SessionKey(
@@ -106,6 +116,7 @@ internal class ComputerConnectionManager(
         val scopeGen: Long,
         val networkGen: Long,
         val key: SessionKey,
+        var lastAccess: Long = 0L,
     )
 
     private sealed interface SelectedRoute {
@@ -135,12 +146,17 @@ internal class ComputerConnectionManager(
         val sessions: List<CompletableDeferred<ActiveRouteSession?>>,
     )
 
+    private var cacheTick: Long = 0L
     private val resolveCache = HashMap<ResolveKey, CachedResolve>()
     private val inflightResolves = HashMap<ResolveKey, CompletableDeferred<ResolveComputerRouteResponse>>()
     private val inflightDemands = HashMap<ResolveKey, InflightDemand>()
     private val inflightSessions = HashMap<SessionKey, CompletableDeferred<ActiveRouteSession?>>()
-    private val suppressions = HashMap<SuppressionKey, Long>()
+    private val suppressions = HashMap<SuppressionKey, CachedSuppression>()
     private val sessions = HashMap<SessionKey, ActiveRouteSession>()
+
+    internal fun cacheCounts(): Triple<Int, Int, Int> = synchronized(this) {
+        Triple(resolveCache.size, sessions.size, suppressions.size)
+    }
 
     private enum class Lifetime { NETWORK, ACCOUNT }
     private val activeProducts = mutableMapOf<Job, Lifetime>()
@@ -1017,14 +1033,14 @@ internal class ComputerConnectionManager(
                 throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
             }
             val nowMono = config.clock.monotonicMs()
+            val nowSecs = config.clock.nowEpochSecs()
             val (existing, owned) = synchronized(this) {
+                pruneResolvesLocked(nowMono, nowSecs)
                 val cached = resolveCache[key]
-                if (cached != null && nowMono < cached.expiresMonoMs &&
-                    cached.response.expiresAt > config.clock.nowEpochSecs()
-                ) {
+                if (cached != null) {
+                    cached.lastAccess = ++cacheTick
                     return cached.response
                 }
-                resolveCache.remove(key)
                 coalesceLocked(inflightResolves, key)
             }
             if (existing != null) {
@@ -1065,12 +1081,15 @@ internal class ComputerConnectionManager(
     }
 
     private fun cacheResolve(key: ResolveKey, resolved: ResolveComputerRouteResponse) {
-        val remainingSecs = (resolved.expiresAt - config.clock.nowEpochSecs()).coerceIn(0L, config.descriptorCacheMaxSecs)
+        val nowSecs = config.clock.nowEpochSecs()
+        val remainingSecs = (resolved.expiresAt - nowSecs).coerceIn(0L, config.descriptorCacheMaxSecs)
         if (remainingSecs > 0L) {
-            val expiresMono = config.clock.monotonicMs() + remainingSecs * 1000L
+            val nowMono = config.clock.monotonicMs()
+            val expiresMono = nowMono + remainingSecs * 1000L
             synchronized(this) {
                 if (scopeGeneration.get() == key.scopeGen && networkGeneration.get() == key.networkGen) {
-                    resolveCache[key] = CachedResolve(resolved, expiresMono)
+                    resolveCache[key] = CachedResolve(resolved, expiresMono, ++cacheTick)
+                    pruneResolvesLocked(nowMono, nowSecs)
                 }
             }
         }
@@ -1232,7 +1251,11 @@ internal class ComputerConnectionManager(
             origin, sessionResp.allowedOperations.toSet(), sessionResp.expiresAt, gen, netGen, sessionKey,
         )
         synchronized(this) {
-            if (scopeGeneration.get() == gen && networkGeneration.get() == netGen) sessions[sessionKey] = active
+            if (scopeGeneration.get() == gen && networkGeneration.get() == netGen) {
+                active.lastAccess = ++cacheTick
+                sessions[sessionKey] = active
+                pruneSessionsLocked(postNow)
+            }
         }
         return active
     }
@@ -1274,7 +1297,8 @@ internal class ComputerConnectionManager(
     ): ActiveRouteSession? {
         val nowSecs = config.clock.nowEpochSecs()
         synchronized(this) {
-            return sessions.values.firstOrNull {
+            pruneSessionsLocked(nowSecs)
+            val found = sessions.values.firstOrNull {
                 it.routeKind == kind &&
                     it.key.targetSessionId == sessionId &&
                     it.key.deviceKeyId == config.deviceKeyId &&
@@ -1283,14 +1307,20 @@ internal class ComputerConnectionManager(
                     it.networkGen == netGen &&
                     it.expiresAt > nowSecs
             }
+            if (found != null) found.lastAccess = ++cacheTick
+            return found
         }
     }
 
     private fun findExactWarmSession(key: SessionKey, gen: Long): ActiveRouteSession? {
         val nowSecs = config.clock.nowEpochSecs()
         synchronized(this) {
+            pruneSessionsLocked(nowSecs)
             val found = sessions[key] ?: return null
-            if (found.scopeGen == gen && found.networkGen == key.networkGen && found.expiresAt > nowSecs) return found
+            if (found.scopeGen == gen && found.networkGen == key.networkGen && found.expiresAt > nowSecs) {
+                found.lastAccess = ++cacheTick
+                return found
+            }
             sessions.remove(key)
             return null
         }
@@ -1304,18 +1334,71 @@ internal class ComputerConnectionManager(
         val key = SuppressionKey(routeId, revision, netGen)
         val nowMono = config.clock.monotonicMs()
         synchronized(this) {
-            val until = suppressions[key] ?: return false
-            if (nowMono < until) return true
-            suppressions.remove(key)
-            return false
+            pruneSuppressionsLocked(nowMono)
+            val entry = suppressions[key] ?: return false
+            entry.lastAccess = ++cacheTick
+            return true
         }
     }
 
     private fun recordSuppression(routeId: String, revision: Long, netGen: Long) {
         val key = SuppressionKey(routeId, revision, netGen)
-        val until = config.clock.monotonicMs() + config.reachabilitySuppressionMs
+        val nowMono = config.clock.monotonicMs()
+        val until = nowMono + config.reachabilitySuppressionMs
         synchronized(this) {
-            if (networkGeneration.get() == netGen) suppressions[key] = until
+            if (networkGeneration.get() == netGen) {
+                suppressions[key] = CachedSuppression(until, ++cacheTick)
+                pruneSuppressionsLocked(nowMono)
+            }
+        }
+    }
+
+    private fun pruneResolvesLocked(nowMono: Long, nowSecs: Long) {
+        val curScope = scopeGeneration.get()
+        val curNet = networkGeneration.get()
+        resolveCache.entries.removeIf { (key, entry) ->
+            entry.expiresMonoMs <= nowMono ||
+                entry.response.expiresAt <= nowSecs ||
+                key.scopeGen != curScope ||
+                key.networkGen != curNet
+        }
+        while (resolveCache.size > maxCacheEntries) {
+            val victim = resolveCache.entries.minWithOrNull(
+                compareBy<Map.Entry<ResolveKey, CachedResolve>> { it.value.lastAccess }
+                    .thenBy { it.value.expiresMonoMs },
+            )?.key ?: break
+            resolveCache.remove(victim)
+        }
+    }
+
+    private fun pruneSessionsLocked(nowSecs: Long) {
+        val curScope = scopeGeneration.get()
+        val curNet = networkGeneration.get()
+        sessions.entries.removeIf { (_, entry) ->
+            entry.expiresAt <= nowSecs ||
+                entry.scopeGen != curScope ||
+                entry.networkGen != curNet
+        }
+        while (sessions.size > maxCacheEntries) {
+            val victim = sessions.entries.minWithOrNull(
+                compareBy<Map.Entry<SessionKey, ActiveRouteSession>> { it.value.lastAccess }
+                    .thenBy { it.value.expiresAt },
+            )?.key ?: break
+            sessions.remove(victim)
+        }
+    }
+
+    private fun pruneSuppressionsLocked(nowMono: Long) {
+        val curNet = networkGeneration.get()
+        suppressions.entries.removeIf { (key, entry) ->
+            entry.untilMonoMs <= nowMono || key.networkGen != curNet
+        }
+        while (suppressions.size > maxCacheEntries) {
+            val victim = suppressions.entries.minWithOrNull(
+                compareBy<Map.Entry<SuppressionKey, CachedSuppression>> { it.value.lastAccess }
+                    .thenBy { it.value.untilMonoMs },
+            )?.key ?: break
+            suppressions.remove(victim)
         }
     }
 }

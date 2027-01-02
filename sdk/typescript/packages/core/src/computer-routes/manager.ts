@@ -37,6 +37,8 @@ import {
   validateResolveResponse,
 } from "./validation";
 
+const MAX_ROUTE_CACHE_ENTRIES = 256;
+
 interface CachedResolve {
   targetSessionId: string;
   response: ResolveComputerRouteResponse;
@@ -49,6 +51,64 @@ interface CachedSession {
   credentials: ActiveRouteSessionCredentials;
   allowedOperations: RouteOperation[];
   expiresAtMs: number;
+}
+
+interface ActiveDemand {
+  readonly key: string;
+  readonly authGen: number;
+  readonly deviceKeyId: string;
+  work: SharedWork<AcquireRouteDemandResponse>;
+  waiters: number;
+  demand: AcquireRouteDemandResponse | null;
+  released: boolean;
+  releasePromise: Promise<void> | null;
+}
+
+interface DemandLease {
+  demand: AcquireRouteDemandResponse;
+  release: () => Promise<void>;
+}
+
+function pruneExpired<K, V>(
+  cache: Map<K, V>,
+  nowMs: number,
+  expiresAt: (value: V) => number,
+): void {
+  for (const [key, value] of cache.entries()) {
+    if (expiresAt(value) <= nowMs) {
+      cache.delete(key);
+    }
+  }
+}
+
+function setBoundedCacheEntry<K, V>(
+  cache: Map<K, V>,
+  key: K,
+  value: V,
+  nowMs: number,
+  maxEntries: number,
+  expiresAt: (value: V) => number,
+): void {
+  if (expiresAt(value) <= nowMs) {
+    cache.delete(key);
+    return;
+  }
+  pruneExpired(cache, nowMs, expiresAt);
+  if (cache.size >= maxEntries && !cache.has(key)) {
+    let earliestKey: K | undefined;
+    let earliestExpiry = Number.POSITIVE_INFINITY;
+    for (const [existingKey, existingValue] of cache.entries()) {
+      const expiry = expiresAt(existingValue);
+      if (expiry < earliestExpiry) {
+        earliestExpiry = expiry;
+        earliestKey = existingKey;
+      }
+    }
+    if (earliestKey !== undefined) {
+      cache.delete(earliestKey);
+    }
+  }
+  cache.set(key, value);
 }
 
 function defaultNonce(): string {
@@ -127,8 +187,7 @@ export class ComputerConnectionManager {
   private readonly tunnelAdmissionInFlight = new Map<string, SharedWork<ActiveRouteSessionCredentials>>();
   private readonly sessionCache = new Map<string, CachedSession>();
   private readonly suppressedDirect = new Map<string, number>();
-  private readonly demandInFlight = new Map<string, SharedWork<AcquireRouteDemandResponse>>();
-  private readonly demandRefs = new Map<string, number>();
+  private readonly activeDemands = new Map<string, ActiveDemand>();
   private authController = new AbortController();
   private directController = new AbortController();
   private authGeneration = 1;
@@ -206,8 +265,7 @@ export class ComputerConnectionManager {
     this.tunnelAdmissionInFlight.clear();
     this.sessionCache.clear();
     this.suppressedDirect.clear();
-    this.demandInFlight.clear();
-    this.demandRefs.clear();
+    this.activeDemands.clear();
   }
 
   notifyNetworkChange(): void {
@@ -220,8 +278,11 @@ export class ComputerConnectionManager {
     this.resolveInFlight.clear();
     this.directAdmissionInFlight.clear();
     this.suppressedDirect.clear();
+    const now = this.nowMs();
     for (const [key, cached] of this.sessionCache.entries()) {
-      if (cached.routeKind === "direct") this.sessionCache.delete(key);
+      if (cached.routeKind === "direct" || cached.expiresAtMs <= now) {
+        this.sessionCache.delete(key);
+      }
     }
   }
 
@@ -378,11 +439,15 @@ export class ComputerConnectionManager {
     if (callerSignal?.aborted) {
       throw new RouteSelectionError("accessRevoked", "Operation aborted.");
     }
-    const key = keyOf([authGen, netGen, deviceKeyId, targetSessionId, operations.join(","), lanDirectVersion]);
+    const sortedOps = [...operations].sort();
+    const key = keyOf([authGen, netGen, deviceKeyId, targetSessionId, sortedOps.join(","), lanDirectVersion]);
     if (!bypassCache) {
       const cached = this.resolveCache.get(key);
-      if (cached && cached.expiresAtMs > this.nowMs()) {
-        return cached.response;
+      if (cached) {
+        if (cached.expiresAtMs > this.nowMs()) {
+          return cached.response;
+        }
+        this.resolveCache.delete(key);
       }
     }
     let work = this.resolveInFlight.get(key);
@@ -396,17 +461,25 @@ export class ComputerConnectionManager {
           try {
             const response = await this.config.control.resolveComputer(
               this.computerId,
-              { targetSessionId, operations, lanDirectVersion, deviceKeyId },
+              { targetSessionId, operations: sortedOps, lanDirectVersion, deviceKeyId },
               workSignal,
             );
             validateResolveResponse(response, this.computerId);
             this.assertFenced(authGen, undefined, workSignal, deviceKeyId);
             if (netGen === this.networkGeneration) {
+              const now = this.nowMs();
               const ttlMs = Math.min(
                 response.expiresAt * 1000,
-                this.nowMs() + MAX_ROUTE_DESCRIPTOR_CACHE_SECS * 1000,
+                now + MAX_ROUTE_DESCRIPTOR_CACHE_SECS * 1000,
               );
-              this.resolveCache.set(key, { targetSessionId, response, expiresAtMs: ttlMs });
+              setBoundedCacheEntry(
+                this.resolveCache,
+                key,
+                { targetSessionId, response, expiresAtMs: ttlMs },
+                now,
+                MAX_ROUTE_CACHE_ENTRIES,
+                (entry) => entry.expiresAtMs,
+              );
             }
             return response;
           } catch (error) {
@@ -524,8 +597,11 @@ export class ComputerConnectionManager {
 
     const supKey = keyOf([descriptor.routeId, descriptor.revision, descriptor.hostIncarnation, origin, netGen]);
     const suppressedUntil = this.suppressedDirect.get(supKey);
-    if (suppressedUntil !== undefined && suppressedUntil > this.nowMs()) {
-      return null;
+    if (suppressedUntil !== undefined) {
+      if (suppressedUntil > this.nowMs()) {
+        return null;
+      }
+      this.suppressedDirect.delete(supKey);
     }
 
     const admissionKey = keyOf([authGen, sessKey]);
@@ -540,8 +616,16 @@ export class ComputerConnectionManager {
           } catch (error) {
             if (error instanceof RouteSelectionError && permitsPublicFallback(error.kind)) {
               if (permitsReachabilitySuppression(error.kind) && netGen === this.networkGeneration) {
+                const now = this.nowMs();
                 const ttl = this.config.reachabilitySuppressionMs ?? DEFAULT_REACHABILITY_SUPPRESSION_MS;
-                this.suppressedDirect.set(supKey, this.nowMs() + ttl);
+                setBoundedCacheEntry(
+                  this.suppressedDirect,
+                  supKey,
+                  now + ttl,
+                  now,
+                  MAX_ROUTE_CACHE_ENTRIES,
+                  (expiresAtMs) => expiresAtMs,
+                );
               }
               return null;
             }
@@ -713,7 +797,7 @@ export class ComputerConnectionManager {
     let reopenAttempted = false;
 
     while (true) {
-      let demandId: string | null = null;
+      let demandLease: DemandLease | null = null;
       let attemptError: unknown = null;
       try {
         if (
@@ -726,9 +810,14 @@ export class ComputerConnectionManager {
             throw new RouteSelectionError("upgradeRequired", "Demand requires a Native device signer.", "tunnel");
           }
           const opDeadline = this.createDeadlineController(deadlineMs, authSignal);
-          let demand: AcquireRouteDemandResponse;
           try {
-            demand = await this.acquireDemandCoalesced(deviceKeyId, targetSessionId, [operation], authGen, opDeadline.signal);
+            demandLease = await this.acquireDemandLease(
+              deviceKeyId,
+              targetSessionId,
+              [operation],
+              authGen,
+              opDeadline.signal,
+            );
           } catch (error) {
             if (opDeadline.timedOut()) {
               throw new RouteSelectionError(
@@ -741,8 +830,7 @@ export class ComputerConnectionManager {
           } finally {
             opDeadline.dispose();
           }
-          demandId = demand.demandId;
-          this.demandRefs.set(demandId, (this.demandRefs.get(demandId) ?? 0) + 1);
+          const demand = demandLease.demand;
           const demandDeadlineMs = Math.min(demand.expiresAt * 1000, deadlineMs);
           let waitBackoffMs = Math.max(10, Math.min(demand.retryAfterMs || 25, 5_000));
           let firstPoll = true;
@@ -858,18 +946,8 @@ export class ComputerConnectionManager {
       } catch (error) {
         attemptError = error;
       } finally {
-        if (demandId) {
-          const remaining = (this.demandRefs.get(demandId) ?? 1) - 1;
-          if (remaining <= 0) {
-            this.demandRefs.delete(demandId);
-            // Only release while original auth/account/device scope is still active;
-            // after logout or account switch, rely on bounded server TTL.
-            if (this.isAuthActive(authGen, deviceKeyId)) {
-              await this.config.control.releaseDemand(this.computerId, demandId, deviceKeyId).catch(() => undefined);
-            }
-          } else {
-            this.demandRefs.set(demandId, remaining);
-          }
+        if (demandLease) {
+          await demandLease.release();
         }
       }
 
@@ -931,20 +1009,56 @@ export class ComputerConnectionManager {
     }
   }
 
-  private async acquireDemandCoalesced(
+  private async releaseDemandEntry(entry: ActiveDemand): Promise<void> {
+    if (entry.released) {
+      await entry.releasePromise;
+      return;
+    }
+    if (!entry.demand) return;
+    entry.released = true;
+    const demandId = entry.demand.demandId;
+    // Only release while original auth/account/device scope is still active;
+    // after logout or account switch, rely on bounded server TTL.
+    if (!this.isAuthActive(entry.authGen, entry.deviceKeyId)) return;
+    entry.releasePromise = this.config.control
+      .releaseDemand(this.computerId, demandId, entry.deviceKeyId, this.authController.signal)
+      .then(() => undefined)
+      .catch(() => undefined);
+    await entry.releasePromise;
+  }
+
+  private async acquireDemandLease(
     deviceKeyId: string,
     targetSessionId: string,
     operations: RouteOperation[],
     authGen: number,
     callerSignal?: AbortSignal,
-  ): Promise<AcquireRouteDemandResponse> {
+  ): Promise<DemandLease> {
     if (callerSignal?.aborted) {
       throw new RouteSelectionError("accessRevoked", "Operation aborted.");
     }
-    const key = keyOf([authGen, deviceKeyId, targetSessionId]);
-    let work = this.demandInFlight.get(key);
-    if (!work || work.isAborted()) {
-      work = createSharedWork(
+    const sortedOps = [...operations].sort();
+    const key = keyOf([authGen, deviceKeyId, targetSessionId, sortedOps.join(",")]);
+    const now = this.nowMs();
+    let entry = this.activeDemands.get(key);
+    if (
+      !entry ||
+      entry.released ||
+      entry.waiters <= 0 ||
+      entry.work.isAborted() ||
+      (entry.demand !== null && entry.demand.expiresAt * 1000 <= now)
+    ) {
+      const nextEntry: ActiveDemand = {
+        key,
+        authGen,
+        deviceKeyId,
+        work: undefined as unknown as SharedWork<AcquireRouteDemandResponse>,
+        waiters: 0,
+        demand: null,
+        released: false,
+        releasePromise: null,
+      };
+      nextEntry.work = createSharedWork(
         this.authController.signal,
         async (workSignal) => {
           try {
@@ -954,29 +1068,66 @@ export class ComputerConnectionManager {
                 clientRequestId: (this.config.createNonce ?? defaultNonce)(),
                 deviceKeyId,
                 targetSessionId,
-                operations,
+                operations: sortedOps,
               },
               workSignal,
             );
-            // If all waiters aborted while the server admitted the demand, release once under original auth.
-            if (!work?.hasWaiters() && this.isAuthActive(authGen, deviceKeyId)) {
-              await this.config.control.releaseDemand(this.computerId, response.demandId, deviceKeyId).catch(() => undefined);
+            if (!response.demandId.trim() || response.computerId !== this.computerId) {
+              throw new RouteSelectionError("malformedDiscovery", "Control returned malformed route demand response.", "tunnel");
+            }
+            nextEntry.demand = response;
+            if (nextEntry.waiters <= 0) {
+              if (this.activeDemands.get(key) === nextEntry) {
+                this.activeDemands.delete(key);
+              }
+              await this.releaseDemandEntry(nextEntry);
+              throw new RouteSelectionError("accessRevoked", "Operation aborted.");
             }
             this.assertFenced(authGen, undefined, workSignal, deviceKeyId);
             return response;
           } catch (error) {
+            if (this.activeDemands.get(key) === nextEntry && nextEntry.demand === null) {
+              this.activeDemands.delete(key);
+            }
             throw classifyControlError(error, "tunnel");
           }
         },
         () => {
-          if (this.demandInFlight.get(key) === work) {
-            this.demandInFlight.delete(key);
+          if (this.activeDemands.get(key) === nextEntry && (nextEntry.waiters <= 0 || nextEntry.demand === null)) {
+            this.activeDemands.delete(key);
           }
         },
       );
-      this.demandInFlight.set(key, work);
+      this.activeDemands.set(key, nextEntry);
+      entry = nextEntry;
     }
-    return work.join(callerSignal);
+
+    // Acquire waiter reference before dispatching or awaiting the shared promise.
+    entry.waiters += 1;
+    const ownedEntry = entry;
+    let releasedByCaller = false;
+    const release = async (): Promise<void> => {
+      if (releasedByCaller) return;
+      releasedByCaller = true;
+      ownedEntry.waiters -= 1;
+      if (ownedEntry.waiters <= 0) {
+        if (this.activeDemands.get(key) === ownedEntry) {
+          this.activeDemands.delete(key);
+        }
+        await this.releaseDemandEntry(ownedEntry);
+      }
+    };
+
+    try {
+      const demand = ownedEntry.demand ?? (await ownedEntry.work.join(callerSignal));
+      if (callerSignal?.aborted) {
+        throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+      }
+      return { demand, release };
+    } catch (error) {
+      await release();
+      throw error;
+    }
   }
 
   private async admitAlternateSession(
@@ -1078,15 +1229,23 @@ export class ComputerConnectionManager {
       deviceKeyId,
     };
     // A broader Host response never authorizes reuse outside the requested grant.
+    const cacheNowMs = this.nowMs();
     for (const op of operations) {
       const sessKey = this.sessionKey(deviceKeyId, targetSessionId, op, kind, descriptor, resolved, netGen);
-      this.sessionCache.set(sessKey, {
-        routeKind: kind,
-        targetSessionId,
-        credentials,
-        allowedOperations: operations,
-        expiresAtMs: created.expiresAt * 1000,
-      });
+      setBoundedCacheEntry(
+        this.sessionCache,
+        sessKey,
+        {
+          routeKind: kind,
+          targetSessionId,
+          credentials,
+          allowedOperations: operations,
+          expiresAtMs: created.expiresAt * 1000,
+        },
+        cacheNowMs,
+        MAX_ROUTE_CACHE_ENTRIES,
+        (entry) => entry.expiresAtMs,
+      );
     }
     return credentials;
   }

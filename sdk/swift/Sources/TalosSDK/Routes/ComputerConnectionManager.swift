@@ -14,6 +14,7 @@ public actor ComputerConnectionManager {
     }
 
     private struct ResolveKey: Hashable {
+        let scopeGeneration: UInt64
         let deviceKeyID: String
         let sessionID: String
         let operations: [RouteOperation]
@@ -53,15 +54,57 @@ public actor ComputerConnectionManager {
         let finish: @Sendable (Error) -> Void
     }
 
+    private struct CachedResolveEntry {
+        let response: ResolveComputerRouteResponse
+        var lastAccess: UInt64
+    }
+
     private struct CachedSession {
         let response: CreateRouteSessionResponse
         let origin: String
         let scopeGeneration: UInt64
+        var lastAccess: UInt64
+    }
+
+    private struct SuppressionEntry {
+        let untilMs: UInt64
+        var lastAccess: UInt64
     }
 
     private struct DemandKey: Hashable {
+        let scopeGeneration: UInt64
         let deviceKeyID: String
         let sessionID: String
+        let operations: [RouteOperation]
+    }
+
+    private struct InflightResolve {
+        let id: UUID
+        var waiters: [UUID: CheckedContinuation<ResolveComputerRouteResponse, Error>]
+        var task: Task<Void, Never>?
+    }
+
+    private struct InflightAdmission {
+        let id: UUID
+        var waiters: [UUID: CheckedContinuation<CreateRouteSessionResponse, Error>]
+        var task: Task<Void, Never>?
+    }
+
+    private struct InflightDemand {
+        let id: UUID
+        let deviceKeyID: String
+        let scopeGeneration: UInt64
+        var waiters: [UUID: CheckedContinuation<AcquireRouteDemandResponse, Error>]
+        var task: Task<Void, Never>?
+    }
+
+    private struct ActiveDemand {
+        let key: DemandKey
+        let response: AcquireRouteDemandResponse
+        let deviceKeyID: String
+        let scopeGeneration: UInt64
+        var holders: Set<UUID>
+        var expiresAt: Int64
     }
 
     public let issuer: String
@@ -87,6 +130,7 @@ public actor ComputerConnectionManager {
     private let coldProbeBudgetMs: UInt64
     private let suppressionTTLMs: UInt64
     private let operationDeadlineMs: UInt64
+    private let maxCacheEntries: Int
 
     private let discovery: RouteDiscovery
     private var negotiatedMode: NegotiatedRouteMode?
@@ -94,14 +138,16 @@ public actor ComputerConnectionManager {
     private var loggedOut = false
     private var negotiatedDeviceID: String?
     private var knownNetworkGeneration: UInt64?
+    private var cacheTick: UInt64 = 0
 
-    private var cachedResolves: [ResolveKey: ResolveComputerRouteResponse] = [:]
-    private var inflightResolves: [ResolveKey: (id: UUID, task: Task<ResolveComputerRouteResponse, Error>)] = [:]
-    private var inflightAdmissions: [SessionKey: (id: UUID, task: Task<CreateRouteSessionResponse, Error>)] = [:]
-    private var inflightDemands: [DemandKey: (id: UUID, task: Task<AcquireRouteDemandResponse, Error>)] = [:]
-    private var suppressedDirectUntilMs: [SuppressionKey: UInt64] = [:]
+    private var cachedResolves: [ResolveKey: CachedResolveEntry] = [:]
+    private var inflightResolves: [ResolveKey: InflightResolve] = [:]
+    private var inflightAdmissions: [SessionKey: InflightAdmission] = [:]
+    private var inflightDemands: [DemandKey: InflightDemand] = [:]
+    private var abandonedDemandTasks: [UUID: Task<Void, Never>] = [:]
+    private var suppressedDirectUntilMs: [SuppressionKey: SuppressionEntry] = [:]
     private var sessions: [SessionKey: CachedSession] = [:]
-    private var activeDemands: [String: String] = [:]
+    private var activeDemands: [String: ActiveDemand] = [:]
     private struct ProductCancellation {
         var networkBound: Bool
         let cancel: @Sendable () -> Void
@@ -129,7 +175,8 @@ public actor ComputerConnectionManager {
         clock: any RouteClock = SystemRouteClock(),
         coldProbeBudgetMs: UInt64 = ComputerRoutesConstants.defaultColdProbeBudgetMs,
         suppressionTTLMs: UInt64 = ComputerRoutesConstants.defaultSuppressionTTLMs,
-        operationDeadlineMs: UInt64 = ComputerRoutesConstants.defaultOperationDeadlineMs
+        operationDeadlineMs: UInt64 = ComputerRoutesConstants.defaultOperationDeadlineMs,
+        maxCacheEntries: Int = 64
     ) {
         self.issuer = issuer
         discovery = controlHTTP.routeOwners?.discovery ?? RouteDiscovery()
@@ -147,6 +194,11 @@ public actor ComputerConnectionManager {
         self.coldProbeBudgetMs = coldProbeBudgetMs
         self.suppressionTTLMs = suppressionTTLMs
         self.operationDeadlineMs = operationDeadlineMs
+        self.maxCacheEntries = max(1, maxCacheEntries)
+    }
+
+    var cacheCounts: (resolves: Int, sessions: Int, suppressions: Int, activeDemands: Int, inflightDemands: Int) {
+        (cachedResolves.count, sessions.count, suppressedDirectUntilMs.count, activeDemands.count, inflightDemands.count)
     }
 
     nonisolated func matchesToken(_ token: String) -> Bool { credential.token == token }
@@ -174,12 +226,33 @@ public actor ComputerConnectionManager {
         cachedResolves.removeAll()
         suppressedDirectUntilMs.removeAll()
         sessions.removeAll()
-        for entry in inflightResolves.values { entry.task.cancel() }
+        activeDemands.removeAll()
+        let resolves = inflightResolves
         inflightResolves.removeAll()
-        for entry in inflightAdmissions.values { entry.task.cancel() }
+        for entry in resolves.values {
+            entry.task?.cancel()
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: RouteError(.accessRevoked))
+            }
+        }
+        let admissions = inflightAdmissions
         inflightAdmissions.removeAll()
-        for entry in inflightDemands.values { entry.task.cancel() }
+        for entry in admissions.values {
+            entry.task?.cancel()
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: DirectAdmissionError.hardStop(RouteError(.accessRevoked)))
+            }
+        }
+        let demands = inflightDemands
         inflightDemands.removeAll()
+        for entry in demands.values {
+            entry.task?.cancel()
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: RouteError(.accessRevoked))
+            }
+        }
+        for task in abandonedDemandTasks.values { task.cancel() }
+        abandonedDemandTasks.removeAll()
         let pending = activeProducts
         activeProducts.removeAll()
         for handle in pending.values { handle.cancel() }
@@ -196,7 +269,7 @@ public actor ComputerConnectionManager {
     }
 
     public func onLogout() async {
-        let demands = activeDemands
+        let demands = activeDemands.map { ($0.key, $0.value.deviceKeyID) }
         activeDemands.removeAll()
         loggedOut = true
         invalidate()
@@ -216,9 +289,19 @@ public actor ComputerConnectionManager {
         cachedResolves.removeAll()
         suppressedDirectUntilMs.removeAll()
         sessions = sessions.filter { $0.key.routeKind != .direct }
+        pruneSessions(nowUnix: clock.nowUnixSeconds)
+        var cancelledAdmissions: [InflightAdmission] = []
         for (key, entry) in inflightAdmissions where key.routeKind == .direct {
-            entry.task.cancel()
+            cancelledAdmissions.append(entry)
             inflightAdmissions.removeValue(forKey: key)
+        }
+        for entry in cancelledAdmissions {
+            entry.task?.cancel()
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: DirectAdmissionError.hardStop(
+                    RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                ))
+            }
         }
         for (id, handle) in activeProducts where handle.networkBound {
             activeProducts.removeValue(forKey: id)
@@ -955,7 +1038,7 @@ public actor ComputerConnectionManager {
                 let permission = await platform.localNetworkPermission()
                 try ensureSameScope(startGen)
                 if permission == .allowed {
-                    let suppressed = suppressedDirectUntilMs[suppKey].map { clock.nowMonotonicMillis < $0 } ?? false
+                    let suppressed = isDirectSuppressed(suppKey)
                     if !suppressed {
                         let sessionKey = makeSessionKey(
                             deviceKeyID: deviceKeyID, sessionID: sessionID, operation: operation,
@@ -1041,18 +1124,17 @@ public actor ComputerConnectionManager {
         var reopenAttempted = false
 
         while true {
-            var acquiredDemandID: String?
+            var acquiredDemand: (id: String, holderID: UUID)?
             var drainConflict: RouteError?
 
             do {
                 if !resolved.publicForwarder.readiness.exposesDescriptor {
                     switch resolved.publicForwarder.readiness {
                     case .wakeable, .starting, .draining:
-                        let demand = try await acquireDemandCoalesced(
+                        let (holderID, demand) = try await acquireDemandLease(
                             deviceKeyID: deviceKeyID, sessionID: sessionID, operations: [operation], startGen: startGen
                         )
-                        acquiredDemandID = demand.demandId
-                        activeDemands[demand.demandId] = deviceKeyID
+                        acquiredDemand = (demand.demandId, holderID)
                         try ensureSameScope(startGen)
 
                         var pollDelayMs = max(UInt64(10), min(demand.retryAfterMs > 0 ? demand.retryAfterMs : 25, 1_000))
@@ -1112,9 +1194,9 @@ public actor ComputerConnectionManager {
                     deviceKeyID: deviceKeyID, sessionID: sessionID, operation: operation,
                     descriptor: tunnel, resolved: resolved, networkGeneration: networkGeneration
                 ) {
-                    if let demandID = acquiredDemandID {
-                        acquiredDemandID = nil
-                        await releaseDemandDetached(demandID, deviceKeyID: deviceKeyID, expectedGen: startGen)
+                    if let held = acquiredDemand {
+                        acquiredDemand = nil
+                        await releaseDemandHolder(held.id, holderID: held.holderID, deviceKeyID: deviceKeyID, expectedGen: startGen)
                     }
                     return .alternate(SelectedAlternate(
                         session: warm.response, origin: warm.origin, deviceKeyID: deviceKeyID,
@@ -1145,18 +1227,18 @@ public actor ComputerConnectionManager {
                     throw error
                 }
 
-                if let demandID = acquiredDemandID {
-                    acquiredDemandID = nil
-                    await releaseDemandDetached(demandID, deviceKeyID: deviceKeyID, expectedGen: startGen)
+                if let held = acquiredDemand {
+                    acquiredDemand = nil
+                    await releaseDemandHolder(held.id, holderID: held.holderID, deviceKeyID: deviceKeyID, expectedGen: startGen)
                 }
                 return .alternate(SelectedAlternate(
                     session: session, origin: origin, deviceKeyID: deviceKeyID,
                     sessionKey: sessionKey, isWarm: false, suppressionKey: nil
                 ))
             } catch {
-                if let demandID = acquiredDemandID {
-                    acquiredDemandID = nil
-                    await releaseDemandDetached(demandID, deviceKeyID: deviceKeyID, expectedGen: startGen)
+                if let held = acquiredDemand {
+                    acquiredDemand = nil
+                    await releaseDemandHolder(held.id, holderID: held.holderID, deviceKeyID: deviceKeyID, expectedGen: startGen)
                 }
                 if let routeError = error as? RouteError,
                    routeError.routeDraining,
@@ -1207,6 +1289,54 @@ public actor ComputerConnectionManager {
 
     // MARK: - Coalesced Control & Host Calls
 
+    private func performResolve(
+        deviceKeyID: String,
+        sessionID: String,
+        operations: [RouteOperation],
+        lanDirectVersion: UInt32?,
+        startGen: UInt64
+    ) async throws -> ResolveComputerRouteResponse {
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        let request = ResolveComputerRouteRequest(
+            targetSessionId: sessionID, operations: operations,
+            lanDirectVersion: lanDirectVersion, deviceKeyId: deviceKeyID
+        )
+        let path = "/v1/computers/\(try GatewayClient.component(computerID))/resolve"
+        let body = try JSONEncoder().encode(request)
+        let data: Data
+        do {
+            var headers: [String: String] = [:]
+            if let device = automaticDevice {
+                guard controlOrigin.scheme == "https" else { throw RouteError(.unauthenticated) }
+                headers["X-Talos-Device-Proof"] = try await device.accessProof(
+                    computerID: computerID, deviceID: deviceKeyID, token: credential.token
+                )
+                try ensureSameScope(startGen)
+            }
+            data = try await controlHTTP.request("POST", path, body: body, headers: headers)
+        } catch let error as ServiceError {
+            throw mapControlError(error)
+        }
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        let decoded: ResolveComputerRouteResponse
+        do {
+            decoded = try JSONDecoder().decode(ResolveComputerRouteResponse.self, from: data)
+        } catch {
+            throw RouteError(.malformedDiscovery)
+        }
+        try decoded.validate(expectedComputerID: computerID)
+        if automaticDevice != nil, decoded.expiresAt <= clock.nowUnixSeconds {
+            throw RouteError(.malformedDiscovery)
+        }
+        guard case .routeAware(_, let provider, _, _) = negotiatedMode,
+              decoded.publicForwarder.provider == provider else {
+            throw RouteError(.conflictingRouteMode)
+        }
+        return decoded
+    }
+
     private func resolveCoalesced(
         deviceKeyID: String,
         sessionID: String,
@@ -1216,85 +1346,203 @@ public actor ComputerConnectionManager {
         bypassCache: Bool,
         startGen: UInt64
     ) async throws -> ResolveComputerRouteResponse {
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        let canonicalOps = Array(Set(operations)).sorted { $0.rawValue < $1.rawValue }
+        if bypassCache {
+            return try await performResolve(
+                deviceKeyID: deviceKeyID,
+                sessionID: sessionID,
+                operations: canonicalOps,
+                lanDirectVersion: lanDirectVersion,
+                startGen: startGen
+            )
+        }
         let key = ResolveKey(
+            scopeGeneration: startGen,
             deviceKeyID: deviceKeyID,
             sessionID: sessionID,
-            operations: operations,
+            operations: canonicalOps,
             lanDirectVersion: lanDirectVersion,
             networkGeneration: networkGeneration
         )
         let now = clock.nowUnixSeconds
-        if !bypassCache, let cached = cachedResolves[key], cached.expiresAt > now {
-            return cached
-        }
-        if !bypassCache, let existing = inflightResolves[key] {
-            let response: ResolveComputerRouteResponse
-            do {
-                response = try await existing.task.value
-            } catch {
-                try ensureSameScope(startGen)
-                throw error
-            }
-            try ensureSameScope(startGen)
-            return response
+        pruneResolves(nowUnix: now)
+        if var cached = cachedResolves[key], cached.response.expiresAt > now {
+            cached.lastAccess = nextCacheTick()
+            cachedResolves[key] = cached
+            return cached.response
         }
 
-        let request = ResolveComputerRouteRequest(
-            targetSessionId: sessionID, operations: operations,
-            lanDirectVersion: lanDirectVersion, deviceKeyId: deviceKeyID
-        )
-        let path = "/v1/computers/\(try GatewayClient.component(computerID))/resolve"
-        let taskID = UUID()
-        let task = Task<ResolveComputerRouteResponse, Error> {
-            let body = try JSONEncoder().encode(request)
-            let data: Data
-            do {
-                var headers: [String: String] = [:]
-                if let device = self.automaticDevice {
-                    guard self.controlOrigin.scheme == "https" else { throw RouteError(.unauthenticated) }
-                    headers["X-Talos-Device-Proof"] = try await device.accessProof(
-                        computerID: self.computerID, deviceID: deviceKeyID, token: self.credential.token
-                    )
-                    try self.ensureSameScope(startGen)
+        let waiterID = UUID()
+        let response: ResolveComputerRouteResponse = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
                 }
-                data = try await self.controlHTTP.request("POST", path, body: body, headers: headers)
-            } catch let error as ServiceError {
-                throw self.mapControlError(error)
+                if (try? ensureSameScope(startGen)) == nil {
+                    continuation.resume(throwing: RouteError(.accessRevoked))
+                    return
+                }
+                if var existing = inflightResolves[key] {
+                    existing.waiters[waiterID] = continuation
+                    inflightResolves[key] = existing
+                    return
+                }
+                let targetID = UUID()
+                var entry = InflightResolve(id: targetID, waiters: [waiterID: continuation], task: nil)
+                let task = Task<Void, Never> {
+                    do {
+                        let decoded = try await self.performResolve(
+                            deviceKeyID: deviceKeyID,
+                            sessionID: sessionID,
+                            operations: canonicalOps,
+                            lanDirectVersion: lanDirectVersion,
+                            startGen: startGen
+                        )
+                        self.completeInflightResolve(
+                            key: key, inflightID: targetID, startGen: startGen, result: .success(decoded)
+                        )
+                    } catch {
+                        self.completeInflightResolve(
+                            key: key, inflightID: targetID, startGen: startGen, result: .failure(error)
+                        )
+                    }
+                }
+                entry.task = task
+                inflightResolves[key] = entry
             }
-            let decoded: ResolveComputerRouteResponse
-            do {
-                decoded = try JSONDecoder().decode(ResolveComputerRouteResponse.self, from: data)
-            } catch {
-                throw RouteError(.malformedDiscovery)
-            }
-            try decoded.validate(expectedComputerID: self.computerID)
-            if self.automaticDevice != nil, decoded.expiresAt <= self.clock.nowUnixSeconds {
-                throw RouteError(.malformedDiscovery)
-            }
-            guard case .routeAware(_, let provider, _, _) = self.negotiatedMode,
-                  decoded.publicForwarder.provider == provider else {
-                throw RouteError(.conflictingRouteMode)
-            }
-            return decoded
-        }
-        if !bypassCache {
-            inflightResolves[key] = (id: taskID, task: task)
-        }
-        defer {
-            if !bypassCache, inflightResolves[key]?.id == taskID { inflightResolves[key] = nil }
-        }
-        let response: ResolveComputerRouteResponse
-        do {
-            response = try await task.value
-        } catch {
-            try ensureSameScope(startGen)
-            throw error
+        } onCancel: {
+            Task { await self.cancelResolveWaiter(key: key, waiterID: waiterID) }
         }
         try ensureSameScope(startGen)
-        if !bypassCache {
-            cachedResolves[key] = response
-        }
+        try Task.checkCancellation()
         return response
+    }
+
+    private func cancelResolveWaiter(key: ResolveKey, waiterID: UUID) {
+        guard var entry = inflightResolves[key],
+              let continuation = entry.waiters.removeValue(forKey: waiterID) else { return }
+        if entry.waiters.isEmpty {
+            inflightResolves.removeValue(forKey: key)
+            entry.task?.cancel()
+        } else {
+            inflightResolves[key] = entry
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func completeInflightResolve(
+        key: ResolveKey,
+        inflightID: UUID,
+        startGen: UInt64,
+        result: Result<ResolveComputerRouteResponse, Error>
+    ) {
+        guard let entry = inflightResolves[key], entry.id == inflightID else { return }
+        inflightResolves.removeValue(forKey: key)
+        if loggedOut || scopeGeneration != startGen {
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: RouteError(.accessRevoked))
+            }
+            return
+        }
+        switch result {
+        case .success(let response):
+            if knownNetworkGeneration == nil || key.networkGeneration == knownNetworkGeneration {
+                storeResolve(key, response: response)
+            }
+            for continuation in entry.waiters.values {
+                continuation.resume(returning: response)
+            }
+        case .failure(let error):
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    private func performAdmission(
+        sessionKey: SessionKey,
+        descriptor: RouteEndpointDescriptor,
+        resolved: ResolveComputerRouteResponse,
+        deviceKeyID: String,
+        sessionID: String,
+        operation: RouteOperation,
+        networkGeneration: UInt64,
+        startGen: UInt64,
+        useProbeBudget: Bool
+    ) async throws -> CreateRouteSessionResponse {
+        let challenge: RouteSessionChallengeResponse
+        do {
+            let verifier: any RoutePlatformProvider = try automaticDevice?.pinned(
+                to: descriptor, resolve: resolved
+            ) ?? platform
+            if useProbeBudget {
+                challenge = try await runDirectChallengeWithBudget(
+                    descriptor: descriptor, verifier: verifier, startGen: startGen
+                )
+            } else {
+                challenge = try await runChallenge(descriptor: descriptor, verifier: verifier, startGen: startGen)
+            }
+        } catch let routeError as RouteError {
+            // Scope cancellation / revocation / network invalidation must NEVER fall back to public.
+            if (try? ensureSameScope(startGen)) == nil {
+                throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
+            }
+            if descriptor.kind == .direct,
+               (await platform.networkGeneration() != networkGeneration || knownNetworkGeneration != networkGeneration) {
+                throw DirectAdmissionError.hardStop(
+                    RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                )
+            }
+            if useProbeBudget && routeError.kind.permitsPublicFallback {
+                throw DirectAdmissionError.probeMissed(routeError)
+            }
+            throw DirectAdmissionError.hardStop(routeError)
+        } catch {
+            if (try? ensureSameScope(startGen)) == nil {
+                throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
+            }
+            if descriptor.kind == .direct,
+               (await platform.networkGeneration() != networkGeneration || knownNetworkGeneration != networkGeneration) {
+                throw DirectAdmissionError.hardStop(
+                    RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                )
+            }
+            throw DirectAdmissionError.hardStop(error)
+        }
+
+        do {
+            try ensureSameScope(startGen)
+            if descriptor.kind == .direct {
+                guard await platform.networkGeneration() == networkGeneration,
+                      knownNetworkGeneration == networkGeneration else {
+                    throw RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                }
+            }
+            return try await openAlternateSession(
+                sessionKey: sessionKey,
+                descriptor: descriptor,
+                resolved: resolved,
+                challenge: challenge,
+                deviceKeyID: deviceKeyID,
+                sessionID: sessionID,
+                operation: operation,
+                startGen: startGen
+            )
+        } catch {
+            if (try? ensureSameScope(startGen)) == nil {
+                throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
+            }
+            if descriptor.kind == .direct,
+               (await platform.networkGeneration() != networkGeneration || knownNetworkGeneration != networkGeneration) {
+                throw DirectAdmissionError.hardStop(
+                    RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                )
+            }
+            throw DirectAdmissionError.hardStop(error)
+        }
     }
 
     private func admitCoalesced(
@@ -1308,116 +1556,125 @@ public actor ComputerConnectionManager {
         startGen: UInt64,
         useProbeBudget: Bool
     ) async throws -> CreateRouteSessionResponse {
-        if let existing = inflightAdmissions[sessionKey] {
-            let session: CreateRouteSessionResponse
-            do {
-                session = try await existing.task.value
-            } catch {
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        let waiterID = UUID()
+        let session: CreateRouteSessionResponse = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 if (try? ensureSameScope(startGen)) == nil {
-                    throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
+                    continuation.resume(throwing: DirectAdmissionError.hardStop(RouteError(.accessRevoked)))
+                    return
                 }
-                if descriptor.kind == .direct,
-                   (await platform.networkGeneration() != networkGeneration || knownNetworkGeneration != networkGeneration) {
-                    throw DirectAdmissionError.hardStop(
-                        RouteError(.transportLostBeforeDispatch, routeKind: .direct)
-                    )
+                if var existing = inflightAdmissions[sessionKey] {
+                    existing.waiters[waiterID] = continuation
+                    inflightAdmissions[sessionKey] = existing
+                    return
                 }
-                throw error
-            }
-            try ensureSameScope(startGen)
-            if descriptor.kind == .direct {
-                guard await platform.networkGeneration() == networkGeneration else {
-                    throw RouteError(.transportLostBeforeDispatch, routeKind: .direct)
-                }
-            }
-            guard session.expiresAt > clock.nowUnixSeconds,
-                  session.allowedOperations == [operation] else {
-                throw RouteError(.grantInvalidOrConsumed, routeKind: descriptor.kind)
-            }
-            return session
-        }
-
-        let taskID = UUID()
-        let task = Task<CreateRouteSessionResponse, Error> {
-            let challenge: RouteSessionChallengeResponse
-            do {
-                let verifier: any RoutePlatformProvider = try self.automaticDevice?.pinned(
-                    to: descriptor, resolve: resolved
-                ) ?? self.platform
-                if useProbeBudget {
-                    challenge = try await self.runDirectChallengeWithBudget(
-                        descriptor: descriptor, verifier: verifier, startGen: startGen
-                    )
-                } else {
-                    challenge = try await self.runChallenge(descriptor: descriptor, verifier: verifier, startGen: startGen)
-                }
-            } catch let routeError as RouteError {
-                // Scope cancellation / revocation / network invalidation must NEVER fall back to public.
-                if (try? self.ensureSameScope(startGen)) == nil {
-                    throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
-                }
-                if descriptor.kind == .direct,
-                   (await self.platform.networkGeneration() != networkGeneration || self.knownNetworkGeneration != networkGeneration) {
-                    throw DirectAdmissionError.hardStop(
-                        RouteError(.transportLostBeforeDispatch, routeKind: .direct)
-                    )
-                }
-                if useProbeBudget && routeError.kind.permitsPublicFallback {
-                    throw DirectAdmissionError.probeMissed(routeError)
-                }
-                throw DirectAdmissionError.hardStop(routeError)
-            } catch {
-                if (try? self.ensureSameScope(startGen)) == nil {
-                    throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
-                }
-                if descriptor.kind == .direct,
-                   (await self.platform.networkGeneration() != networkGeneration || self.knownNetworkGeneration != networkGeneration) {
-                    throw DirectAdmissionError.hardStop(
-                        RouteError(.transportLostBeforeDispatch, routeKind: .direct)
-                    )
-                }
-                throw DirectAdmissionError.hardStop(error)
-            }
-
-            do {
-                try self.ensureSameScope(startGen)
-                if descriptor.kind == .direct {
-                    guard await self.platform.networkGeneration() == networkGeneration,
-                          self.knownNetworkGeneration == networkGeneration else {
-                        throw RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                let targetID = UUID()
+                var entry = InflightAdmission(id: targetID, waiters: [waiterID: continuation], task: nil)
+                let task = Task<Void, Never> {
+                    do {
+                        let created = try await self.performAdmission(
+                            sessionKey: sessionKey,
+                            descriptor: descriptor,
+                            resolved: resolved,
+                            deviceKeyID: deviceKeyID,
+                            sessionID: sessionID,
+                            operation: operation,
+                            networkGeneration: networkGeneration,
+                            startGen: startGen,
+                            useProbeBudget: useProbeBudget
+                        )
+                        self.completeInflightAdmission(
+                            key: sessionKey,
+                            inflightID: targetID,
+                            routeKind: descriptor.kind,
+                            networkGeneration: networkGeneration,
+                            startGen: startGen,
+                            result: .success(created)
+                        )
+                    } catch {
+                        self.completeInflightAdmission(
+                            key: sessionKey,
+                            inflightID: targetID,
+                            routeKind: descriptor.kind,
+                            networkGeneration: networkGeneration,
+                            startGen: startGen,
+                            result: .failure(error)
+                        )
                     }
                 }
-                return try await self.openAlternateSession(
-                    sessionKey: sessionKey,
-                    descriptor: descriptor,
-                    resolved: resolved,
-                    challenge: challenge,
-                    deviceKeyID: deviceKeyID,
-                    sessionID: sessionID,
-                    operation: operation,
-                    startGen: startGen
-                )
-            } catch {
-                if (try? self.ensureSameScope(startGen)) == nil {
-                    throw DirectAdmissionError.hardStop(RouteError(.accessRevoked))
-                }
-                if descriptor.kind == .direct,
-                   (await self.platform.networkGeneration() != networkGeneration || self.knownNetworkGeneration != networkGeneration) {
-                    throw DirectAdmissionError.hardStop(
-                        RouteError(.transportLostBeforeDispatch, routeKind: .direct)
-                    )
-                }
-                throw DirectAdmissionError.hardStop(error)
+                entry.task = task
+                inflightAdmissions[sessionKey] = entry
+            }
+        } onCancel: {
+            Task { await self.cancelAdmissionWaiter(key: sessionKey, waiterID: waiterID) }
+        }
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        if descriptor.kind == .direct {
+            guard await platform.networkGeneration() == networkGeneration,
+                  knownNetworkGeneration == networkGeneration else {
+                throw RouteError(.transportLostBeforeDispatch, routeKind: .direct)
             }
         }
-
-        inflightAdmissions[sessionKey] = (id: taskID, task: task)
-        defer {
-            if inflightAdmissions[sessionKey]?.id == taskID { inflightAdmissions[sessionKey] = nil }
+        guard session.expiresAt > clock.nowUnixSeconds,
+              session.allowedOperations == [operation] else {
+            throw RouteError(.grantInvalidOrConsumed, routeKind: descriptor.kind)
         }
-        let session = try await task.value
-        try ensureSameScope(startGen)
         return session
+    }
+
+    private func cancelAdmissionWaiter(key: SessionKey, waiterID: UUID) {
+        guard var entry = inflightAdmissions[key],
+              let continuation = entry.waiters.removeValue(forKey: waiterID) else { return }
+        if entry.waiters.isEmpty {
+            inflightAdmissions.removeValue(forKey: key)
+            entry.task?.cancel()
+        } else {
+            inflightAdmissions[key] = entry
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func completeInflightAdmission(
+        key: SessionKey,
+        inflightID: UUID,
+        routeKind: RouteKind,
+        networkGeneration: UInt64,
+        startGen: UInt64,
+        result: Result<CreateRouteSessionResponse, Error>
+    ) {
+        guard let entry = inflightAdmissions[key], entry.id == inflightID else { return }
+        inflightAdmissions.removeValue(forKey: key)
+        if loggedOut || scopeGeneration != startGen {
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: DirectAdmissionError.hardStop(RouteError(.accessRevoked)))
+            }
+            return
+        }
+        if routeKind == .direct && knownNetworkGeneration != networkGeneration {
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: DirectAdmissionError.hardStop(
+                    RouteError(.transportLostBeforeDispatch, routeKind: .direct)
+                ))
+            }
+            return
+        }
+        switch result {
+        case .success(let session):
+            for continuation in entry.waiters.values {
+                continuation.resume(returning: session)
+            }
+        case .failure(let error):
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: error)
+            }
+        }
     }
 
     private func runDirectChallengeWithBudget(
@@ -1528,76 +1785,219 @@ public actor ComputerConnectionManager {
         }
     }
 
-    private func acquireDemandCoalesced(
+    private func acquireDemandLease(
         deviceKeyID: String,
         sessionID: String,
         operations: [RouteOperation],
         startGen: UInt64
-    ) async throws -> AcquireRouteDemandResponse {
-        let key = DemandKey(deviceKeyID: deviceKeyID, sessionID: sessionID)
+    ) async throws -> (holderID: UUID, response: AcquireRouteDemandResponse) {
+        try ensureSameScope(startGen)
+        try Task.checkCancellation()
+        let canonicalOps = Array(Set(operations)).sorted { $0.rawValue < $1.rawValue }
+        let key = DemandKey(
+            scopeGeneration: startGen,
+            deviceKeyID: deviceKeyID,
+            sessionID: sessionID,
+            operations: canonicalOps
+        )
+        let waiterID = UUID()
+        let now = clock.nowUnixSeconds
+        if inflightDemands[key] == nil,
+           let match = activeDemands.first(where: {
+               $0.value.key == key && $0.value.scopeGeneration == startGen && $0.value.expiresAt > now && !$0.value.holders.isEmpty
+           }) {
+            var active = match.value
+            active.holders.insert(waiterID)
+            activeDemands[match.key] = active
+            return (waiterID, active.response)
+        }
+        let inflightID: UUID
         if let existing = inflightDemands[key] {
-            let response: AcquireRouteDemandResponse
-            do {
-                response = try await existing.task.value
-            } catch {
-                try ensureSameScope(startGen)
-                throw error
-            }
-            try ensureSameScope(startGen)
-            return response
+            inflightID = existing.id
+        } else {
+            inflightID = UUID()
         }
 
-        let request = AcquireRouteDemandRequest(
-            clientRequestId: platform.generateRequestID(),
-            deviceKeyId: deviceKeyID,
-            targetSessionId: sessionID,
-            operations: operations
-        )
-        let path = "/v1/computers/\(try GatewayClient.component(computerID))/demand"
-        let taskID = UUID()
-        let task = Task<AcquireRouteDemandResponse, Error> {
-            let body = try JSONEncoder().encode(request)
-            let data: Data
-            do {
-                data = try await self.sendDemand(
-                    "POST", path: path, deviceKeyID: deviceKeyID, body: body, expectedGen: startGen
+        let response: AcquireRouteDemandResponse = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if (try? ensureSameScope(startGen)) == nil {
+                    continuation.resume(throwing: RouteError(.accessRevoked))
+                    return
+                }
+                if var existing = inflightDemands[key] {
+                    existing.waiters[waiterID] = continuation
+                    inflightDemands[key] = existing
+                    return
+                }
+                let targetID = inflightID
+                let path: String
+                do {
+                    path = "/v1/computers/\(try GatewayClient.component(computerID))/demand"
+                } catch {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                let request = AcquireRouteDemandRequest(
+                    clientRequestId: platform.generateRequestID(),
+                    deviceKeyId: deviceKeyID,
+                    targetSessionId: sessionID,
+                    operations: canonicalOps
                 )
-            } catch let error as ServiceError {
-                throw self.mapControlError(error, routeKind: .tunnel)
+                var entry = InflightDemand(
+                    id: targetID,
+                    deviceKeyID: deviceKeyID,
+                    scopeGeneration: startGen,
+                    waiters: [waiterID: continuation],
+                    task: nil
+                )
+                let task = Task<Void, Never> {
+                    do {
+                        let body = try JSONEncoder().encode(request)
+                        let data: Data
+                        do {
+                            data = try await self.sendDemand(
+                                "POST", path: path, deviceKeyID: deviceKeyID, body: body, expectedGen: startGen
+                            )
+                        } catch let error as ServiceError {
+                            throw self.mapControlError(error, routeKind: .tunnel)
+                        }
+                        guard let response = try? JSONDecoder().decode(AcquireRouteDemandResponse.self, from: data),
+                              !response.demandId.isEmpty, response.computerId == self.computerID else {
+                            throw RouteError(.malformedDiscovery, routeKind: .tunnel)
+                        }
+                        self.completeInflightDemand(
+                            key: key, inflightID: targetID, deviceKeyID: deviceKeyID,
+                            startGen: startGen, result: .success(response)
+                        )
+                    } catch {
+                        self.completeInflightDemand(
+                            key: key, inflightID: targetID, deviceKeyID: deviceKeyID,
+                            startGen: startGen, result: .failure(error)
+                        )
+                    }
+                }
+                entry.task = task
+                inflightDemands[key] = entry
             }
-            guard let response = try? JSONDecoder().decode(AcquireRouteDemandResponse.self, from: data),
-                  !response.demandId.isEmpty, response.computerId == self.computerID else {
-                throw RouteError(.malformedDiscovery, routeKind: .tunnel)
-            }
-            return response
+        } onCancel: {
+            Task { await self.cancelDemandWaiter(key: key, waiterID: waiterID) }
         }
-        inflightDemands[key] = (id: taskID, task: task)
-        defer {
-            if inflightDemands[key]?.id == taskID { inflightDemands[key] = nil }
-        }
-        let response: AcquireRouteDemandResponse
+
         do {
-            response = try await task.value
-        } catch {
             try ensureSameScope(startGen)
+            try Task.checkCancellation()
+        } catch {
+            await releaseDemandHolder(response.demandId, holderID: waiterID, deviceKeyID: deviceKeyID, expectedGen: startGen)
             throw error
         }
-        try ensureSameScope(startGen)
-        return response
+        return (waiterID, response)
     }
 
-    private func releaseDemandDetached(_ demandID: String, deviceKeyID: String, expectedGen: UInt64) async {
-        activeDemands.removeValue(forKey: demandID)
-        let releaseTask = Task {
+    private func cancelDemandWaiter(key: DemandKey, waiterID: UUID) {
+        guard var entry = inflightDemands[key],
+              let continuation = entry.waiters.removeValue(forKey: waiterID) else { return }
+        if entry.waiters.isEmpty {
+            inflightDemands.removeValue(forKey: key)
+            // Keep the already-dispatched POST /demand alive under the active auth scope so
+            // any server-admitted demandId is released once upon completion; invalidate() cancels it on logout.
+            if let task = entry.task {
+                abandonedDemandTasks[entry.id] = task
+            }
+        } else {
+            inflightDemands[key] = entry
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func completeInflightDemand(
+        key: DemandKey,
+        inflightID: UUID,
+        deviceKeyID: String,
+        startGen: UInt64,
+        result: Result<AcquireRouteDemandResponse, Error>
+    ) {
+        abandonedDemandTasks.removeValue(forKey: inflightID)
+        guard let entry = inflightDemands[key], entry.id == inflightID else {
+            if case .success(let response) = result, !loggedOut, scopeGeneration == startGen {
+                spawnTrackedRelease(response.demandId, deviceKeyID: deviceKeyID, expectedGen: startGen)
+            }
+            return
+        }
+        inflightDemands.removeValue(forKey: key)
+        switch result {
+        case .failure(let error):
+            for continuation in entry.waiters.values {
+                continuation.resume(throwing: error)
+            }
+        case .success(let response):
+            if entry.waiters.isEmpty {
+                if !loggedOut, scopeGeneration == startGen {
+                    spawnTrackedRelease(response.demandId, deviceKeyID: deviceKeyID, expectedGen: startGen)
+                }
+                return
+            }
+            if loggedOut || scopeGeneration != startGen {
+                for continuation in entry.waiters.values {
+                    continuation.resume(throwing: RouteError(.accessRevoked))
+                }
+                return
+            }
+            let holderIDs = Set(entry.waiters.keys)
+            if var existing = activeDemands[response.demandId] {
+                existing.holders.formUnion(holderIDs)
+                existing.expiresAt = max(existing.expiresAt, response.expiresAt)
+                activeDemands[response.demandId] = existing
+            } else {
+                activeDemands[response.demandId] = ActiveDemand(
+                    key: key,
+                    response: response,
+                    deviceKeyID: deviceKeyID,
+                    scopeGeneration: startGen,
+                    holders: holderIDs,
+                    expiresAt: response.expiresAt
+                )
+            }
+            for continuation in entry.waiters.values {
+                continuation.resume(returning: response)
+            }
+        }
+    }
+
+    @discardableResult
+    private func spawnTrackedRelease(
+        _ demandID: String, deviceKeyID: String, expectedGen: UInt64
+    ) -> Task<Void, Never> {
+        let releaseID = UUID()
+        let task = Task<Void, Never> {
+            defer { self.abandonedDemandTasks.removeValue(forKey: releaseID) }
             await self.releaseDemandBestEffort(demandID, deviceKeyID: deviceKeyID, expectedGen: expectedGen)
         }
+        abandonedDemandTasks[releaseID] = task
+        return task
+    }
+
+    private func releaseDemandHolder(
+        _ demandID: String, holderID: UUID, deviceKeyID: String, expectedGen: UInt64
+    ) async {
+        guard var active = activeDemands[demandID], active.holders.remove(holderID) != nil else {
+            return
+        }
+        if !active.holders.isEmpty {
+            activeDemands[demandID] = active
+            return
+        }
+        activeDemands.removeValue(forKey: demandID)
+        let releaseTask = spawnTrackedRelease(demandID, deviceKeyID: deviceKeyID, expectedGen: expectedGen)
         if !Task.isCancelled {
             await releaseTask.value
         }
     }
 
     private func releaseDemandBestEffort(_ demandID: String, deviceKeyID: String, expectedGen: UInt64? = nil) async {
-        activeDemands.removeValue(forKey: demandID)
         if let expectedGen, (loggedOut || scopeGeneration != expectedGen) {
             return
         }
@@ -1770,7 +2170,9 @@ public actor ComputerConnectionManager {
                 throw RouteError(.transportLostBeforeDispatch, routeKind: .direct)
             }
         }
-        sessions[sessionKey] = CachedSession(response: session, origin: origin, scopeGeneration: startGen)
+        storeSession(sessionKey, session: CachedSession(
+            response: session, origin: origin, scopeGeneration: startGen, lastAccess: nextCacheTick()
+        ))
         return session
     }
 
@@ -1814,8 +2216,89 @@ public actor ComputerConnectionManager {
         sessions.removeValue(forKey: key)
     }
 
+    private func nextCacheTick() -> UInt64 {
+        cacheTick &+= 1
+        return cacheTick
+    }
+
+    private func storeResolve(_ key: ResolveKey, response: ResolveComputerRouteResponse) {
+        let now = clock.nowUnixSeconds
+        cachedResolves[key] = CachedResolveEntry(response: response, lastAccess: nextCacheTick())
+        pruneResolves(nowUnix: now)
+    }
+
+    private func pruneResolves(nowUnix: Int64) {
+        cachedResolves = cachedResolves.filter { entry in
+            entry.key.scopeGeneration == scopeGeneration &&
+            entry.value.response.expiresAt > nowUnix &&
+            (knownNetworkGeneration == nil || entry.key.networkGeneration == knownNetworkGeneration)
+        }
+        while cachedResolves.count > maxCacheEntries {
+            guard let victim = cachedResolves.min(by: {
+                $0.value.lastAccess == $1.value.lastAccess
+                    ? $0.value.response.expiresAt < $1.value.response.expiresAt
+                    : $0.value.lastAccess < $1.value.lastAccess
+            })?.key else { break }
+            cachedResolves.removeValue(forKey: victim)
+        }
+    }
+
+    private func storeSession(_ key: SessionKey, session: CachedSession) {
+        let now = clock.nowUnixSeconds
+        sessions[key] = session
+        pruneSessions(nowUnix: now)
+    }
+
+    private func pruneSessions(nowUnix: Int64) {
+        sessions = sessions.filter { entry in
+            entry.value.scopeGeneration == scopeGeneration &&
+            entry.value.response.expiresAt > nowUnix &&
+            (entry.key.routeKind != .direct || knownNetworkGeneration == nil || entry.key.networkGeneration == knownNetworkGeneration)
+        }
+        while sessions.count > maxCacheEntries {
+            guard let victim = sessions.min(by: {
+                $0.value.lastAccess == $1.value.lastAccess
+                    ? $0.value.response.expiresAt < $1.value.response.expiresAt
+                    : $0.value.lastAccess < $1.value.lastAccess
+            })?.key else { break }
+            sessions.removeValue(forKey: victim)
+        }
+    }
+
+    private func isDirectSuppressed(_ key: SuppressionKey) -> Bool {
+        let nowMono = clock.nowMonotonicMillis
+        pruneSuppressions(nowMono: nowMono)
+        guard var entry = suppressedDirectUntilMs[key], nowMono < entry.untilMs else {
+            suppressedDirectUntilMs.removeValue(forKey: key)
+            return false
+        }
+        entry.lastAccess = nextCacheTick()
+        suppressedDirectUntilMs[key] = entry
+        return true
+    }
+
     private func suppressDirect(_ key: SuppressionKey) {
-        suppressedDirectUntilMs[key] = clock.nowMonotonicMillis + suppressionTTLMs
+        let nowMono = clock.nowMonotonicMillis
+        suppressedDirectUntilMs[key] = SuppressionEntry(
+            untilMs: nowMono &+ suppressionTTLMs,
+            lastAccess: nextCacheTick()
+        )
+        pruneSuppressions(nowMono: nowMono)
+    }
+
+    private func pruneSuppressions(nowMono: UInt64) {
+        suppressedDirectUntilMs = suppressedDirectUntilMs.filter { entry in
+            entry.value.untilMs > nowMono &&
+            (knownNetworkGeneration == nil || entry.key.networkGeneration == knownNetworkGeneration)
+        }
+        while suppressedDirectUntilMs.count > maxCacheEntries {
+            guard let victim = suppressedDirectUntilMs.min(by: {
+                $0.value.lastAccess == $1.value.lastAccess
+                    ? $0.value.untilMs < $1.value.untilMs
+                    : $0.value.lastAccess < $1.value.lastAccess
+            })?.key else { break }
+            suppressedDirectUntilMs.removeValue(forKey: victim)
+        }
     }
 
     private func warmSession(
@@ -1827,17 +2310,21 @@ public actor ComputerConnectionManager {
         networkGeneration: UInt64
     ) -> (CachedSession, SessionKey)? {
         guard let origin = descriptor.origin else { return nil }
+        let now = clock.nowUnixSeconds
+        pruneSessions(nowUnix: now)
         let key = makeSessionKey(
             deviceKeyID: deviceKeyID, sessionID: sessionID, operation: operation,
             descriptor: descriptor, resolved: resolved, networkGeneration: networkGeneration, origin: origin
         )
-        guard let cached = sessions[key],
+        guard var cached = sessions[key],
               cached.scopeGeneration == scopeGeneration,
-              cached.response.expiresAt > clock.nowUnixSeconds,
+              cached.response.expiresAt > now,
               cached.response.allowedOperations == [operation] else {
             sessions[key] = nil
             return nil
         }
+        cached.lastAccess = nextCacheTick()
+        sessions[key] = cached
         return (cached, key)
     }
 
