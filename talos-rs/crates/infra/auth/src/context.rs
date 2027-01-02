@@ -35,6 +35,7 @@ pub(crate) struct AuthContexts {
 struct Context {
     admission: tokio::sync::Mutex<()>,
     initialized: AtomicBool,
+    cancelled: AtomicBool,
     last_used: Mutex<Instant>,
     state: watch::Sender<TalosResult<VerifiedContext>>,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -252,194 +253,210 @@ impl AuthContexts {
     ) -> TalosResult<RequestIdentity> {
         let validity = self.ttl.unwrap_or(VALIDITY);
         let key = fingerprint(token);
-        let context = {
-            let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(unauthenticated());
-            }
-            if let Some(context) = sessions.get(&key) {
-                if context.initialized.load(Ordering::SeqCst) {
-                    match context.identity() {
-                        Ok(identity) => {
-                            *context.last_used.lock().expect("Auth usage lock") = Instant::now();
-                            return Ok(identity);
+        loop {
+            let context = {
+                let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
+                if self.closed.load(Ordering::SeqCst) {
+                    return Err(unauthenticated());
+                }
+                if let Some(context) = sessions.get(&key) {
+                    if context.initialized.load(Ordering::SeqCst) {
+                        match context.identity() {
+                            Ok(identity) => {
+                                *context.last_used.lock().expect("Auth usage lock") =
+                                    Instant::now();
+                                return Ok(identity);
+                            }
+                            Err(error) if error.is_code(ErrorCode::ServiceUnavailable) => {
+                                return Err(error)
+                            }
+                            Err(_) => {} // Drop rejected or expired proofs before readmission.
                         }
-                        Err(error) if error.is_code(ErrorCode::ServiceUnavailable) => {
-                            return Err(error)
-                        }
-                        Err(_) => {} // Drop rejected or expired proofs before readmission.
                     }
                 }
-            }
-            sessions.retain(|_, context| {
-                if !context.initialized.load(Ordering::SeqCst) {
-                    return true;
-                }
-                let validity = context
-                    .state
-                    .borrow()
-                    .as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(VerifiedContext::validate);
-                if let Err(error) = validity {
-                    // Keep known outage proofs for their existing refresh owner.
-                    // Local readers still reject them at the original deadline.
-                    if error.is_code(ErrorCode::ServiceUnavailable) {
+                sessions.retain(|_, context| {
+                    if !context.initialized.load(Ordering::SeqCst) {
                         return true;
                     }
-                    context.stop(error);
-                    return false;
-                }
-                true
-            });
-            if let Some(context) = sessions.get(&key) {
-                context.clone()
-            } else {
-                if sessions.len() >= MAX_CONTEXTS {
-                    // In-flight admissions and retained connections have another Arc.
-                    // Recent local users keep their proof even without a connection lease.
-                    let oldest = sessions
-                        .iter()
-                        .filter(|(_, context)| {
-                            context.initialized.load(Ordering::SeqCst)
-                                && Arc::strong_count(context) == 1
-                        })
-                        .map(|(key, context)| {
-                            (*key, *context.last_used.lock().expect("Auth usage lock"))
-                        })
-                        .filter(|(_, last_used)| last_used.elapsed() >= validity)
-                        .min_by_key(|(_, last_used)| *last_used);
-                    if let Some(context) = oldest.and_then(|(key, _)| sessions.remove(&key)) {
-                        context.stop(unauthenticated());
+                    let validity = context
+                        .state
+                        .borrow()
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(VerifiedContext::validate);
+                    if let Err(error) = validity {
+                        // Keep known outage proofs for their existing refresh owner.
+                        // Local readers still reject them at the original deadline.
+                        if error.is_code(ErrorCode::ServiceUnavailable) {
+                            return true;
+                        }
+                        context.stop(error);
+                        return false;
                     }
-                }
-                if sessions.len() >= MAX_CONTEXTS {
-                    return Err(TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Authentication context capacity reached.",
-                    ));
-                }
-                let (state, _) = watch::channel(Err(unauthenticated()));
-                let context = Arc::new(Context {
-                    admission: Default::default(),
-                    initialized: AtomicBool::new(false),
-                    last_used: Mutex::new(Instant::now()),
-                    state,
-                    task: Mutex::new(None),
+                    true
                 });
-                sessions.insert(key, context.clone());
-                context
+                if let Some(context) = sessions.get(&key) {
+                    context.clone()
+                } else {
+                    if sessions.len() >= MAX_CONTEXTS {
+                        // In-flight admissions and retained connections have another Arc.
+                        // Recent local users keep their proof even without a connection lease.
+                        let oldest = sessions
+                            .iter()
+                            .filter(|(_, context)| {
+                                context.initialized.load(Ordering::SeqCst)
+                                    && Arc::strong_count(context) == 1
+                            })
+                            .map(|(key, context)| {
+                                (*key, *context.last_used.lock().expect("Auth usage lock"))
+                            })
+                            .filter(|(_, last_used)| last_used.elapsed() >= validity)
+                            .min_by_key(|(_, last_used)| *last_used);
+                        if let Some(context) = oldest.and_then(|(key, _)| sessions.remove(&key)) {
+                            context.stop(unauthenticated());
+                        }
+                    }
+                    if sessions.len() >= MAX_CONTEXTS {
+                        return Err(TalosError::new(
+                            ErrorCode::ServiceUnavailable,
+                            "Authentication context capacity reached.",
+                        ));
+                    }
+                    let (state, _) = watch::channel(Err(unauthenticated()));
+                    let context = Arc::new(Context {
+                        admission: Default::default(),
+                        initialized: AtomicBool::new(false),
+                        cancelled: AtomicBool::new(false),
+                        last_used: Mutex::new(Instant::now()),
+                        state,
+                        task: Mutex::new(None),
+                    });
+                    sessions.insert(key, context.clone());
+                    context
+                }
+            };
+            // Single flight per credential; unrelated login/reconnect cannot queue
+            // behind a held issuer request. Local readers never take this lock.
+            let _admission = context.admission.lock().await;
+            if context.cancelled.load(Ordering::SeqCst) {
+                drop(_admission);
+                continue;
             }
-        };
-        // Single flight per credential; unrelated login/reconnect cannot queue
-        // behind a held issuer request. Local readers never take this lock.
-        let _admission = context.admission.lock().await;
-        if context.initialized.load(Ordering::SeqCst) {
-            let identity = context.identity()?;
-            *context.last_used.lock().expect("Auth usage lock") = Instant::now();
-            return Ok(identity);
-        }
-        let mut pending = PendingAdmission {
-            contexts: self,
-            key,
-            context: &context,
-            committed: false,
-        };
-        let _permit = self.admissions.try_acquire().map_err(|_| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Authentication admission capacity reached.",
-            )
-        })?;
-        let verified = verify_remote(client, token, validity).await;
-        // Logout removes this generation before awaiting Cloud. A late result cannot publish.
-        let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
-        let current = sessions
-            .get(&key)
-            .is_some_and(|entry| Arc::ptr_eq(entry, &context));
-        if !current {
-            return Err(unauthenticated());
-        }
-        match verified {
-            Ok(verified) => {
-                let identity = verified.identity()?;
+            if context.initialized.load(Ordering::SeqCst) {
+                let identity = context.identity()?;
                 *context.last_used.lock().expect("Auth usage lock") = Instant::now();
-                let _ = context.state.send_replace(Ok(verified));
-                let client = client.clone();
-                let token = token.to_owned();
-                let state = context.state.clone();
-                let period = REFRESH.min(validity / 2);
-                let mut refresh = tokio::time::interval_at(Instant::now() + period, period);
-                refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                let refreshes = self.refreshes.clone();
-                let shard = (self.sessions.len() > 1).then(|| Arc::downgrade(self.shard(&key)));
-                let lifetime = RefreshLifetime;
-                tracing::info!("Cloud authorization refresh started");
-                *context.task.lock().expect("Auth task lock") =
-                    Some(self.tasks.spawn(async move {
-                        let _lifetime = lifetime;
-                        loop {
-                            refresh.tick().await;
-                            if let Some(shard) = &shard {
-                                let Some(shard) = shard.upgrade() else { return };
-                                let mut entries = shard.lock().expect("Auth contexts lock");
-                                let Some(current) = entries.get(&key) else {
+                return Ok(identity);
+            }
+            let mut pending = PendingAdmission {
+                contexts: self,
+                key,
+                context: &context,
+                committed: false,
+            };
+            let _permit = match self.admissions.try_acquire() {
+                Ok(permit) => permit,
+                Err(_) => {
+                    return Err(pending.fail(TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Authentication admission capacity reached.",
+                    )));
+                }
+            };
+            let verified = verify_remote(client, token, validity).await;
+            // Logout removes this generation before awaiting Cloud. A late result cannot publish.
+            let mut sessions = self.shard(&key).lock().expect("Auth contexts lock");
+            let current = sessions
+                .get(&key)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &context));
+            if !current {
+                pending.committed = true;
+                return Err(unauthenticated());
+            }
+            return match verified {
+                Ok(verified) => {
+                    let identity = match verified.identity() {
+                        Ok(identity) => identity,
+                        Err(error) => return Err(pending.fail_locked(&mut sessions, error)),
+                    };
+                    *context.last_used.lock().expect("Auth usage lock") = Instant::now();
+                    let _ = context.state.send_replace(Ok(verified));
+                    let client = client.clone();
+                    let token = token.to_owned();
+                    let state = context.state.clone();
+                    let period = REFRESH.min(validity / 2);
+                    let mut refresh = tokio::time::interval_at(Instant::now() + period, period);
+                    refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let refreshes = self.refreshes.clone();
+                    let shard = (self.sessions.len() > 1).then(|| Arc::downgrade(self.shard(&key)));
+                    let lifetime = RefreshLifetime;
+                    tracing::info!("Cloud authorization refresh started");
+                    *context.task.lock().expect("Auth task lock") =
+                        Some(self.tasks.spawn(async move {
+                            let _lifetime = lifetime;
+                            loop {
+                                refresh.tick().await;
+                                if let Some(shard) = &shard {
+                                    let Some(shard) = shard.upgrade() else { return };
+                                    let mut entries = shard.lock().expect("Auth contexts lock");
+                                    let Some(current) = entries.get(&key) else {
+                                        return;
+                                    };
+                                    if !current.state.same_channel(&state) {
+                                        return;
+                                    }
+                                    if Arc::strong_count(current) == 1
+                                        && current
+                                            .last_used
+                                            .lock()
+                                            .expect("Auth usage lock")
+                                            .elapsed()
+                                            >= validity
+                                    {
+                                        entries.remove(&key);
+                                        return;
+                                    }
+                                }
+                                let Ok(_permit) = refreshes.acquire().await else {
                                     return;
                                 };
-                                if !current.state.same_channel(&state) {
-                                    return;
-                                }
-                                if Arc::strong_count(current) == 1
-                                    && current.last_used.lock().expect("Auth usage lock").elapsed()
-                                        >= validity
-                                {
-                                    entries.remove(&key);
-                                    return;
+                                match verify_remote(&client, &token, validity).await {
+                                    Ok(verified) => {
+                                        let same_account =
+                                            state.borrow().as_ref().is_ok_and(|old| {
+                                                old.identity.user_id == verified.identity.user_id
+                                            });
+                                        if !same_account {
+                                            let _ = state.send_replace(Err(unauthenticated()));
+                                            return;
+                                        }
+                                        let _ = state.send_replace(Ok(verified));
+                                    }
+                                    Err(error) => {
+                                        let rejected = matches!(
+                                            error.error_code(),
+                                            ErrorCode::Unauthenticated
+                                                | ErrorCode::PermissionDenied
+                                        );
+                                        talos_logging::report_error(&error);
+                                        if rejected {
+                                            let _ = state.send_replace(Err(error));
+                                            return;
+                                        }
+                                        refresh.reset_at(
+                                            Instant::now() + Duration::from_secs(15).min(period),
+                                        );
+                                        // Publish attempt completion without extending the proof.
+                                        state.send_modify(|_| {});
+                                    }
                                 }
                             }
-                            let Ok(_permit) = refreshes.acquire().await else {
-                                return;
-                            };
-                            match verify_remote(&client, &token, validity).await {
-                                Ok(verified) => {
-                                    let same_account = state.borrow().as_ref().is_ok_and(|old| {
-                                        old.identity.user_id == verified.identity.user_id
-                                    });
-                                    if !same_account {
-                                        let _ = state.send_replace(Err(unauthenticated()));
-                                        return;
-                                    }
-                                    let _ = state.send_replace(Ok(verified));
-                                }
-                                Err(error) => {
-                                    let rejected = matches!(
-                                        error.error_code(),
-                                        ErrorCode::Unauthenticated | ErrorCode::PermissionDenied
-                                    );
-                                    talos_logging::report_error(&error);
-                                    if rejected {
-                                        let _ = state.send_replace(Err(error));
-                                        return;
-                                    }
-                                    refresh.reset_at(
-                                        Instant::now() + Duration::from_secs(15).min(period),
-                                    );
-                                    // Publish attempt completion without extending the proof.
-                                    state.send_modify(|_| {});
-                                }
-                            }
-                        }
-                    }));
-                context.initialized.store(true, Ordering::SeqCst);
-                pending.committed = true;
-                Ok(identity)
-            }
-            Err(error) => {
-                let _ = context.state.send_replace(Err(error.clone()));
-                context.initialized.store(true, Ordering::SeqCst);
-                sessions.remove(&key);
-                Err(error)
-            }
+                        }));
+                    context.initialized.store(true, Ordering::SeqCst);
+                    pending.committed = true;
+                    Ok(identity)
+                }
+                Err(error) => Err(pending.fail_locked(&mut sessions, error)),
+            };
         }
     }
 }
@@ -450,10 +467,37 @@ struct PendingAdmission<'a> {
     context: &'a Arc<Context>,
     committed: bool,
 }
+impl PendingAdmission<'_> {
+    fn fail(&mut self, error: TalosError) -> TalosError {
+        let mut sessions = self
+            .contexts
+            .shard(&self.key)
+            .lock()
+            .expect("Auth contexts lock");
+        self.fail_locked(&mut sessions, error)
+    }
+
+    fn fail_locked(
+        &mut self,
+        sessions: &mut HashMap<Fingerprint, Arc<Context>>,
+        error: TalosError,
+    ) -> TalosError {
+        self.committed = true;
+        if sessions
+            .get(&self.key)
+            .is_some_and(|entry| Arc::ptr_eq(entry, self.context))
+        {
+            sessions.remove(&self.key);
+            self.context.stop(error.clone());
+            error
+        } else {
+            unauthenticated()
+        }
+    }
+}
 impl Drop for PendingAdmission<'_> {
     fn drop(&mut self) {
         if !self.committed {
-            self.context.stop(unauthenticated());
             let mut sessions = self
                 .contexts
                 .shard(&self.key)
@@ -464,6 +508,11 @@ impl Drop for PendingAdmission<'_> {
                 .is_some_and(|entry| Arc::ptr_eq(entry, self.context))
             {
                 sessions.remove(&self.key);
+                self.context.cancelled.store(true, Ordering::SeqCst);
+                self.context.stop(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Authentication verification was cancelled.",
+                ));
             }
         }
     }
