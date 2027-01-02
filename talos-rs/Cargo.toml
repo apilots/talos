@@ -152,7 +152,7 @@ reqwest = { version = "0.12", features = ["json"] }
 firecrawl = "2.11"
 tavily = "2.1"
 rmcp = { version = "3.12.0", default-features = false }
-talos-cloud-sdk = "=0.1.3"
+talos-cloud-sdk = "=0.1.4"
 
 # Internal crates
 talos-error = { path = "crates/infra/error" }

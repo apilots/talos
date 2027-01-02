@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
+import love.talos.sdk.generated.CloudLoginClientKind
+import love.talos.sdk.generated.CloudLoginStartRequest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import java.util.concurrent.TimeUnit
@@ -13,6 +15,7 @@ import kotlin.test.*
 class ContractTest {
     private val server = MockWebServer()
     private val api = Connections(server.url("/"))
+    private val mobileLogin = CloudLoginStartRequest(CloudLoginClientKind.mobile, "Talos Android")
     private val credential = Credential("actor", "Alex", "token")
     private val gateway = api.gateway(credential, "demo-mac")
     private val user = """{"user_id":"actor","username":"Alex","disabled":false}"""
@@ -57,6 +60,13 @@ class ContractTest {
     }
 
     @Test
+    fun rejectedMobileLoginIsNotRetried() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400))
+        assertEquals(INVALID_REQUEST, assertFailsWith<TalosException> { api.startLogin(mobileLogin) }.reason)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun loginVerifiesIdentityBeforeDiscoveringComputers() = runBlocking {
         repeat(2) {
             server.enqueue(MockResponse().setBody(
@@ -72,15 +82,16 @@ class ContractTest {
         success(
             """{"login_id":"x+y","user_code":"ABCD","login_url":"https://cloud.talos.love/authorize","interval_ms":1200,"expires_at_ms":1800000000000}""",
         )
-        val attempt = api.startLogin()
+        val attempt = api.startLogin(mobileLogin)
         assertEquals(1_800_000_000_000L, attempt.expiresAtMs)
         assertEquals(1200L, attempt.intervalMs)
         val start = request()
         assertEquals("/v1/auth/login/start", start.path)
         assertNull(start.getHeader("Authorization"))
+        assertNull(start.getHeader("x-talos-computer"))
         val identity = decode<JsonObject>(start.body.readUtf8())
-        assertEquals("web", identity.string("client_kind"))
-        assertEquals("Talos Kotlin", identity.string("client_name"))
+        assertEquals("mobile", identity.string("client_kind"))
+        assertEquals("Talos Android", identity.string("client_name"))
         success("""{"status":"pending","interval_ms":2000}""")
         assertEquals(LoginResult.Pending(2000), api.pollLogin(attempt.loginId))
         assertEquals("/v1/auth/login/status?login_id=x%2By", request().path)
@@ -111,7 +122,7 @@ class ContractTest {
         success(
             """{"login_id":"a","user_code":"b","login_url":"https://cloud.talos.love@invalid.test/","interval_ms":1,"expires_at_ms":100}""",
         )
-        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { api.startLogin() }.reason)
+        assertEquals(INVALID_RESPONSE, assertFailsWith<TalosException> { api.startLogin(mobileLogin) }.reason)
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/redirect")))
         assertFailsWith<TalosException> { api.verify(credential) }
         assertEquals(2, server.requestCount)

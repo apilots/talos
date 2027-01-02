@@ -94,7 +94,7 @@ def sse_frame(record: dict) -> bytes:
 
 # Ordered fixtures for the browser login and directory lifecycle. The selected
 # Computer is intentionally distinct from the new directory entry.
-def account_directory():
+def account_directory(identity=None):
     key = {"nodeId": "directory-node"}
     credential = {**key, "token": "fixture-only", "expiresAt": 2100000000}
     node = {**key, "displayName": "Studio", "mode": "remote", "status": "enabled", "health": "healthy",
@@ -104,7 +104,7 @@ def account_directory():
             "created_at": BASE_TS, "updated_at": BASE_TS}
     renamed = {**node, "displayName": "Desk"}
     return {
-        "auth/login/start": ({"client_kind": "web", "client_name": "SDK"},
+        "auth/login/start": (identity or {"client_kind": "web", "client_name": "SDK"},
                              {**login, "login_url": "https://cloud.talos.love/login", "user_code": "DEMO",
                               "interval_ms": 1000, "expires_at_ms": 2100000000000}),
         "auth/login/status": (login, {"status": "pending", "interval_ms": 1000}),
@@ -290,6 +290,8 @@ class FixtureState:
         self, scenario: dict, secret: str, allow_rust_rpc: bool = False
     ) -> None:
         self.scenario = dict(scenario, id=stateful.RESUME) if "streams" in scenario else scenario
+        if "loginIdentity" in scenario:
+            self.scenario = dict(scenario, id="account-directory")
         self.pages = iter(scenario.get("pages", []))
         self.probe = (
             ProbeServer(INVENTORY, scenario)
@@ -795,12 +797,13 @@ def evaluate(
                 f"{req['computer']!r} != {target!r}"
             )
 
-    if sid == "account-directory":
+    if sid == "account-directory" or "loginIdentity" in scenario:
+        directory = account_directory(scenario.get("loginIdentity"))
         if result.get("status") != "ok" or result.get("directoryNodeId") != DIRECTORY["computer/read"][1]["nodeId"]:
             errs.append("Expected a decoded account directory entry")
         if len(trace) != len(DIRECTORY):
             errs.append("Expected one request per account operation")
-        for req, (name, (params, _)) in zip(trace, DIRECTORY.items()):
+        for req, (name, (params, _)) in zip(trace, directory.items()):
             if (req["method"], req["path"]) != directory_route(name) or req["computer"] is not None:
                 errs.append(f"Unexpected account route for {name}")
             if name.startswith("auth/login/"):
@@ -979,8 +982,9 @@ def run_scenario(
     if "streams" in scenario:
         payload.update(expectedEventCount=len(scenario["expectedEventIds"]),
                        interruptionCount=len(scenario["streams"]) - 1)
-    if scenario["id"] == "account-directory":
-        payload["casePayloads"] = {name: params for name, (params, _) in DIRECTORY.items()}
+    if state.scenario["id"] == "account-directory":
+        directory = account_directory(scenario.get("loginIdentity"))
+        payload["casePayloads"] = {name: params for name, (params, _) in directory.items()}
     env = {
         **os.environ,
         "TALOS_S3_ORIGIN": origin,
@@ -1069,6 +1073,9 @@ def validate_fixture_schemas() -> None:
         ("ApiError", {"code": "unauthenticated", "message": "Invalid or revoked credential", "localization": None}),
         ("ApiError", {"code": "resourceNotFound", "message": "Unmatched path /v1/missing", "localization": None}),
     ]
+    for scenario in BEHAVIOR["scenarios"]:
+        if "loginIdentity" in scenario:
+            samples.append(("CloudLoginStartRequest", scenario["loginIdentity"]))
     for name, (params, response) in DIRECTORY.items():
         rpc = INVENTORY[name]["rpc"]
         if params is not None:

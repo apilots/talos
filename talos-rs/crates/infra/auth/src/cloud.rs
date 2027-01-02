@@ -4,10 +4,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+pub use talos_cloud_sdk::talos_cloud_types::DeviceClientKindDto as CloudLoginClientKind;
 use talos_cloud_sdk::talos_cloud_types::{
-    AuthResponseDto, CurrentUserDto, DeviceClientKindDto, DeviceLoginCancelRequestDto,
-    DeviceLoginPollRequestDto, DeviceLoginPollResponseDto, DeviceLoginStartRequestDto,
-    IntrospectionResponseDto, LogoutResponseDto, UserRoleDto, UserStatusDto, UserTypeDto,
+    AuthResponseDto, CurrentUserDto, DeviceLoginCancelRequestDto, DeviceLoginPollRequestDto,
+    DeviceLoginPollResponseDto, DeviceLoginStartRequestDto, IntrospectionResponseDto,
+    LogoutResponseDto, UserRoleDto, UserStatusDto, UserTypeDto,
 };
 use talos_cloud_sdk::{CloudSdkError, TalosCloudClient};
 use talos_error::{TalosError, TalosResult};
@@ -47,15 +48,6 @@ impl CloudAuthService {
 pub struct CloudLoginStartRequest {
     pub client_name: String,
     pub client_kind: CloudLoginClientKind,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CloudLoginClientKind {
-    Web,
-    Desktop,
-    Tui,
-    Cli,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,7 +143,7 @@ impl CloudLoginService {
             .client
             .device_start(DeviceLoginStartRequestDto {
                 client_name: request.client_name,
-                client_kind: map_client_kind(request.client_kind),
+                client_kind: request.client_kind,
                 scopes: vec!["talos:runtime".to_string()],
                 code_challenge: None,
             })
@@ -406,15 +398,6 @@ impl AuthService for CloudAuthService {
 
     fn retain_access_token(&self, token: &str) -> TalosResult<crate::AccessTokenLease> {
         self.contexts.retain(token)
-    }
-}
-
-fn map_client_kind(value: CloudLoginClientKind) -> DeviceClientKindDto {
-    match value {
-        CloudLoginClientKind::Web => DeviceClientKindDto::Web,
-        CloudLoginClientKind::Desktop => DeviceClientKindDto::Desktop,
-        CloudLoginClientKind::Tui => DeviceClientKindDto::Tui,
-        CloudLoginClientKind::Cli => DeviceClientKindDto::Cli,
     }
 }
 

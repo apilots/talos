@@ -44,6 +44,8 @@ def _make_report(
     from probe_server import route
     traces = {}
     for scenario in BEHAVIOR["scenarios"]:
+        if "loginIdentity" in scenario:
+            requests[scenario["id"]] = requests["account-directory"]
         if scenario["id"] in bundle["_recovery"]:
             trace = []
             for op, status, cursor in stateful.expected_reads(scenario["id"]):

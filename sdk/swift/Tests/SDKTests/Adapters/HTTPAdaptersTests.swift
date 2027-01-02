@@ -109,7 +109,7 @@ private final class EchoRoute: URLProtocol, @unchecked Sendable {
     #expect(callback.path == "/v1/mcp/oauth/callback")
     #expect(callback.query == "state=s%2B1&code=ok%26done")
     let login = try await http.specialOperation("auth/login/start", params: [
-        "client_kind": .string("web"), "client_name": .string("Swift")
+        "client_kind": .string("mobile"), "client_name": .string("Talos iOS")
     ])
     #expect(login["route"] == .string("POST /v1/auth/login/start"))
     #expect(login["authorized"] == .bool(false))

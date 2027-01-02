@@ -20,9 +20,10 @@ StreamKey   = (SessionKey, historyGeneration)
    `/health` for connectivity and `/v1/capabilities` for Relay support.
    Neither proves identity, Computer availability or Team support.
 2. Follow [Cloud login](../../talos-app/web/src/features/auth/api.ts).
-   POST `/v1/auth/login/start` with a supported client kind. The iPhone
-   development build uses `client_kind: web` and `client_name: Talos iOS`
-   for browser authorization pending a mobile kind decision. Open the
+   POST `/v1/auth/login/start` with `client_kind: mobile` and the client
+   name `Talos iOS` or `Talos Android`. Deploy Cloud and Connections
+   with mobile support together before distributing the apps.
+   Never retry a rejected mobile request as web. Open the
    vetted HTTPS `login_url` in the system browser. Poll
    `GET /v1/auth/login/status?login_id=…` at the returned `interval_ms`.
    Keep only the live attempt. On foreground check expiry and resume polling.
