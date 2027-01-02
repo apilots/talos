@@ -2,10 +2,10 @@ import { selectionClasses } from "@/shared/ui/controlStyles";
 import type { LucideIcon } from "lucide-react";
 import {
   AppWindow, ArrowLeft, Award, Bot, Boxes, Brush, FolderGit2, GitBranch,
-  Search, ServerCog, Settings2, UserCircle, UserRoundCog, Users,
+  RefreshCw, Search, ServerCog, Settings2, UserCircle, UserRoundCog, Users,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -15,7 +15,7 @@ import {
   redirectToExternalUrl,
 } from "@/features/auth";
 import { cn } from "@/shared/lib/cn";
-import type { SettingsSection } from "../hooks/useSettingsPage";
+import { isSettingsSection, type SettingsSection } from "../hooks/useSettingsPage";
 
 type InternalSettingsNavigationItem = {
   id: SettingsSection;
@@ -63,12 +63,19 @@ const advancedNavigation: SettingsNavigationItem[] = [
 ];
 
 const aboutNavigation: SettingsNavigationItem[] = [
+  { id: "updates", icon: RefreshCw },
   { id: "contributors", icon: Award },
 ];
 
 export function SettingsNavigation({ activeSection, canManageConfig, canOpenAccount }: SettingsNavigationProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [accountOpenError, setAccountOpenError] = useState(false);
+  const navigationRef = useRef<HTMLElement>(null);
+
+  useLayoutEffect(() => {
+    navigationRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [activeSection, canManageConfig]);
+
   const visiblePersonalNavigation = canManageConfig
     ? personalNavigation
     : personalNavigation.filter((item) => item.id !== "models" && item.id !== "agent-providers");
@@ -91,15 +98,15 @@ export function SettingsNavigation({ activeSection, canManageConfig, canOpenAcco
   };
 
   return (
-    <aside className="flex h-screen w-full flex-col border-r border-divider bg-sidebar px-4 py-5">
+    <aside className="flex h-full min-h-0 w-full flex-col border-r border-divider bg-sidebar px-4 py-5">
       <Link
-        className="mb-7 inline-flex items-center gap-2 rounded-[var(--radius-control)] px-2 py-2 text-sm text-muted transition hover:bg-hover hover:text-ink"
+        className="mb-7 inline-flex shrink-0 items-center gap-2 rounded-[var(--radius-control)] px-2 py-2 text-sm text-muted transition hover:bg-hover hover:text-ink"
         to="/"
       >
         <ArrowLeft size={15} />
         <span>{t("settings:backToApp")}</span>
       </Link>
-      <nav className="space-y-1">
+      <nav ref={navigationRef} className="min-h-0 scroll-py-12 space-y-1 overflow-y-auto overscroll-contain">
         <NavigationGroup
           activeSection={activeSection}
           canOpenAccount={canOpenAccount}
@@ -133,7 +140,7 @@ export function SettingsNavigation({ activeSection, canManageConfig, canOpenAcco
         <NavigationGroup
           activeSection={activeSection}
           canOpenAccount={canOpenAccount}
-          items={aboutNavigation}
+          items={aboutNavigation.filter((item) => isSettingsSection(item.id))}
           label={t("settings:navigation.about")}
           onAccountClick={openAccount}
         />
@@ -163,7 +170,7 @@ function NavigationGroup({
   const { t } = useTranslation("settings");
 
   return (
-    <section className="mb-4">
+    <section aria-label={label} className="mb-4">
       <div className="mb-2 px-2 text-xs font-medium text-muted">{label}</div>
       <div className="space-y-1">
         {items.map((item) => {

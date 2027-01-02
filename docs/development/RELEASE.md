@@ -28,7 +28,7 @@ chore(release): prepare v<version>
 
 ## Desktop update channels
 
-Stable is the default under Settings → General. Publish fixes by advancing the
+Stable is the default under Settings → About → Updates. Publish fixes by advancing the
 patch number. Historical numeric revisions such as `0.1.17-1` remain readable.
 Nightly checks both channels and offers the highest newer version. Returning to
 Stable waits for a newer stable release. Both channels share the same data

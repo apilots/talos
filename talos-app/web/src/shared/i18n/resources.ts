@@ -215,7 +215,8 @@ export const resources = {
     settings: {
       pageLabel: "Settings",
       updates: {
-        title: "Desktop updates", channel: "Update channel",
+        unavailable: "Updates are only available in packaged builds of Talos Desktop.",
+        channel: "Update channel",
         stable: "Stable releases only. Switching back never downgrades your installation.",
         nightly: "Receive stable releases and experimental builds. Nightly builds may contain bugs.",
         current: "Current version: {{version}}", check: "Check for updates", checking: "Checking…",
@@ -257,6 +258,7 @@ export const resources = {
         git: "Git",
         worktrees: "Worktrees",
         server: "Server",
+        updates: "Updates",
         contributors: "Contributors",
       },
       navigation: { personal: "Personal", extensions: "Extensions", coding: "Coding", advanced: "Advanced", about: "About" },
@@ -685,7 +687,8 @@ export const resources = {
     settings: {
       pageLabel: "设置",
       updates: {
-        title: "桌面端更新", channel: "更新渠道",
+        unavailable: "仅打包后的 Talos 桌面端支持检查更新。",
+        channel: "更新渠道",
         stable: "仅接收正式版。切回 Stable 后不会降级。",
         nightly: "接收正式版和实验性的每日构建。Nightly 可能存在问题。",
         current: "当前版本：{{version}}", check: "检查更新", checking: "正在检查…",
@@ -726,6 +729,7 @@ export const resources = {
         git: "Git",
         worktrees: "Worktrees",
         server: "服务端",
+        updates: "更新",
         contributors: "贡献者",
       },
       navigation: { personal: "个人", extensions: "扩展", coding: "编码", advanced: "高级", about: "关于" },
