@@ -62,7 +62,7 @@ class ContractTest {
             server.enqueue(MockResponse().setBody(
                 """{"service":"talos-connections","status":"healthy","auth_enabled":true,"cloud_auth_url":"https://cloud.talos.love"}""",
             ))
-            success("""{"relay":true}""")
+            success("""{"relay":true,"computerRoutes":{"versions":[1]}}""")
             api.checkService()
             val health = request()
             assertEquals("/health", health.path)
@@ -648,5 +648,62 @@ class ContractTest {
         assertEquals(true, snapshot.pendingUserAction)
         assertEquals(true, snapshot.component16())
         assertEquals(null, snapshot.lastEventId)
+    }
+
+    private fun testRoutesConfig(
+        nativeDeviceSigner: NativeDeviceSigner? = null,
+    ) = ComputerRoutesConfig(
+        deviceKeyId = "ed25519:test-device",
+        hostProofVerifier = HostProofVerifier { _, _, _, _ -> true },
+        deviceProofSigner = DeviceProofSigner { "device-proof" },
+        requestDeviceProofSigner = RequestDeviceProofSigner { "request-proof" },
+        nativeDeviceSigner = nativeDeviceSigner,
+    )
+
+    @Test
+    fun routeNegotiationFailsClosedOnLegacyRelayAndDistinguishesStandaloneFromRemote() = runBlocking {
+        success("""{"relay":false}""")
+        assertEquals(NegotiatedRouteMode.Standalone, Connections(server.url("/")).negotiatedMode())
+        assertEquals("/v1/capabilities", request().path)
+
+        success("""{"relay":true}""")
+        assertEquals(
+            RouteFailureKind.UPGRADE_REQUIRED,
+            assertFailsWith<TalosRouteException> { Connections(server.url("/")).negotiatedMode() }.failureKind,
+        )
+        assertEquals("/v1/capabilities", request().path)
+
+        success("""{"relay":false,"computerRoutes":{"versions":[1]}}""")
+        val mode = Connections(server.url("/")).negotiatedMode()
+        assertEquals(PublicForwarderKind.CLOUDFLARE, (mode as NegotiatedRouteMode.RouteAware).publicForwarder)
+        assertEquals("/v1/capabilities", request().path)
+    }
+
+    @Test
+    fun configuredRemoteNativeRequiresDeviceProof() = runBlocking {
+        val unsignedRemote = Connections(server.url("/"), routesConfig = testRoutesConfig(nativeDeviceSigner = null))
+        success("""{"relay":true,"computerRoutes":{"versions":[1]}}""")
+        assertEquals(
+            RouteFailureKind.UNAUTHENTICATED,
+            assertFailsWith<TalosRouteException> {
+                unsignedRemote.gateway(credential, "demo-mac").recent()
+            }.failureKind,
+        )
+        assertEquals("/v1/capabilities", request().path)
+        assertEquals(1, server.requestCount)
+
+        val signedRemote = Connections(
+            server.url("/"),
+            routesConfig = testRoutesConfig(nativeDeviceSigner = NativeDeviceSigner { _, _, _ -> "v2.signed-proof" }),
+        )
+        success("""{"relay":true,"computerRoutes":{"versions":[1]}}""")
+        success("""{"sessions":[]}""")
+        assertTrue(signedRemote.gateway(credential, "demo-mac").recent().sessions.isEmpty())
+        assertEquals("/v1/capabilities", request().path)
+        val signed = request()
+        assertEquals("/v1/sessions?nodeId=demo-mac&withoutProject=true&limit=20", signed.path)
+        assertEquals("ed25519:test-device", signed.getHeader("x-talos-device-key"))
+        assertEquals("v2.signed-proof", signed.getHeader("x-talos-device-proof"))
+        assertEquals("native", signed.getHeader("x-talos-route-fallback"))
     }
 }

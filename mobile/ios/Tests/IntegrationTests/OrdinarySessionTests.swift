@@ -19,7 +19,7 @@ private final class Gateway: GatewayFixture, @unchecked Sendable {
         case ("GET", "/health", nil, nil):
             return reply(#"{"status":"healthy","service":"talos-connections","auth_enabled":true,"cloud_auth_url":"https://cloud.talos.love"}"#)
         case ("GET", "/v1/capabilities", nil, nil):
-            payload = #"{"relay":true}"#
+            payload = #"{"relay":true,"computerRoutes":{"versions":[1]}}"#
         case ("POST", "/v1/auth/login/start", nil, nil):
             payload = #"{"login_id":"one","login_url":"https://cloud.talos.love/login","user_code":"TEST","interval_ms":1000,"expires_at_ms":100000}"#
         case ("GET", "/v1/auth/login/status", nil, nil) where url.query == "login_id=one":

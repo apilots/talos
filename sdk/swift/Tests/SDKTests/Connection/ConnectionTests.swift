@@ -1,3 +1,4 @@
+import CryptoKit
 import TalosModels
 import Foundation
 @testable import TalosSDK
@@ -47,7 +48,16 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/health") where !authorized:
             respond(#"{"status":"healthy","auth_enabled":true,"service":"talos-connections","cloud_auth_url":"https://cloud.talos.love"}"#)
         case ("GET", "/v1/capabilities") where !authorized:
-            success(host == "missing.test" ? #"{"relay":false}"# : #"{"relay":true}"#)
+            switch host {
+            case "missing.test":
+                success(#"{"relay":false}"#)
+            case "gateway.test", "native-v1.test":
+                success(#"{"relay":true,"computerRoutes":{"versions":[1]}}"#)
+            case "cloudflare-v1.test":
+                success(#"{"relay":false,"computerRoutes":{"versions":[1],"lanDirectVersions":[1]}}"#)
+            default:
+                success(#"{"relay":true}"#)
+            }
         case ("POST", "/v1/auth/login/start") where !authorized:
             guard fields() == ["client_kind": "web", "client_name": "Talos Swift"] else {
                 return respond("Unexpected login request", status: 400)
@@ -84,6 +94,14 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/v1/sessions/a%2Fb/events") where authorized && target == "c1":
             respond("event: change\r\ndata: ready\r\n\r\n", type: "text/event-stream")
         case ("POST", "/v1/sessions/root%2F1/side-chat") where authorized && target == "c1":
+            if host == "native-v1.test" {
+                guard let proof = request.value(forHTTPHeaderField: "x-talos-device-proof"),
+                      proof.hasPrefix("v2."),
+                      request.value(forHTTPHeaderField: "x-talos-device-key")?.hasPrefix("ed25519:") == true,
+                      request.value(forHTTPHeaderField: "x-talos-route-fallback") == "native" else {
+                    return respond("Missing native device proof", status: 401)
+                }
+            }
             success(#"{"sessionId":"side-1","turnId":"turn-1"}"#)
         case ("GET", "/stale") where authorized:
             respond(#"{"status":"error","error":{"code":"eventCursorExpired"}}"#, status: 410)
@@ -170,7 +188,7 @@ struct ConnectionTests {
         await #expect(throws: ServiceError.invalidResponse) {
             try await ConnectionClient(http: http("rogue.test")).startLogin()
         }
-        await #expect(throws: ServiceError.unavailable) {
+        await #expect(throws: ServiceError.forbidden) {
             try await ConnectionClient(http: http("missing.test")).checkService()
         }
         await #expect(throws: ServiceError.unauthorized) {
@@ -220,6 +238,43 @@ struct ConnectionTests {
         var values = [ServerEvent]()
         for try await event in scoped.events("/v1/sessions/a%2Fb/events") { values.append(event) }
         #expect(values == [ServerEvent(event: "change", data: "ready")])
+    }
+
+    @Test func routeNegotiationRejectsLegacyRelayAndPreservesNativeCloudflareAndStandalone() async throws {
+        let standalonePolicy = ClientNegotiationPolicy(
+            supportedVersions: [ComputerRoutesConstants.protocolV1], allowStandalone: true
+        )
+        let key = Curve25519.Signing.PrivateKey()
+        let keyID = "ed25519:" + Data(SHA256.hash(data: key.publicKey.rawRepresentation).prefix(16))
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let device = try RouteDevice(key: key, approvedDeviceKeyID: keyID, hosts: [])
+
+        await #expect(throws: ServiceError.forbidden) {
+            try await ConnectionClient(http: http("no-routes.test")).checkService()
+        }
+
+        let nativeClient = ConnectionClient(http: http("native-v1.test"), routes: device)
+        try await nativeClient.checkService()
+        let nativeGateway = try nativeClient.forComputer("c1", credential: credential)
+        let reply = try await nativeGateway.api.sessionSideChat(.init(
+            clientRequestId: "side-req-native",
+            input: .init(content: [.text(text: "Signed native")]),
+            sessionId: "root/1"
+        ))
+        #expect(reply.sessionId == "side-1")
+        #expect(reply.turnId == "turn-1")
+
+        let cloudflare = try await ConnectionClient(http: http("cloudflare-v1.test")).checkServiceNegotiated()
+        #expect(cloudflare == .routeAware(
+            protocolVersion: 1, publicForwarder: .cloudflare, lanDirectVersion: 1, nativeControlVersion: nil
+        ))
+
+        let standalone = try await ConnectionClient(http: http("missing.test"))
+            .checkServiceNegotiated(policy: standalonePolicy)
+        #expect(standalone == .standalone)
     }
 
     @Test func eventBoundaries() throws {
