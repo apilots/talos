@@ -119,7 +119,11 @@ impl RouteControl {
             devices(self, server, owner)
                 .verify_binding(key, fingerprint)
                 .await?;
-            self.access.remember(fingerprint, owner, key);
+            // Only a signed resolve may populate the active-device cache.
+            // A durable binding alone does not activate a device after restart.
+            if self.is_proof_revoked(fingerprint) {
+                return Err(denied());
+            }
         }
         Ok(())
     }
