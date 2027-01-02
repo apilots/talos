@@ -65,10 +65,10 @@ const mkSession = (nodeId: string, id: string, lastActivity: number) => ({
 });
 
 describe("TalosClient omitted-nodeId aggregation on relay connection planes", () => {
-  it("aggregates agents.list, projects.list, and sessions.list across online computers when relay === true", async () => {
+  it.each([true, false])("aggregates online Computers with a route-aware directory (relay=%s)", async relay => {
     const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url, options) => {
       if (url === "https://talos.test/v1/capabilities") {
-        return Promise.resolve({ relay: true });
+        return Promise.resolve({ relay, computerRoutes: { versions: [1] } });
       }
       if (url.startsWith("https://talos.test/v1/computers")) {
         return Promise.resolve({
@@ -191,6 +191,13 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       { computerId: "comp-off", computerName: "Offline Box", reason: "offline" },
       { computerId: "comp-b", computerName: "Flaky Box", reason: "unreachable", error: "503 Service Unavailable" },
     ]);
+  });
+
+  it("rejects an incomplete relay advertisement before sending product requests", async () => {
+    const request = vi.fn<HttpAdapter["request"]>();
+    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
+    await expect(client.projects.list({})).rejects.toMatchObject({ kind: "upgradeRequired" });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("preserves direct single-node calls when relay === false or when nodeId is explicit", async () => {

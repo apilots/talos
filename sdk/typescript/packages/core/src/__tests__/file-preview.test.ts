@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { createFilePreviewClient, resolvePreviewResourcePath } from "../file-preview";
+import { createFilePreviewClient, decodePreviewPath, resolvePreviewResourcePath } from "../file-preview";
 import { TalosClient } from "../client";
 import { AppServerClient } from "../app-server";
 import type { FilePreviewDescriptor } from "../types";
@@ -78,4 +78,11 @@ it("normalizes source citations against their document directory", async () => {
   expect(isLocalFileReference("https://example.test:8080/page")).toBe(false);
   expect(isLocalFileReference("#section")).toBe(false);
   expect(isLocalFileReference("//example.test/page")).toBe(false);
+});
+
+it("decodes valid preview resource paths and rejects empty, malformed or traversal segments", () => {
+  expect(decodePreviewPath("folder/a%20b/100%25.png")).toBe("folder/a b/100%.png");
+  for (const invalid of ["", "/a", "a/", "a//b", ".", "..", "a/%2e%2e/b", "a%2fb", "a%5cb", "a%00b", "100%"]) {
+    expect(decodePreviewPath(invalid)).toBeUndefined();
+  }
 });
