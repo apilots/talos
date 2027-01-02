@@ -85,6 +85,37 @@ it("refreshes only the selected provider and keeps model and account requests in
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
 });
 
+it("keeps subscription quotas across model refresh and updates them on account refresh", async () => {
+  const subscription = (usedPercent: number): import("@talos/sdk-core").AppProtocol.AgentProviderAccountStatusResponse => ({
+    refreshedAt: BigInt(Math.floor(Date.now() / 1000)),
+    accounts: [{ label: null, status: {
+      authentication: "authenticated", billingMode: "subscription",
+      quota: [{ state: "available", meters: [{
+        window: "PT5H", usedPercent, resetsAt: new Date(Date.now() + 7_200_000).toISOString(),
+        used: null, remaining: null, limit: null, unit: null,
+      }] }],
+    } }],
+  });
+  accountStatus.mockResolvedValueOnce(subscription(28)).mockResolvedValueOnce(subscription(32));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(await screen.findByRole("combobox", { name: "Agent Provider" }), "Codex");
+  expect(await screen.findByText("Subscription")).toBeVisible();
+  expect(screen.getByText("72% left")).toBeVisible();
+  expect(screen.getByText(/Resets in/)).toBeVisible();
+  click("Refresh models");
+  await waitFor(() => expect(list).toHaveBeenCalledWith({ ...target, providerKind: "codex", refresh: true }));
+  await screen.findByRole("button", { name: "Refresh models" });
+  expect(accountStatus).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Subscription")).toBeVisible();
+  expect(screen.getByText("72% left")).toBeVisible();
+  const calls = list.mock.calls.length;
+  click("Refresh account and quota");
+  expect(await screen.findByText("68% left")).toBeVisible();
+  expect(screen.getByText("Subscription")).toBeVisible();
+  expect(accountStatus).toHaveBeenLastCalledWith({ ...target, providerKind: "codex", refresh: true });
+  expect(list).toHaveBeenCalledTimes(calls);
+});
+
 it("saves the only mapped permission when the native default is unmapped and no model is selectable", async () => {
   list.mockResolvedValue({
     models: [], permissionModes: ["askForApproval"],
