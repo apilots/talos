@@ -4,18 +4,40 @@ type Reader = NonNullable<ReturnType<typeof scopedPreviewReader>>;
 const resources = new Map<string, Reader>();
 const workerUrl = () => new URL(import.meta.env.BASE_URL + "preview-worker.js", location.href);
 
+function decodePreviewPath(rawPath: string): string | undefined {
+  if (!rawPath) return undefined;
+  const decoded: string[] = [];
+  for (const segment of rawPath.split("/")) {
+    if (!segment) return undefined;
+    let part: string;
+    try {
+      part = decodeURIComponent(segment);
+    } catch {
+      return undefined;
+    }
+    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\") || part.includes("\0")) {
+      return undefined;
+    }
+    decoded.push(part);
+  }
+  return decoded.join("/");
+}
+
 export function previewResource(url: string) {
   if (!url.includes("/_talos-preview/") || !URL.canParse(url)) return;
   const parsed = new URL(url);
   const directory = parsed.pathname.indexOf("/_talos-preview/");
   if (directory < 0 || parsed.origin !== location.origin) return;
   const root = parsed.pathname.indexOf("/", directory + "/_talos-preview/".length);
-  const read = resources.get(parsed.pathname.slice(0, root + 1));
+  if (root < 0) return;
+  const scopePath = parsed.pathname.slice(0, root + 1);
+  const read = resources.get(scopePath);
   if (!read) return;
-  const path = decodeURIComponent(parsed.pathname.slice(root + 1));
+  const path = decodePreviewPath(parsed.pathname.slice(root + 1));
+  if (!path) return;
   return Object.assign((signal: AbortSignal, range?: string) =>
     read({ method: "GET", path, thumbnail: parsed.search === "?talos-thumbnail=1", range, signal }),
-  { root: parsed.origin + parsed.pathname.slice(0, root + 1) });
+  { root: parsed.origin + scopePath });
 }
 
 async function forward(port: MessagePort, request: { path: string; method: "GET" | "HEAD"; range?: string },
@@ -101,6 +123,7 @@ async function exposePreview(descriptor: FilePreviewDescriptor, lifetime: AbortS
 /** The Web account owns its resources, including grants opened by short-lived scoped clients. */
 export function installPreviewResources(client: TalosClient) {
   const leases = new Map<string, AbortController>();
+  let epoch = 0;
   const forComputer = client.forComputer;
   client.forComputer = computerId => {
     const product = forComputer(computerId);
@@ -109,8 +132,13 @@ export function installPreviewResources(client: TalosClient) {
     product.files.preview = {
       ...preview,
       async prepare(request) {
+        const startEpoch = epoch;
         const descriptor = await preview.prepare(request);
         if (!scopedPreviewReader(descriptor)) return descriptor;
+        if (epoch !== startEpoch) {
+          void preview.close({ previewId: descriptor.previewId }).catch(() => undefined);
+          throw new DOMException("The account changed.", "AbortError");
+        }
         const id = key(descriptor.previewId);
         const lifetime = new AbortController();
         leases.get(id)?.abort();
@@ -118,7 +146,7 @@ export function installPreviewResources(client: TalosClient) {
         const expiry = setTimeout(() => lifetime.abort(), Math.max(0, descriptor.expiresAt * 1000 - Date.now()));
         lifetime.signal.addEventListener("abort", () => {
           clearTimeout(expiry);
-          leases.delete(id);
+          if (leases.get(id) === lifetime) leases.delete(id);
         }, { once: true });
         try {
           return await exposePreview(descriptor, lifetime.signal);
@@ -135,5 +163,8 @@ export function installPreviewResources(client: TalosClient) {
     };
     return product;
   };
-  return () => { for (const lifetime of leases.values()) lifetime.abort(); };
+  return () => {
+    epoch += 1;
+    for (const lifetime of [...leases.values()]) lifetime.abort();
+  };
 }

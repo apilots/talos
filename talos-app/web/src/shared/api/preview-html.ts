@@ -35,7 +35,12 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
     }
     if (!(image || stylesheet) || !reference || reference.startsWith("#") || reference.startsWith("//") ||
         /^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.includes("\\") || remaining <= 0) continue;
-    const asset = reference.startsWith("/") ? new URL(reference.slice(1), root) : new URL(reference, url);
+    let asset: URL;
+    try {
+      asset = reference.startsWith("/") ? new URL(reference.slice(1), root) : new URL(reference, url);
+    } catch {
+      continue;
+    }
     if (!asset.href.startsWith(root)) continue;
     const resource = previewResource(asset.href);
     if (!resource) continue;

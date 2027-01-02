@@ -10,12 +10,25 @@ export function previewHeaders(): Headers {
 
 /** Bind binary reads to the same authenticated computer and grant as prepare.
  * Never send credentials to a resource URL supplied by a Host or renderer. */
-export function cloudPreviewResource(transport: typeof fetch, computer: string, grant: string, token: string) {
+export function cloudPreviewResource(
+  transport: typeof fetch,
+  computer: string,
+  grant: string,
+  getToken: () => string | undefined,
+) {
   return async (path: string, request: Request, lifetime: AbortSignal): Promise<Response> => {
     const segments = path.split("/");
-    if (!/^[a-zA-Z0-9_-]+$/.test(grant) || segments.some(s => s === "." || s === ".." || s.includes("\\") || s.includes("\0"))) {
+    if (
+      !path ||
+      !/^[a-zA-Z0-9_-]+$/.test(grant) ||
+      segments.some(s => !s || s === "." || s === ".." || s.includes("\\") || s.includes("\0"))
+    ) {
       return new Response(null, { status: 400 });
     }
+    const signal = AbortSignal.any([request.signal, lifetime]);
+    if (signal.aborted) return new Response(null, { status: 404 });
+    const token = getToken()?.trim();
+    if (!token) return new Response(null, { status: 401 });
     // Forward only the gallery hint. Renderer query parameters stay local.
     const card = request.method === "GET" && !request.headers.has("range")
       && new URL(request.url).search === "?talos-thumbnail=1";
@@ -23,7 +36,6 @@ export function cloudPreviewResource(transport: typeof fetch, computer: string, 
     const headers = new Headers({ authorization: `Bearer ${token}`, "x-talos-computer": computer });
     const range = request.headers.get("range");
     if (range) headers.set("range", range);
-    const signal = AbortSignal.any([request.signal, lifetime]);
     const start = performance.now();
     const response = await transport(url, { method: request.method, headers, signal, redirect: "error" });
     if (signal.aborted || (response.status !== 200 && response.status !== 206)) {

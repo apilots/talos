@@ -66,6 +66,9 @@ export function registerDesktopIpcHandlers(
     (routes ?? device).notifyNetworkChange();
   });
   protocol.handle("talos-cloud", async request => {
+    if (request.method === "POST" && new URL(request.url).pathname === "/v1/auth/logout") {
+      await filePreviews.clear();
+    }
     const response = await protocolFetch(request);
     // Fetch has already decoded the network response body.
     const headers = new Headers(response.headers);
@@ -79,23 +82,77 @@ export function registerDesktopIpcHandlers(
       assertProductRenderer(event);
       const { actorCredentials } = assertDesktopRendererInvoke("file/preview/prepare", request, { actorCredentials: credentials });
       if (!actorCredentials) throw new Error("A signed-in user is required for a cloud preview.");
-      const epoch = filePreviews.epoch;
       const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials });
-      const client = createBrowserTalosClient({ baseUrl: DESKTOP_CLOUD_ORIGIN, fetch: protocolFetch,
-        getToken: () => actorCredentials.credential.token, getUserId: () => actor.user.user_id });
+      const account = runtime.routeAccount;
+      if (!account || account.userId !== actor.user.user_id || account.signal.aborted) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
+      await filePreviews.accountChanged(actor.user.user_id, actorCredentials);
+      if (account.signal.aborted || runtime.routeAccount !== account) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
+      const epoch = filePreviews.epoch;
+      const activeToken = () => (
+        !account.signal.aborted && runtime.routeAccount === account && account.userId === actor.user.user_id
+          ? account.token
+          : undefined
+      );
+      const activeUserId = () => (activeToken() ? account.userId : undefined);
+      const client = createBrowserTalosClient({
+        baseUrl: DESKTOP_CLOUD_ORIGIN,
+        fetch: protocolFetch,
+        getToken: activeToken,
+        getUserId: activeUserId,
+      });
       if (computerId !== undefined && (typeof computerId !== "string" || !computerId.trim() || computerId.length > 128)) {
         throw new TalosApiError({ code: AppProtocol.ErrorCode.InvalidRequest, message: "Invalid Computer identity.", localization: null });
       }
       const product = typeof computerId === "string" ? client.forComputer(computerId) : client;
       const descriptor = await product.files.preview.prepare(request);
+      if (account.signal.aborted || runtime.routeAccount !== account || filePreviews.epoch !== epoch) {
+        if (activeToken()) {
+          void product.files.preview.close(
+            { previewId: descriptor.previewId },
+            AbortSignal.any([account.signal, AbortSignal.timeout(5_000)]),
+          ).catch(() => undefined);
+        }
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
       const native = { ...descriptor, previewId: "server-" + descriptor.previewId };
       filePreviews.remember(native, actorCredentials, event.sender, epoch, {
         resource: typeof computerId === "string"
-          ? cloudPreviewResource(protocolFetch, computerId, descriptor.previewId, actorCredentials.credential.token)
+          ? cloudPreviewResource(protocolFetch, computerId, descriptor.previewId, activeToken)
           : undefined,
-        read: part => product.files.preview.read({ ...part, previewId: descriptor.previewId }),
-        close: () => product.files.preview.close({ previewId: descriptor.previewId }, AbortSignal.timeout(5_000)),
-      });
+        read: part => {
+          if (!activeToken()) {
+            return Promise.reject(new TalosApiError({
+              code: AppProtocol.ErrorCode.Unauthenticated,
+              message: "The desktop account changed.",
+              localization: null,
+            }));
+          }
+          return product.files.preview.read({ ...part, previewId: descriptor.previewId });
+        },
+        close: () => {
+          if (!activeToken()) return Promise.resolve({ closed: false });
+          return product.files.preview.close(
+            { previewId: descriptor.previewId },
+            AbortSignal.any([account.signal, AbortSignal.timeout(5_000)]),
+          );
+        },
+      }, account.signal);
       return native;
     }));
   filePreviews.install();
@@ -208,10 +265,16 @@ export function registerDesktopIpcHandlers(
         if (cloud) return cloud.close(part);
       }
       const previewEpoch = filePreviews.epoch;
+      const previewAccount = runtime.routeAccount;
       try {
         const result = await runtime.invoke(invokeOptions.method, params, {actorCredentials:invokeOptions.actorCredentials});
-        if (method === "file/preview/prepare") filePreviews.remember(result as AppProtocol.FilePreviewDescriptor, invokeOptions.actorCredentials, event.sender, previewEpoch);
+        if (method === "file/preview/prepare") {
+          const accountSignal = previewAccount?.signal ?? runtime.routeAccount?.signal;
+          filePreviews.remember(result as AppProtocol.FilePreviewDescriptor, invokeOptions.actorCredentials, event.sender, previewEpoch, undefined, accountSignal);
+        }
         if (method === "user/current") await filePreviews.accountChanged((result as AppProtocol.UserCurrentResponse).user.user_id, invokeOptions.actorCredentials);
+        if (method === "auth/session/read") await filePreviews.retainAccount((result as AppProtocol.AuthSessionReadResponse).session?.user.user_id ?? null);
+        if (method === "auth/login/status" && (result as AppProtocol.CloudLoginStatusResponse).status === "authenticated") await filePreviews.clear();
         return result;
       } catch(error) {if(method==="desktop/streamOpen"&&stream)desktopMediaHost.release(stream,event.sender);throw error;}
       finally {if(method==="desktop/streamClose"&&stream)desktopMediaHost.release(stream,event.sender,false);}

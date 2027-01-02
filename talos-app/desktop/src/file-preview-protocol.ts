@@ -21,9 +21,30 @@ type NativePreview = {
   ownerId: number;
   cloud?: Pick<FilePreviewTransport, "read" | "close"> & { resource?: ReturnType<typeof cloudPreviewResource> };
   lifetime: AbortController;
+  accountSignal?: AbortSignal;
+  onAccountAbort?: () => void;
   temporaryDirectories?: Set<string>;
   expiry?: NodeJS.Timeout;
 };
+
+function decodePreviewPath(rawPath: string): string | undefined {
+  if (!rawPath) return undefined;
+  const decoded: string[] = [];
+  for (const segment of rawPath.split("/")) {
+    if (!segment) return undefined;
+    let part: string;
+    try {
+      part = decodeURIComponent(segment);
+    } catch {
+      return undefined;
+    }
+    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\") || part.includes("\0")) {
+      return undefined;
+    }
+    decoded.push(part);
+  }
+  return decoded.join("/");
+}
 
 /** Native delivery and temporary-copy lifecycle; source bytes and authority
  * remain in the shared preview service. */
@@ -40,13 +61,31 @@ export class FilePreviewProtocol {
     if (this.installedSessions.has(session)) return;
     session.protocol.handle("talos-preview", request => this.respond(request)); this.installedSessions.add(session);
   }
-  remember(descriptor: AppProtocol.FilePreviewDescriptor, actorCredentials: AppProtocol.ActorCredentials | null | undefined, owner: WebContents, epoch: number, cloud?: NativePreview["cloud"]): void {
-    const preview: NativePreview = { descriptor, actorCredentials, ownerId: owner.id, cloud, lifetime: new AbortController() };
-    if (epoch !== this.epoch || owner.isDestroyed()) {
+  remember(
+    descriptor: AppProtocol.FilePreviewDescriptor,
+    actorCredentials: AppProtocol.ActorCredentials | null | undefined,
+    owner: WebContents,
+    epoch: number,
+    cloud?: NativePreview["cloud"],
+    accountSignal?: AbortSignal,
+  ): void {
+    const preview: NativePreview = { descriptor, actorCredentials, ownerId: owner.id, cloud, lifetime: new AbortController(), accountSignal };
+    if (epoch !== this.epoch || owner.isDestroyed() || accountSignal?.aborted) {
       void this.release(descriptor.previewId, preview); return;
     }
     preview.expiry = setTimeout(() => this.forget(descriptor.previewId), Math.max(0, descriptor.expiresAt * 1000 - Date.now()));
     preview.expiry.unref();
+    if (accountSignal) {
+      const onAccountAbort = () => {
+        if (this.previews.get(descriptor.previewId) !== preview) return;
+        this.epoch++;
+        this.previews.delete(descriptor.previewId);
+        this.onClear();
+        void this.release(descriptor.previewId, preview);
+      };
+      preview.onAccountAbort = onAccountAbort;
+      accountSignal.addEventListener("abort", onAccountAbort, { once: true });
+    }
     this.previews.set(descriptor.previewId, preview);
     if (!this.observedOwners.has(owner)) {
       this.observedOwners.add(owner);
@@ -64,12 +103,19 @@ export class FilePreviewProtocol {
   cloudResource(previewId: string, owner: WebContents) {
     const preview = this.previews.get(previewId);
     if (preview?.cloud && preview.ownerId !== owner.id) throw new Error("Preview belongs to another window.");
+    if (preview?.accountSignal?.aborted) {
+      this.forget(previewId);
+      return undefined;
+    }
     return preview?.cloud;
   }
   async clear(): Promise<void> {
     this.onClear();
     this.epoch++; const previews = [...this.previews]; this.previews.clear(); this.account = null;
     await Promise.all(previews.map(([id, preview]) => this.release(id, preview)));
+  }
+  async retainAccount(userId: string | null): Promise<void> {
+    if (this.account !== null && this.account !== userId) await this.clear();
   }
   async accountChanged(userId: string, credentials: AppProtocol.ActorCredentials | null | undefined): Promise<void> {
     if (this.account !== null && this.account !== userId) await this.clear();
@@ -85,7 +131,9 @@ export class FilePreviewProtocol {
     }
     if (resource.kind === "file" && typeof resource.previewId === "string" && typeof resource.resourcePath === "string") {
       const preview = this.previews.get(resource.previewId);
-      if (preview?.ownerId === owner.id && preview.descriptor.expiresAt * 1000 > Date.now()) return { kind: "file", previewId: resource.previewId, resourcePath: resource.resourcePath };
+      if (preview?.ownerId === owner.id && !preview.accountSignal?.aborted && preview.descriptor.expiresAt * 1000 > Date.now()) {
+        return { kind: "file", previewId: resource.previewId, resourcePath: resource.resourcePath };
+      }
     }
     throw new TalosApiError({ code: AppProtocol.ErrorCode.ResourceNotFound, message: "The preview is unavailable. Open the file again.", localization: null });
   }
@@ -125,6 +173,9 @@ export class FilePreviewProtocol {
     }
   }
   private async cleanup(preview: NativePreview): Promise<void> {
+    if (preview.accountSignal && preview.onAccountAbort) {
+      preview.accountSignal.removeEventListener("abort", preview.onAccountAbort);
+    }
     preview.lifetime.abort();
     clearTimeout(preview.expiry);
     for (const directory of preview.temporaryDirectories ?? []) {
@@ -152,12 +203,13 @@ export class FilePreviewProtocol {
       const url = new URL(request.url);
       const id = url.hostname;
       const preview = this.previews.get(id);
-      if (!preview || preview.descriptor.expiresAt * 1000 <= Date.now()) {
+      if (!preview || preview.descriptor.expiresAt * 1000 <= Date.now() || preview.accountSignal?.aborted) {
         this.forget(id);
         return new Response("The preview expired. Open the file again.", { status: 404 });
       }
       if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
-      const path = decodeURIComponent(url.pathname.replace(/^\//, ""));
+      const path = decodePreviewPath(url.pathname.replace(/^\//, ""));
+      if (!path) return new Response(null, { status: 400 });
       if (preview.cloud?.resource) {
         const response = await preview.cloud.resource(path, request, preview.lifetime.signal);
         // Only explicit lack of method support allows the older RPC reader.
@@ -176,6 +228,7 @@ export class FilePreviewProtocol {
       const body = request.method === "HEAD" ? null : new ReadableStream<Uint8Array>({
         async pull(controller) {
           if (!remaining) { controller.close(); return; }
+          if (preview.lifetime.signal.aborted) { controller.error(new DOMException("Preview closed.", "AbortError")); return; }
           try {
             const content = await read(preview, id, path, offset, Math.min(remaining, 1024 * 1024));
             const bytes = Buffer.from(content.dataBase64, "base64");
@@ -189,7 +242,8 @@ export class FilePreviewProtocol {
     } catch (error) {
       if (request.signal.aborted || (error instanceof Error && error.name === "AbortError")) return new Response(null, { status: 404 });
       if (error instanceof TalosApiError) {
-        const status = error.apiError.code === AppProtocol.ErrorCode.PermissionDenied ? 403
+        const status = error.apiError.code === AppProtocol.ErrorCode.Unauthenticated ? 401
+          : error.apiError.code === AppProtocol.ErrorCode.PermissionDenied ? 403
           : error.apiError.code === AppProtocol.ErrorCode.ResourceNotFound ? 404 : 500;
         return Response.json({ status: "error", error: error.apiError }, { status });
       }
