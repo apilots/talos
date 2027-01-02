@@ -211,7 +211,22 @@ export function createDesktopCloudRouteFetch(
 
     const computerId = request.headers.get("x-talos-computer")?.trim();
     if (!computerId) {
-      return fallbackCloudFetch(request);
+      const match = request.method === "DELETE" && /^\/v1\/connections\/devices\/([^/]+)$/.exec(url.pathname);
+      if (!match) return fallbackCloudFetch(request);
+      let key: string;
+      try {
+        key = decodeURIComponent(match[1]);
+      } catch {
+        return fallbackCloudFetch(request);
+      }
+      const response = await fallbackCloudFetch(request);
+      if (response.ok) {
+        const currentKey = options.computerRoutes.deviceProof.getDeviceKeyId();
+        if (!currentKey || currentKey === key) {
+          registry.invalidateAuth();
+        }
+      }
+      return response;
     }
 
     // Require trusted main-process token & userId; reject missing/mismatched renderer auth before dispatch.

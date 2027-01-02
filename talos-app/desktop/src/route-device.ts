@@ -221,14 +221,20 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
     if (!request.headers.has("x-talos-computer")) {
       const match = request.method === "DELETE" && /^\/v1\/connections\/devices\/([^/]+)$/.exec(new URL(request.url).pathname);
       if (!match) return control(request);
-      const key = decodeURIComponent(match[1]);
+      let key: string;
+      try {
+        key = decodeURIComponent(match[1]);
+      } catch {
+        return control(request);
+      }
       const response = await control(request);
       // The renderer does not own the route manager. Fence local streams
       // before reporting self-revocation, preserving other devices' sessions.
-      const active = current;
-      if (response.ok && active) {
-        const routes = await active.ready.catch(() => undefined);
-        if (routes && current === active && routes.deviceId() === key) {
+      if (response.ok) {
+        const active = current;
+        const routes = active ? await active.ready.catch(() => undefined) : undefined;
+        const loadedKey = routes && current === active ? routes.deviceId() : "";
+        if (!loadedKey || loadedKey === key) {
           runtime.invalidateRouteAccount();
           current = undefined;
         }

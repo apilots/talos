@@ -66,10 +66,27 @@ export function registerDesktopIpcHandlers(
     (routes ?? device).notifyNetworkChange();
   });
   protocol.handle("talos-cloud", async request => {
-    if (request.method === "POST" && new URL(request.url).pathname === "/v1/auth/logout") {
+    const pathname = new URL(request.url).pathname;
+    if (request.method === "POST" && pathname === "/v1/auth/logout") {
       await filePreviews.clear();
     }
+    const revokeMatch = request.method === "DELETE" ? /^\/v1\/connections\/devices\/([^/]+)$/.exec(pathname) : null;
+    const accountBefore = runtime.routeAccount;
+    const customKeyBefore = routes ? computerRoutes?.computerRoutes.deviceProof.getDeviceKeyId() ?? "" : "";
     const response = await protocolFetch(request);
+    if (revokeMatch && response.ok) {
+      let revokedKey = "";
+      try {
+        revokedKey = decodeURIComponent(revokeMatch[1]);
+      } catch {
+        revokedKey = "";
+      }
+      const retiredAccount = Boolean(accountBefore && (accountBefore.signal.aborted || runtime.routeAccount !== accountBefore));
+      const retiredCustom = Boolean(routes && revokedKey && (!customKeyBefore || customKeyBefore === revokedKey));
+      if (retiredAccount || retiredCustom) {
+        await filePreviews.clear();
+      }
+    }
     // Fetch has already decoded the network response body.
     const headers = new Headers(response.headers);
     headers.delete("content-encoding");
