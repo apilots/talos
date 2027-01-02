@@ -88,8 +88,8 @@ impl ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
         use crate::connector_supervisor::{
-            is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities,
-            routes_pilot_enabled, PinnedCapabilityGuard,
+            is_transient_discovery_error, negotiate_and_pin_capabilities, routes_pilot_enabled,
+            PinnedCapabilityGuard,
         };
         use talos_types::computer_routes::{ClientNegotiationPolicy, NegotiatedRouteMode};
 
@@ -119,31 +119,22 @@ impl ApplicationHost {
         if task_running && !pilot {
             return Ok(());
         }
-        let config = self.config.reload()?;
-        let Some(runner) = config.connections.registration else {
-            Self::retire_transport(&mut task).await;
-            return Ok(());
+        let (endpoint, tls) = match self.reload_relay_trust(&node_id) {
+            Ok(Some((endpoint, tls))) => (endpoint, tls),
+            Ok(None) => {
+                Self::retire_transport(&mut task).await;
+                return Ok(());
+            }
+            Err(error) => {
+                Self::retire_transport(&mut task).await;
+                return Err(error);
+            }
         };
-        if runner.node_id != node_id {
-            Self::retire_transport(&mut task).await;
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Computer registration changed during transport startup.",
-            ));
-        }
-        let endpoint = config.connections.base_url;
-        runner.verify_issuer(&endpoint)?;
-        runner.verify_issuer(&self.config.connections.base_url)?;
-        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
-            config.connections.trusted_ca_file.as_deref(),
-        )?;
-        let route_file = std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE").filter(|_| pilot);
+        let route_file = std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE")
+            .filter(|_| pilot)
+            .map(std::path::PathBuf::from);
         #[cfg(unix)]
-        let permission = match route_file
-            .as_ref()
-            .map(|path| crate::route_host::configured::HostPermission::load(path.into()))
-            .transpose()
-        {
+        let permission = match relay_recovery::load_host_permission(route_file.as_deref()) {
             Ok(value) => value,
             Err(error) => {
                 Self::retire_transport(&mut task).await;
@@ -169,9 +160,7 @@ impl ApplicationHost {
                     (mode, Some(PinnedCapabilityGuard { policy, pinned }))
                 }
                 Err(error) => {
-                    talos_logging::report_error(&error);
-                    self.registration_failures
-                        .send_replace(Some(error.to_api_error()));
+                    self.report_registration_failure(&error);
                     if is_transient_discovery_error(&error) {
                         // Preserve an already-running transport or recovery task on
                         // transient discovery failures; otherwise supervise recovery.
@@ -183,7 +172,7 @@ impl ApplicationHost {
                                 pinned,
                                 leases,
                                 hints,
-                                route_file.map(std::path::PathBuf::from),
+                                route_file,
                                 recovery_stop.clone(),
                             );
                             *task = Some(ProductRelayTask {
@@ -208,47 +197,18 @@ impl ApplicationHost {
         if stop.is_cancelled() {
             return Ok(());
         }
-        #[cfg(unix)]
-        let routes = if let Some(file) = permission.clone() {
-            let http = self.configured_routes_http_server();
-            crate::route_host::configured::ConfiguredRoutes::start(
-                file,
-                &mode,
-                &node_id,
-                &endpoint,
-                &tls,
-                Arc::new(http),
-                hints.clone(),
-            )?
-        } else {
-            None
-        };
-        #[cfg(not(unix))]
-        {
-            let _ = (&hints, &route_file);
-            if route_file.is_some() {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Restricted Host credentials require Unix file permissions.",
-                ));
-            }
-        }
-        if !native_wss_allowed(&mode) && !matches!(mode, NegotiatedRouteMode::Standalone) {
+        let routes = self.start_configured_routes(
             #[cfg(unix)]
-            let configured = routes.is_some();
+            permission.clone(),
             #[cfg(not(unix))]
-            let configured = false;
-            if !configured {
-                let error = TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    CLOUDFLARE_UNCONFIGURED_MESSAGE,
-                );
-                self.registration_failures
-                    .send_replace(Some(error.to_api_error()));
-                return Err(error);
-            }
-            self.clear_unconfigured_failure();
-        }
+            route_file.as_deref(),
+            &mode,
+            &node_id,
+            &endpoint,
+            &tls,
+            hints.clone(),
+        )?;
+        self.ensure_route_provider_configured(&mode, routes.is_some())?;
         let task_stop = stop.child_token();
         let handle = self.spawn_supervised_transport(
             endpoint,
@@ -487,7 +447,7 @@ async fn supervise_configured_routes(
     native_allowed: bool,
     stop: tokio_util::sync::CancellationToken,
 ) {
-    use crate::route_host::configured::{ConfiguredRoutes, HostPermission};
+    use crate::route_host::configured::HostPermission;
     use std::io::ErrorKind;
 
     let mut state = initial_permission.map(|p| RouteConfigState::Loaded(p.digest()));
@@ -582,14 +542,12 @@ async fn supervise_configured_routes(
         match HostPermission::load(route_path.clone()) {
             Ok(permission) => {
                 let digest = permission.digest();
-                let http = host.configured_routes_http_server();
-                match ConfiguredRoutes::start(
-                    permission,
+                match host.start_configured_routes(
+                    Some(permission),
                     &mode,
                     &node_id,
                     &endpoint,
                     &tls,
-                    Arc::new(http),
                     hints.clone(),
                 ) {
                     Ok(Some(routes)) => {

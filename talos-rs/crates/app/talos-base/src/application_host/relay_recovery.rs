@@ -1,25 +1,100 @@
 use super::*;
+use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
+use crate::connector_supervisor::{
+    is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities,
+    PinnedCapabilityGuard, PinnedRouteModeSlot,
+};
+#[cfg(unix)]
+use crate::route_host::configured::{ConfiguredRoutes, HostPermission};
+use talos_types::computer_routes::{ClientNegotiationPolicy, NegotiatedRouteMode};
+use tokio::sync::watch;
+
+#[cfg(unix)]
+pub(super) fn load_host_permission(
+    route_file: Option<&std::path::Path>,
+) -> TalosResult<Option<HostPermission>> {
+    route_file
+        .map(|path| HostPermission::load(path.to_path_buf()))
+        .transpose()
+}
+
 impl ApplicationHost {
-    #[cfg(feature = "relay-client")]
+    pub(super) fn report_registration_failure(&self, error: &TalosError) {
+        talos_logging::report_error(error);
+        self.registration_failures
+            .send_replace(Some(error.to_api_error()));
+    }
+
+    #[cfg(unix)]
+    pub(super) fn start_configured_routes(
+        &self,
+        permission: Option<HostPermission>,
+        mode: &NegotiatedRouteMode,
+        node_id: &str,
+        endpoint: &str,
+        tls: &RelayTlsTrust,
+        hints: watch::Receiver<Option<u64>>,
+    ) -> TalosResult<Option<ConfiguredRoutes>> {
+        let Some(file) = permission else {
+            return Ok(None);
+        };
+        let http = self.configured_routes_http_server();
+        ConfiguredRoutes::start(file, mode, node_id, endpoint, tls, Arc::new(http), hints)
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn start_configured_routes(
+        &self,
+        route_file: Option<&std::path::Path>,
+        _mode: &NegotiatedRouteMode,
+        _node_id: &str,
+        _endpoint: &str,
+        _tls: &RelayTlsTrust,
+        _hints: watch::Receiver<Option<u64>>,
+    ) -> TalosResult<Option<()>> {
+        if route_file.is_some() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Restricted Host credentials require Unix file permissions.",
+            ));
+        }
+        Ok(None)
+    }
+
+    pub(super) fn ensure_route_provider_configured(
+        &self,
+        mode: &NegotiatedRouteMode,
+        configured_routes_active: bool,
+    ) -> TalosResult<()> {
+        if !native_wss_allowed(mode) && !matches!(mode, NegotiatedRouteMode::Standalone) {
+            if !configured_routes_active {
+                let error = TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    CLOUDFLARE_UNCONFIGURED_MESSAGE,
+                );
+                self.registration_failures
+                    .send_replace(Some(error.to_api_error()));
+                return Err(error);
+            }
+            self.clear_unconfigured_failure();
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_supervised_transport(
         &self,
         endpoint: String,
-        tls: crate::connections_session::RelayTlsTrust,
+        tls: RelayTlsTrust,
         node_id: String,
-        mode: talos_types::computer_routes::NegotiatedRouteMode,
-        pilot_guard: Option<crate::connector_supervisor::PinnedCapabilityGuard>,
-        leases: tokio::sync::watch::Receiver<
-            Option<crate::connections_session::ConnectionLeaseUpdate>,
-        >,
-        hints: tokio::sync::watch::Receiver<Option<u64>>,
-        #[cfg(unix)] permission: Option<crate::route_host::configured::HostPermission>,
-        #[cfg(unix)] routes: Option<crate::route_host::configured::ConfiguredRoutes>,
+        mode: NegotiatedRouteMode,
+        pilot_guard: Option<PinnedCapabilityGuard>,
+        leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+        hints: watch::Receiver<Option<u64>>,
+        #[cfg(unix)] permission: Option<HostPermission>,
+        #[cfg(unix)] routes: Option<ConfiguredRoutes>,
         stop: tokio_util::sync::CancellationToken,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        use crate::connector_supervisor::native_wss_allowed;
-        use talos_types::computer_routes::NegotiatedRouteMode;
-
         let native_allowed = native_wss_allowed(&mode);
         let relay_stop = stop.child_token();
         let native = native_allowed.then(|| {
@@ -114,26 +189,17 @@ impl ApplicationHost {
         native
     }
 
-    #[cfg(feature = "relay-client")]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_product_relay_recovery(
         &self,
         node_id: String,
-        policy: talos_types::computer_routes::ClientNegotiationPolicy,
-        pinned: crate::connector_supervisor::PinnedRouteModeSlot,
-        mut leases: tokio::sync::watch::Receiver<
-            Option<crate::connections_session::ConnectionLeaseUpdate>,
-        >,
-        hints: tokio::sync::watch::Receiver<Option<u64>>,
+        policy: ClientNegotiationPolicy,
+        pinned: PinnedRouteModeSlot,
+        mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
+        hints: watch::Receiver<Option<u64>>,
         route_file: Option<std::path::PathBuf>,
         stop: tokio_util::sync::CancellationToken,
     ) -> tokio::task::JoinHandle<()> {
-        use crate::connector_supervisor::{
-            is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities,
-            PinnedCapabilityGuard,
-        };
-        use talos_types::computer_routes::NegotiatedRouteMode;
-
         let host_weak = self.self_weak.clone();
         tokio::spawn(async move {
             let mut backoff_ms: u64 = 1000;
@@ -159,26 +225,18 @@ impl ApplicationHost {
                 // Re-validate local trust and registration settings on every attempt.
                 // Invalid trust settings fail closed immediately without further retries.
                 let (endpoint, tls) = match host.reload_relay_trust(&node_id) {
-                    Ok(Some(pair)) => pair,
+                    Ok(Some((endpoint, tls))) => (endpoint, tls),
                     Ok(None) => return,
                     Err(error) => {
-                        talos_logging::report_error(&error);
-                        host.registration_failures
-                            .send_replace(Some(error.to_api_error()));
+                        host.report_registration_failure(&error);
                         return;
                     }
                 };
                 #[cfg(unix)]
-                let permission = match route_file
-                    .as_ref()
-                    .map(|path| crate::route_host::configured::HostPermission::load(path.clone()))
-                    .transpose()
-                {
+                let permission = match load_host_permission(route_file.as_deref()) {
                     Ok(value) => value,
                     Err(error) => {
-                        talos_logging::report_error(&error);
-                        host.registration_failures
-                            .send_replace(Some(error.to_api_error()));
+                        host.report_registration_failure(&error);
                         return;
                     }
                 };
@@ -190,68 +248,37 @@ impl ApplicationHost {
                 let mode = match negotiated {
                     Ok(mode) => mode,
                     Err(error) if is_transient_discovery_error(&error) => {
-                        talos_logging::report_error(&error);
-                        host.registration_failures
-                            .send_replace(Some(error.to_api_error()));
+                        host.report_registration_failure(&error);
                         backoff_ms = (backoff_ms * 2).min(5000);
                         continue;
                     }
                     Err(error) => {
-                        talos_logging::report_error(&error);
-                        host.registration_failures
-                            .send_replace(Some(error.to_api_error()));
+                        host.report_registration_failure(&error);
                         return;
                     }
                 };
-                #[cfg(unix)]
-                let routes = if let Some(file) = permission.clone() {
-                    let http = host.configured_routes_http_server();
-                    match crate::route_host::configured::ConfiguredRoutes::start(
-                        file,
-                        &mode,
-                        &node_id,
-                        &endpoint,
-                        &tls,
-                        Arc::new(http),
-                        hints.clone(),
-                    ) {
-                        Ok(routes) => routes,
-                        Err(error) => {
-                            talos_logging::report_error(&error);
-                            host.registration_failures
-                                .send_replace(Some(error.to_api_error()));
-                            return;
-                        }
-                    }
-                } else {
-                    None
-                };
-                #[cfg(not(unix))]
-                if route_file.is_some() {
-                    let error = TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Restricted Host credentials require Unix file permissions.",
-                    );
-                    talos_logging::report_error(&error);
-                    host.registration_failures
-                        .send_replace(Some(error.to_api_error()));
-                    return;
-                }
-                if !native_wss_allowed(&mode) && !matches!(mode, NegotiatedRouteMode::Standalone) {
+                let routes = match host.start_configured_routes(
                     #[cfg(unix)]
-                    let configured = routes.is_some();
+                    permission.clone(),
                     #[cfg(not(unix))]
-                    let configured = false;
-                    if !configured {
-                        let error = TalosError::new(
-                            ErrorCode::ServiceUnavailable,
-                            CLOUDFLARE_UNCONFIGURED_MESSAGE,
-                        );
-                        host.registration_failures
-                            .send_replace(Some(error.to_api_error()));
+                    route_file.as_deref(),
+                    &mode,
+                    &node_id,
+                    &endpoint,
+                    &tls,
+                    hints.clone(),
+                ) {
+                    Ok(routes) => routes,
+                    Err(error) => {
+                        host.report_registration_failure(&error);
                         return;
                     }
-                    host.clear_unconfigured_failure();
+                };
+                if host
+                    .ensure_route_provider_configured(&mode, routes.is_some())
+                    .is_err()
+                {
+                    return;
                 }
                 host.clear_transient_discovery_failure();
                 let pilot_guard = Some(PinnedCapabilityGuard { policy, pinned });
@@ -278,11 +305,10 @@ impl ApplicationHost {
         })
     }
 
-    #[cfg(feature = "relay-client")]
     pub(super) fn reload_relay_trust(
         &self,
         node_id: &str,
-    ) -> TalosResult<Option<(String, crate::connections_session::RelayTlsTrust)>> {
+    ) -> TalosResult<Option<(String, RelayTlsTrust)>> {
         let config = self.config.reload()?;
         let Some(runner) = config.connections.registration else {
             return Ok(None);
@@ -296,9 +322,7 @@ impl ApplicationHost {
         let endpoint = config.connections.base_url;
         runner.verify_issuer(&endpoint)?;
         runner.verify_issuer(&self.config.connections.base_url)?;
-        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
-            config.connections.trusted_ca_file.as_deref(),
-        )?;
+        let tls = RelayTlsTrust::from_ca_file(config.connections.trusted_ca_file.as_deref())?;
         Ok(Some((endpoint, tls)))
     }
 }
