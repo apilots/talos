@@ -1,7 +1,4 @@
-//! Opt-in authenticated Control HTTP endpoints for feat-075 Computer routes.
-//!
-//! Mounted only when `ConnectionsConfig::public_forwarder` is explicitly set.
-//! Preserves P9 Native defaults when unset.
+//! Authenticated Control HTTP endpoints for Computer routes.
 
 mod client;
 pub(crate) mod devices;
@@ -527,81 +524,72 @@ fn resolve_issuer(config: &ConnectionsConfig) -> String {
     normalize_issuer(raw)
 }
 
-pub(crate) fn initial_route_control(config: &ConnectionsConfig) -> Option<Arc<RouteControl>> {
-    let forwarder = config.public_forwarder?;
+pub(crate) fn initial_route_control(config: &ConnectionsConfig) -> Arc<RouteControl> {
     let issuer = resolve_issuer(config);
     let audience = config
         .public_origin
         .clone()
         .unwrap_or_else(|| "talos-connections".to_owned());
-    Some(Arc::new(RouteControl::default_for_forwarder(
-        forwarder, issuer, audience,
-    )))
+    Arc::new(RouteControl::default_for_forwarder(
+        config.public_forwarder,
+        issuer,
+        audience,
+    ))
 }
 
 impl ConnectionsServer {
-    pub fn route_control(&self) -> Option<Arc<RouteControl>> {
-        self.route_control
-            .read()
-            .expect("route control lock")
-            .clone()
+    pub fn route_control(&self) -> Arc<RouteControl> {
+        Arc::clone(&self.route_control.read().expect("route control lock"))
     }
 
     pub fn with_route_control(self, control: Arc<RouteControl>) -> TalosResult<Self> {
-        if self.config().public_forwarder != Some(control.public_forwarder()) {
+        if self.config().public_forwarder != control.public_forwarder() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Injected RouteControl public_forwarder does not match ConnectionsConfig::public_forwarder.",
             ));
         }
-        *self.route_control.write().expect("route control lock") = Some(control);
+        *self.route_control.write().expect("route control lock") = control;
         Ok(self)
     }
 
     #[must_use]
     pub fn with_grant_authority(self, authority: GrantAuthority) -> Self {
-        if let Some(forwarder) = self.config().public_forwarder {
-            let current = self.route_control();
-            let issuer = current
-                .as_ref()
-                .map(|c| c.issuer().to_owned())
-                .unwrap_or_else(|| resolve_issuer(self.config()));
-            let audience = current
-                .as_ref()
-                .map(|c| c.audience().to_owned())
-                .or_else(|| self.config().public_origin.clone())
-                .unwrap_or_else(|| "talos-connections".to_owned());
-            let mut next = RouteControl::new(forwarder, issuer, audience, authority);
-            if let Some(mgr) = current.as_ref().and_then(|c| c.tunnel_lifecycle().cloned()) {
-                next = next.with_tunnel_lifecycle(mgr);
-            }
-            *self.route_control.write().expect("route control lock") = Some(Arc::new(next));
+        let current = self.route_control();
+        let mut next = RouteControl::new(
+            self.config().public_forwarder,
+            current.issuer(),
+            current.audience(),
+            authority,
+        );
+        if let Some(mgr) = current.tunnel_lifecycle().cloned() {
+            next = next.with_tunnel_lifecycle(mgr);
         }
+        *self.route_control.write().expect("route control lock") = Arc::new(next);
         self
     }
 
     #[must_use]
     pub fn with_tunnel_lifecycle(self, manager: Arc<TunnelLifecycleManager>) -> Self {
-        if let Some(current) = self.route_control() {
-            let next = RouteControl {
-                public_forwarder: current.public_forwarder,
-                issuer: current.issuer.clone(),
-                audience: current.audience.clone(),
-                authority: current.authority.clone(),
-                device_proofs: current.device_proofs.clone(),
-                access: current.access.clone(),
-                commands: current.commands.clone(),
-                tunnel_lifecycle: Some(manager),
-                host_states: RwLock::new(
-                    current
-                        .host_states
-                        .read()
-                        .expect("host states lock")
-                        .clone(),
-                ),
-            };
-            *self.route_control.write().expect("route control lock") = Some(Arc::new(next));
-        }
+        let current = self.route_control();
+        let next = RouteControl {
+            public_forwarder: current.public_forwarder,
+            issuer: current.issuer.clone(),
+            audience: current.audience.clone(),
+            authority: current.authority.clone(),
+            device_proofs: current.device_proofs.clone(),
+            access: current.access.clone(),
+            commands: current.commands.clone(),
+            tunnel_lifecycle: Some(manager),
+            host_states: RwLock::new(
+                current
+                    .host_states
+                    .read()
+                    .expect("host states lock")
+                    .clone(),
+            ),
+        };
+        *self.route_control.write().expect("route control lock") = Arc::new(next);
         self
     }
 
@@ -612,9 +600,9 @@ impl ConnectionsServer {
         account_id: impl AsRef<str>,
         device_key_id: impl AsRef<str>,
     ) -> Self {
-        if let Some(control) = self.route_control() {
-            let _ = control.approve_device(account_id.as_ref(), device_key_id.as_ref());
-        }
+        let _ = self
+            .route_control()
+            .approve_device(account_id.as_ref(), device_key_id.as_ref());
         self
     }
 }

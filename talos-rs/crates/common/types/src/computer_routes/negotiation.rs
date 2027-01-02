@@ -10,10 +10,13 @@ use super::{
 };
 
 /// Deployment-wide public forwarding provider. Native and Cloudflare are mutually exclusive.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, Hash,
+)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub enum PublicForwarderKind {
+    #[default]
     Native,
     Cloudflare,
 }

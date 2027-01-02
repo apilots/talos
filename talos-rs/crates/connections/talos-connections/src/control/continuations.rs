@@ -41,9 +41,7 @@ pub(super) async fn mcp_oauth_callback_handler(
             )
         };
         let attachment = attachment.ok_or_else(denied)?;
-        if admission.is_none() && server.config.public_forwarder.is_some() {
-            return Err(denied());
-        }
+        let admission = admission.ok_or_else(denied)?;
         let mut req = Request::builder()
             .method(Method::GET)
             .uri(format!("/v1/mcp/oauth/callback?{query}"))
@@ -52,15 +50,13 @@ pub(super) async fn mcp_oauth_callback_handler(
                 TalosError::internal_with_source("Build OAuth callback relay request.", e)
             })?;
         req.extensions_mut().insert(attachment.clone());
-        if let Some(guard) = &admission {
-            req.extensions_mut().insert(guard.lifetime());
-            req.extensions_mut().insert(guard.clone());
-        }
+        req.extensions_mut().insert(admission.lifetime());
+        req.extensions_mut().insert(admission.clone());
         let actor = Actor::regular(route.owner_user_id);
         let response = tokio::select! {
             biased;
             () = attachment.cancelled() => return Err(denied()),
-            () = device_revoked(admission.as_ref()) => return Err(denied()),
+            () = admission.revoked() => return Err(denied()),
             response = server.relay.forward(&actor, &route.computer_id, req) => response?,
         };
         use futures_util::StreamExt;
@@ -68,7 +64,7 @@ pub(super) async fn mcp_oauth_callback_handler(
         let body = body.into_data_stream().take_until(async move {
             tokio::select! {
                 () = attachment.cancelled() => (),
-                () = device_revoked(admission.as_ref()) => (),
+                () = admission.revoked() => (),
             }
         });
         Ok(Response::from_parts(parts, Body::from_stream(body)))
@@ -173,13 +169,7 @@ async fn serve_desktop_socket(
             &ticket_msg.ticket,
             expected_stream_id.as_deref(),
             |computer, admission| {
-                let Some(guard) = admission else {
-                    return if server.config.public_forwarder.is_some() {
-                        Err(desktop_denied())
-                    } else {
-                        Ok(())
-                    };
-                };
+                let guard = admission.ok_or_else(desktop_denied)?;
                 expected_stream_id.as_ref().ok_or_else(desktop_denied)?;
                 guard.verify_exchange(
                     computer,
@@ -193,9 +183,8 @@ async fn serve_desktop_socket(
         let attachment = attachment.ok_or_else(desktop_denied)?;
         let mut context = axum::http::Extensions::new();
         context.insert(attachment.clone());
-        if let Some(guard) = &admission {
-            context.insert(guard.clone());
-        }
+        let admission = admission.ok_or_else(desktop_denied)?;
+        context.insert(admission.clone());
         let exchange = async {
             let mut media = server
                 .relay
@@ -243,7 +232,7 @@ async fn serve_desktop_socket(
         tokio::select! {
             biased;
             () = attachment.cancelled() => Err(desktop_denied()),
-            () = device_revoked(admission.as_ref()) => Err(desktop_denied()),
+            () = admission.revoked() => Err(desktop_denied()),
             result = exchange => result,
         }
     }
@@ -252,13 +241,6 @@ async fn serve_desktop_socket(
         talos_logging::report_error(&error);
     }
     let _ = tokio::time::timeout(Duration::from_millis(250), socket.close()).await;
-}
-
-async fn device_revoked(admission: Option<&crate::control::device_proof::Admission>) {
-    match admission {
-        Some(guard) => guard.revoked().await,
-        None => std::future::pending().await,
-    }
 }
 
 fn desktop_denied() -> TalosError {

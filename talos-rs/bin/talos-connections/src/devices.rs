@@ -96,7 +96,7 @@ pub(super) fn watch(
     path: PathBuf,
     shutdown: CancellationToken,
 ) -> TalosResult<()> {
-    let control = server.route_control().ok_or_else(invalid)?;
+    let control = server.route_control();
     let mut current = Approvals::new();
     reconcile(&control, &mut current, load(&path)?)?;
     tokio::spawn(async move {

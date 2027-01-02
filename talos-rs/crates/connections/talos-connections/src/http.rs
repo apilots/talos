@@ -53,7 +53,7 @@ pub struct ConnectionsConfig {
     pub cloud_auth_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub ticket_limits: TicketRouterLimits,
-    pub public_forwarder: Option<PublicForwarderKind>,
+    pub public_forwarder: PublicForwarderKind,
 }
 
 #[cfg(test)]
@@ -82,7 +82,7 @@ pub struct ConnectionsServer {
     allowed_origins: Arc<HashSet<String>>,
     public_origin: Option<edge::NormalizedOrigin>,
     callback_origin: Option<edge::NormalizedOrigin>,
-    pub(crate) route_control: Arc<std::sync::RwLock<Option<Arc<crate::http_routes::RouteControl>>>>,
+    pub(crate) route_control: Arc<std::sync::RwLock<Arc<crate::http_routes::RouteControl>>>,
     #[cfg(test)]
     route_test_hooks: Arc<tokio::sync::Mutex<Option<RouteTestHooks>>>,
 }
@@ -109,13 +109,10 @@ impl ConnectionsServer {
                 .with_revocation_callback(Arc::new(move |computer_id| {
                     tickets.revoke_computer(computer_id);
                     callbacks.revoke_computer(computer_id);
-                    if let Some(rc) = route_control_revoker
+                    route_control_revoker
                         .read()
                         .expect("route control lock")
-                        .as_ref()
-                    {
-                        rc.invalidate_computer(computer_id);
-                    }
+                        .invalidate_computer(computer_id);
                 })),
         );
         #[cfg(test)]
@@ -211,38 +208,26 @@ impl ConnectionsServer {
     }
 
     pub fn native_forwarding_enabled(&self) -> bool {
-        !matches!(
-            self.config.public_forwarder,
-            Some(PublicForwarderKind::Cloudflare)
-        )
+        self.config.public_forwarder == PublicForwarderKind::Native
     }
 
     pub fn capabilities(&self) -> ServerCapabilities {
-        match self.config.public_forwarder {
-            None => ServerCapabilities {
-                relay: true,
-                session_artifacts: false,
-                swarm: false,
-                computer_routes: None,
-            },
-            Some(public_forwarder) => {
-                let relay_advertised = matches!(public_forwarder, PublicForwarderKind::Native);
-                let route_config = DeploymentRouteConfig {
-                    public_forwarder,
-                    relay_advertised,
-                    lan_direct_enabled: true,
-                    native_control_enabled: false,
-                };
-                let computer_routes = route_config
-                    .to_capabilities()
-                    .expect("validated static deployment route config");
-                ServerCapabilities {
-                    relay: relay_advertised,
-                    session_artifacts: false,
-                    swarm: false,
-                    computer_routes: Some(computer_routes),
-                }
-            }
+        let public_forwarder = self.config.public_forwarder;
+        let relay_advertised = matches!(public_forwarder, PublicForwarderKind::Native);
+        let route_config = DeploymentRouteConfig {
+            public_forwarder,
+            relay_advertised,
+            lan_direct_enabled: true,
+            native_control_enabled: false,
+        };
+        let computer_routes = route_config
+            .to_capabilities()
+            .expect("validated static deployment route config");
+        ServerCapabilities {
+            relay: relay_advertised,
+            session_artifacts: false,
+            swarm: false,
+            computer_routes: Some(computer_routes),
         }
     }
 
@@ -250,15 +235,14 @@ impl ConnectionsServer {
         // Axum clones state in the middleware and each extractor.
         // Share a single immutable configuration snapshot across the router.
         let server = Arc::new(self.clone());
-        if let Some(control) = self.route_control() {
-            if control.public_forwarder() == talos_types::PublicForwarderKind::Cloudflare {
-                if let Some(mgr) = control.tunnel_lifecycle() {
-                    mgr.start_dispatch(
-                        self.directory.clone(),
-                        control.authority().clone(),
-                        shutdown.clone(),
-                    );
-                }
+        let control_plane = self.route_control();
+        if control_plane.public_forwarder() == PublicForwarderKind::Cloudflare {
+            if let Some(mgr) = control_plane.tunnel_lifecycle() {
+                mgr.start_dispatch(
+                    self.directory.clone(),
+                    control_plane.authority().clone(),
+                    shutdown.clone(),
+                );
             }
         }
         let control = Router::new()
@@ -294,13 +278,9 @@ impl ConnectionsServer {
                 "/v1/computers/:node_id/credential",
                 post(rotate_credential_handler),
             );
-        let control = if self.config.public_forwarder.is_some() {
-            crate::http_routes::mount_routes(control)
-        } else {
-            control
-        };
+        let control = crate::http_routes::mount_routes(control);
         // A literal local identity query is a signed Host operation, never a directory id.
-        let control = if self.config.public_forwarder == Some(PublicForwarderKind::Native) {
+        let control = if self.config.public_forwarder == PublicForwarderKind::Native {
             control.route("/v1/computers/local", get(edge::relay_fallback))
         } else {
             control
@@ -353,38 +333,25 @@ impl ConnectionsServer {
     }
 
     async fn authenticate_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-        let fp = self
-            .config
-            .public_forwarder
-            .is_some()
-            .then(|| crate::http_routes::proof_fingerprint(token));
-        if let (Some(control), Some(fp)) = (self.route_control(), fp.as_deref()) {
-            if control.is_proof_revoked(fp) {
-                return Err(TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "Authentication proof has been revoked.",
-                ));
-            }
+        let control = self.route_control();
+        let fp = crate::http_routes::proof_fingerprint(token);
+        if control.is_proof_revoked(&fp) {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Authentication proof has been revoked.",
+            ));
         }
         let identity = self.auth.verify_access_token(token).await?;
-        if let (Some(control), Some(fp)) = (self.route_control(), fp.as_deref()) {
-            control
-                .ensure_session_not_revoked(self, &identity.user_id, fp)
-                .await?;
-        }
+        control
+            .ensure_session_not_revoked(self, &identity.user_id, &fp)
+            .await?;
         Ok(identity)
     }
 
     async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
         let identity = self.authenticate_identity(headers).await?;
         if headers.contains_key(crate::http_routes::HEADER_NEGOTIATED_NATIVE_FALLBACK) {
-            let control = self.route_control().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::PermissionDenied,
-                    "Negotiated Native fallback cannot enforce device policy.",
-                )
-            })?;
-            control
+            self.route_control()
                 .enforce_native_fallback_policy(self, headers, &identity)
                 .await?;
         }
@@ -551,9 +518,9 @@ async fn logout_handler(
     }
     server.oauth_callbacks.revoke_owner(&identity.user_id);
     server.desktop_tickets.revoke_owner(&identity.user_id);
-    if let Some(control) = server.route_control() {
-        control.invalidate_for_logout(&identity, raw_token);
-    }
+    server
+        .route_control()
+        .invalidate_for_logout(&identity, raw_token);
     server.auth.logout(&identity).await?;
     Ok(api_success(AuthLogoutResponse { success: true }))
 }
@@ -621,10 +588,11 @@ async fn heartbeat_handler(
 ) -> Result<Response, ApiError> {
     let mut response =
         api_success(server.directory.heartbeat(&auth, req.health).await?).into_response();
-    if let Some(hint) = server.route_control().and_then(|c| {
-        c.tunnel_lifecycle()
-            .and_then(|m| m.take_hint(&auth.node_id))
-    }) {
+    if let Some(hint) = server
+        .route_control()
+        .tunnel_lifecycle()
+        .and_then(|m| m.take_hint(&auth.node_id))
+    {
         response
             .headers_mut()
             .insert("x-talos-route-state-revision", hint.into());
@@ -704,12 +672,11 @@ async fn delete_computer_handler(
     Path(node_id): Path<String>,
 ) -> Result<Response, ApiError> {
     let deleted = server.directory.delete_computer(&actor, &node_id).await?;
-    if server.config.public_forwarder.is_some() {
-        if let Some(control) = server.route_control() {
-            let _lifecycle = server.directory.lock_lifecycle(&node_id).await;
-            control.unlink_computer(&actor.user_id, &node_id).await?;
-        }
-    }
+    let _lifecycle = server.directory.lock_lifecycle(&node_id).await;
+    server
+        .route_control()
+        .unlink_computer(&actor.user_id, &node_id)
+        .await?;
     Ok(api_success(deleted).into_response())
 }
 

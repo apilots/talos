@@ -51,15 +51,6 @@ fn require_published_incarnation(
     Ok(published)
 }
 
-fn require_route_control(server: &ConnectionsServer) -> TalosResult<Arc<RouteControl>> {
-    server.route_control().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::ResourceNotFound,
-            "Computer route control endpoints are not enabled.",
-        )
-    })
-}
-
 fn attach_response_fence_headers(
     response: &mut Response,
     fence: &RouteStateResponseFenceHeaders,
@@ -80,7 +71,7 @@ pub(super) async fn route_state_handler(
     headers: HeaderMap,
     Json(req): Json<HostRouteStateRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     let fence_req = RouteStateRequestFenceHeaders::from_raw_headers(
         single_header_value(&headers, HEADER_ROUTE_COMMAND_FENCE_VERSION)?,
@@ -235,7 +226,7 @@ pub(super) async fn authorization_sync_handler(
     ConnAuth(auth): ConnAuth,
     Json(req): Json<AuthorizationSyncRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     let (owner_user_id, lease_expires_at, lease_cancel) = server
         .directory()
@@ -402,7 +393,7 @@ pub(super) async fn redeem_grant_handler(
     headers: HeaderMap,
     Json(req): Json<RedeemRouteGrantRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
 
     // Serialize redemption with node lifecycle mutations and (for Tunnel) Tunnel node_lock

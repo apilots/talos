@@ -72,8 +72,8 @@ impl ConnectionsDirectory {
     #[must_use]
     pub(crate) fn with_route_availability(
         mut self,
-        public_forwarder: Option<PublicForwarderKind>,
-        route_control: Arc<std::sync::RwLock<Option<Arc<crate::http_routes::RouteControl>>>>,
+        public_forwarder: PublicForwarderKind,
+        route_control: Arc<std::sync::RwLock<Arc<crate::http_routes::RouteControl>>>,
     ) -> Self {
         self.route_availability = RouteAvailabilitySource {
             public_forwarder,

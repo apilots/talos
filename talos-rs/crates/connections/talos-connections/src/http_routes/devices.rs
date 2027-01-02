@@ -175,7 +175,7 @@ pub(super) async fn list(
     AuthIdentity(identity): AuthIdentity,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let control = server.route_control().ok_or_else(denied)?;
+    let control = server.route_control();
     let (proof, _) = control.verify_live_proof(&server, &headers, &identity)?;
     let entries = devices(&control, &server, &identity.user_id)
         .list(proof.fingerprint())
@@ -189,7 +189,7 @@ pub(super) async fn revoke(
     headers: HeaderMap,
     Path(key): Path<String>,
 ) -> Result<Response, ApiError> {
-    let control = server.route_control().ok_or_else(denied)?;
+    let control = server.route_control();
     if !key.starts_with(AUTO_PREFIX) || key.len() > 80 {
         return Err(denied().into());
     }

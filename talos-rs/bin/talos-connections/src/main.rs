@@ -14,7 +14,7 @@ use talos_config::{
 };
 use talos_connections::{
     inspect_database_read_only, inspect_route_database_read_only, run_device_migrations,
-    run_migrations, run_route_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+    run_route_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
     PublicForwarderKind,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -23,7 +23,6 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 const TALOS_WEBUI_DIR_ENV: &str = "TALOS_WEBUI_DIR";
-const TALOS_CONNECTIONS_ROUTES_PILOT_ENV: &str = "TALOS_CONNECTIONS_ROUTES_PILOT";
 #[tokio::main]
 async fn main() {
     match std::env::args().nth(1).as_deref() {
@@ -46,11 +45,10 @@ async fn run() -> TalosResult<()> {
     let config = ServiceConfig::load(&talos_paths)?;
     let _log_guard = talos_logging::init_with_config(config.logging, &config.timezone)?;
     let connections = config.connections;
-    let routes_pilot_enabled = std::env::var(TALOS_CONNECTIONS_ROUTES_PILOT_ENV)
-        .ok()
-        .is_some_and(|value| value == "1");
-    let public_forwarder =
-        resolve_public_forwarder(connections.public_forwarder, routes_pilot_enabled)?;
+    let public_forwarder = match connections.public_forwarder {
+        PublicForwarder::Native => PublicForwarderKind::Native,
+        PublicForwarder::Cloudflare => PublicForwarderKind::Cloudflare,
+    };
     let pilot = cloudflare::Pilot::load(public_forwarder)?;
     let approval_path =
         devices::approval_path(std::env::var_os("TALOS_CONNECTIONS_ROUTE_DEVICES_FILE"))?;
@@ -70,11 +68,7 @@ async fn run() -> TalosResult<()> {
         run_route_migrations(storage.pool()).await?;
         Some(manager)
     } else {
-        if public_forwarder.is_some() {
-            run_device_migrations(storage.pool()).await?;
-        } else {
-            run_migrations(storage.pool()).await?;
-        }
+        run_device_migrations(storage.pool()).await?;
         None
     };
     let cloud_auth = Arc::new(
@@ -225,19 +219,4 @@ fn is_webui_dir(path: &Path) -> bool {
 
 fn canonical_or_original(path: PathBuf) -> PathBuf {
     path.canonicalize().unwrap_or(path)
-}
-
-fn resolve_public_forwarder(
-    configured: Option<PublicForwarder>,
-    routes_pilot_enabled: bool,
-) -> TalosResult<Option<PublicForwarderKind>> {
-    match configured {
-        None => Ok(None),
-        Some(_) if !routes_pilot_enabled => Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Explicit route discovery requires TALOS_CONNECTIONS_ROUTES_PILOT=1.",
-        )),
-        Some(PublicForwarder::Native) => Ok(Some(PublicForwarderKind::Native)),
-        Some(PublicForwarder::Cloudflare) => Ok(Some(PublicForwarderKind::Cloudflare)),
-    }
 }

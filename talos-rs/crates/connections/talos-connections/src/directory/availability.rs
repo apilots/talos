@@ -7,25 +7,23 @@ use super::{LiveLease, StoredNode};
 
 #[derive(Clone, Default)]
 pub(super) struct RouteAvailabilitySource {
-    pub(super) public_forwarder: Option<PublicForwarderKind>,
-    pub(super) route_control:
-        Option<Arc<std::sync::RwLock<Option<Arc<crate::http_routes::RouteControl>>>>>,
+    pub(super) public_forwarder: PublicForwarderKind,
+    pub(super) route_control: Option<Arc<std::sync::RwLock<Arc<crate::http_routes::RouteControl>>>>,
 }
 
 impl RouteAvailabilitySource {
     pub(super) fn native_wss_configured(&self) -> bool {
-        !matches!(self.public_forwarder, Some(PublicForwarderKind::Cloudflare))
+        self.public_forwarder == PublicForwarderKind::Native
     }
 
     pub(super) fn current_route_control(&self) -> Option<Arc<crate::http_routes::RouteControl>> {
-        let forwarder = self.public_forwarder?;
         let control = self
             .route_control
             .as_ref()?
             .read()
             .expect("route control lock")
-            .clone()?;
-        (control.public_forwarder() == forwarder).then_some(control)
+            .clone();
+        (control.public_forwarder() == self.public_forwarder).then_some(control)
     }
 }
 

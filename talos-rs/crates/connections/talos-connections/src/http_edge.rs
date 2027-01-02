@@ -1,13 +1,12 @@
 use super::{ApiError, ConnectionsServer, COMPUTER_HEADER, RETIRED_SOURCE_PEER_HEADER};
-use crate::tickets::PreviewSubdomainRoute;
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use std::path::Path as FsPath;
 use std::sync::Arc;
-use talos_app_protocol::relay::{RelayCallbackOrigin, RelayPreviewOrigin};
+use talos_app_protocol::relay::RelayCallbackOrigin;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
@@ -186,22 +185,6 @@ pub(super) fn allowed_origin_header(
         .then_some(value)
 }
 
-fn allowed_preview_origin_header(
-    server: &ConnectionsServer,
-    headers: &HeaderMap,
-) -> Option<HeaderValue> {
-    let (normalized, value) = parse_origin_header(headers)?;
-    if server.allowed_origins.contains(&normalized) {
-        return Some(value);
-    }
-    let callback_origin = server
-        .config
-        .callback_origin
-        .as_deref()
-        .and_then(normalize_origin);
-    (callback_origin.as_deref() == Some(normalized.as_str())).then_some(value)
-}
-
 enum OriginDecision {
     NoOrigin,
     SameOrigin,
@@ -209,23 +192,14 @@ enum OriginDecision {
     Denied,
 }
 
-fn classify_origin(
-    server: &ConnectionsServer,
-    headers: &HeaderMap,
-    allow_callback_origin: bool,
-) -> OriginDecision {
+fn classify_origin(server: &ConnectionsServer, headers: &HeaderMap) -> OriginDecision {
     if !headers.contains_key(header::ORIGIN) {
         return OriginDecision::NoOrigin;
     }
     if is_same_origin(server, headers) {
         return OriginDecision::SameOrigin;
     }
-    let allowed = if allow_callback_origin {
-        allowed_preview_origin_header(server, headers)
-    } else {
-        allowed_origin_header(server, headers)
-    };
-    match allowed {
+    match allowed_origin_header(server, headers) {
         Some(value) => OriginDecision::Allowed(value),
         None => OriginDecision::Denied,
     }
@@ -285,43 +259,6 @@ fn preflight_allowed_response(origin: HeaderValue, req_headers: &HeaderMap) -> R
     response
 }
 
-fn is_null_origin(headers: &HeaderMap) -> bool {
-    let mut values = headers.get_all(header::ORIGIN).iter();
-    let Some(first) = values.next() else {
-        return false;
-    };
-    if values.next().is_some() {
-        return false;
-    }
-    first
-        .to_str()
-        .ok()
-        .is_some_and(|raw| raw.trim().eq_ignore_ascii_case("null"))
-}
-
-fn opaque_preview_preflight_response() -> Response {
-    let mut response = StatusCode::OK.into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_ORIGIN,
-        HeaderValue::from_static("*"),
-    );
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_METHODS,
-        HeaderValue::from_static("GET, HEAD, OPTIONS"),
-    );
-    headers.insert(
-        header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("Range"),
-    );
-    headers.insert(
-        header::ACCESS_CONTROL_MAX_AGE,
-        HeaderValue::from_static("600"),
-    );
-    append_vary(headers, "Origin");
-    response
-}
-
 fn preflight_denied_response() -> Response {
     let mut response = StatusCode::FORBIDDEN.into_response();
     append_vary(response.headers_mut(), "Origin");
@@ -376,7 +313,7 @@ async fn product_origin_policy(
         return next.run(request).await;
     }
 
-    let decision = classify_origin(server, request.headers(), false);
+    let decision = classify_origin(server, request.headers());
     // A configured canonical origin makes this a hosted edge. Reject before
     // dispatch so disallowed browser requests cannot mutate remote state.
     if server.public_origin.is_some() && matches!(decision, OriginDecision::Denied) {
@@ -407,87 +344,20 @@ async fn product_origin_policy(
     finalize_origin_response(decision, preview, response)
 }
 
-// Preview and product are mutually exclusive. Classify preview requests
-// first, before product CORS, preflight handling or dispatch.
+// Preview subdomains are rejected; product requests always follow product origin policy.
 pub(super) async fn origin_policy(
     State(server): State<Arc<ConnectionsServer>>,
-    mut request: Request<Body>,
+    request: Request<Body>,
     next: Next,
 ) -> Response {
-    if server.config.public_forwarder.is_some() {
-        if !matches!(
-            match_preview_host(server.config.preview_base_url.as_deref(), request.headers()),
-            PreviewHostMatch::NotPreviewHost
-        ) {
-            return ApiError(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Unsigned preview subdomains are disabled for device-authorized routes.",
-            ))
-            .into_response();
-        }
-        return product_origin_policy(&server, request, next).await;
-    }
-    match match_preview_host(server.config.preview_base_url.as_deref(), request.headers()) {
-        PreviewHostMatch::NotPreviewHost => product_origin_policy(&server, request, next).await,
-        PreviewHostMatch::InvalidPreviewHost => ApiError(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Personal preview host is invalid.",
+    if is_preview_host(server.config.preview_base_url.as_deref(), request.headers()) {
+        return ApiError(TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "Unsigned preview subdomains are disabled for device-authorized routes.",
         ))
-        .into_response(),
-        PreviewHostMatch::Subdomain(label) => {
-            let route = match PreviewSubdomainRoute::from_host_label(&label) {
-                Ok(Some(route)) => route,
-                Ok(None) => {
-                    return ApiError(TalosError::new(
-                        ErrorCode::InvalidRequest,
-                        "Personal preview routing identity is invalid.",
-                    ))
-                    .into_response();
-                }
-                Err(error) => return ApiError(error).into_response(),
-            };
-            let is_opaque_read_only = is_null_origin(request.headers())
-                && matches!(
-                    *request.method(),
-                    Method::GET | Method::HEAD | Method::OPTIONS
-                );
-            if is_opaque_read_only && request.method() == Method::OPTIONS {
-                return opaque_preview_preflight_response();
-            }
-            let decision = if is_opaque_read_only {
-                OriginDecision::Allowed(HeaderValue::from_static("*"))
-            } else {
-                classify_origin(&server, request.headers(), true)
-            };
-            if request.method() == Method::OPTIONS {
-                match decision {
-                    OriginDecision::Denied => return preflight_denied_response(),
-                    OriginDecision::Allowed(origin)
-                        if request
-                            .headers()
-                            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) =>
-                    {
-                        return preflight_allowed_response(origin, request.headers());
-                    }
-                    _ => {}
-                }
-            }
-            match rewrite_preview_uri(request.uri(), &route.preview_id()) {
-                Ok(uri) => *request.uri_mut() = uri,
-                Err(error) => return ApiError(error).into_response(),
-            }
-            crate::control::edge_policy::assign_lane(&mut request);
-            let response = match server
-                .relay
-                .forward_capability(&route.computer_id(), request)
-                .await
-            {
-                Ok(response) => response,
-                Err(error) => ApiError(error).into_response(),
-            };
-            finalize_origin_response(decision, true, response)
-        }
+        .into_response();
     }
+    product_origin_policy(&server, request, next).await
 }
 
 pub(super) async fn relay_fallback(
@@ -511,19 +381,12 @@ pub(super) async fn relay_fallback(
     request
         .extensions_mut()
         .remove::<talos_app_protocol::relay::AccessScope>();
-    let (actor, admission) = if server.config.public_forwarder.is_some() {
-        let control = server.route_control().ok_or_else(|| {
-            TalosError::new(ErrorCode::PermissionDenied, "Route Control unavailable.")
-        })?;
-        let (actor, guard) = control
-            .admit_signed_request(&server, &computer_id, &mut request)
-            .await?;
-        request.extensions_mut().insert(guard.lifetime());
-        request.extensions_mut().insert(guard.clone());
-        (actor, Some(guard))
-    } else {
-        (server.authenticate_actor(request.headers()).await?, None)
-    };
+    let control = server.route_control();
+    let (actor, guard) = control
+        .admit_signed_request(&server, &computer_id, &mut request)
+        .await?;
+    request.extensions_mut().insert(guard.lifetime());
+    request.extensions_mut().insert(guard.clone());
     request.headers_mut().remove(header::AUTHORIZATION);
     request.headers_mut().remove(header::COOKIE);
     if let Some(origin) = &server.config.callback_origin {
@@ -531,78 +394,40 @@ pub(super) async fn relay_fallback(
             .extensions_mut()
             .insert(RelayCallbackOrigin(origin.clone()));
     }
-    if let Some(preview_origin) = server
-        .config
-        .preview_base_url
-        .as_ref()
-        .filter(|_| admission.is_none())
-    {
-        request
-            .extensions_mut()
-            .insert(RelayPreviewOrigin(preview_origin.clone()));
-    }
     crate::control::edge_policy::assign_lane(&mut request);
     let forward = server.relay.forward(&actor, &computer_id, request);
-    let mut response = if let Some(guard) = admission {
-        let response = tokio::select! {
-            biased;
-            () = guard.revoked() => return Err(TalosError::new(ErrorCode::PermissionDenied, "Native device authorization expired.").into()),
-            response = forward => response?,
-        };
-        guard.guard(response)
-    } else {
-        forward.await?
+    let response = tokio::select! {
+        biased;
+        () = guard.revoked() => {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Native device authorization expired.",
+            )
+            .into());
+        }
+        response = forward => response?,
     };
+    let mut response = guard.guard(response);
     strip_cors_headers(response.headers_mut());
     Ok(response)
 }
 
-enum PreviewHostMatch {
-    NotPreviewHost,
-    InvalidPreviewHost,
-    Subdomain(String),
-}
-
-fn match_preview_host(preview_base_url: Option<&str>, headers: &HeaderMap) -> PreviewHostMatch {
+fn is_preview_host(preview_base_url: Option<&str>, headers: &HeaderMap) -> bool {
     let Some(base) = preview_base_url.and_then(|url| url::Url::parse(url).ok()) else {
-        return PreviewHostMatch::NotPreviewHost;
+        return false;
     };
     let Some(base_host) = base.host_str() else {
-        return PreviewHostMatch::NotPreviewHost;
+        return false;
     };
     let Some(host_header) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
-        return PreviewHostMatch::NotPreviewHost;
+        return false;
     };
     let Ok(incoming) = url::Url::parse(&format!("{}://{host_header}", base.scheme())) else {
-        return PreviewHostMatch::NotPreviewHost;
+        return false;
     };
-    let Some(incoming_host) = incoming.host_str() else {
-        return PreviewHostMatch::NotPreviewHost;
-    };
-    let Some(label) = incoming_host.strip_suffix(&format!(".{base_host}")) else {
-        return PreviewHostMatch::NotPreviewHost;
-    };
-    if !incoming.username().is_empty()
-        || incoming.password().is_some()
-        || incoming.port_or_known_default() != base.port_or_known_default()
-    {
-        return PreviewHostMatch::InvalidPreviewHost;
-    }
-    PreviewHostMatch::Subdomain(label.to_owned())
-}
-
-fn rewrite_preview_uri(original: &Uri, preview_id: &str) -> TalosResult<Uri> {
-    let mut target = format!(
-        "/v1/file-previews/resources/{preview_id}/{}",
-        original.path().trim_start_matches('/')
-    );
-    if let Some(query) = original.query() {
-        target.push('?');
-        target.push_str(query);
-    }
-    target.parse::<Uri>().map_err(|e| {
-        TalosError::from_source(ErrorCode::InvalidRequest, "Preview URI is invalid.", e)
-    })
+    incoming
+        .host_str()
+        .is_some_and(|host| host.strip_suffix(&format!(".{base_host}")).is_some())
 }
 
 fn extract_computer_header(headers: &mut HeaderMap) -> TalosResult<String> {

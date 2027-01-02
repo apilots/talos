@@ -41,9 +41,10 @@ pub struct Cloud {
     pub auth: CloudAuthConfig,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PublicForwarder {
+    #[default]
     Native,
     Cloudflare,
 }
@@ -58,7 +59,7 @@ pub struct Connections {
     #[serde(default)]
     pub trust_forwarded_proto: bool,
     #[serde(default)]
-    pub public_forwarder: Option<PublicForwarder>,
+    pub public_forwarder: PublicForwarder,
     #[serde(default)]
     pub cloudflare_tunnel_quota: CloudflareTunnelQuota,
 }
@@ -174,7 +175,7 @@ impl ServiceConfig {
         if preview.as_ref().is_some_and(|url| url.domain().is_none()) {
             return Err(invalid("Connections preview requires a dedicated domain"));
         }
-        if connections.public_forwarder == Some(PublicForwarder::Cloudflare) && preview.is_some() {
+        if connections.public_forwarder == PublicForwarder::Cloudflare && preview.is_some() {
             return Err(invalid(
                 "Cloudflare public forwarder cannot be combined with Native preview_base_url",
             ));

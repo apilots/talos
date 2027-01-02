@@ -20,9 +20,9 @@ pub(super) struct Pilot {
 }
 
 impl Pilot {
-    /// The caller has already required route pilot opt-in for explicit forwarders.
-    pub(super) fn load(forwarder: Option<PublicForwarderKind>) -> TalosResult<Option<Self>> {
-        if forwarder != Some(PublicForwarderKind::Cloudflare) {
+    /// Load Cloudflare deployment settings when Cloudflare forwarding is configured.
+    pub(super) fn load(forwarder: PublicForwarderKind) -> TalosResult<Option<Self>> {
+        if forwarder != PublicForwarderKind::Cloudflare {
             return Ok(None);
         }
         match env::var(format!("{PREFIX}ENABLED")).as_deref() {

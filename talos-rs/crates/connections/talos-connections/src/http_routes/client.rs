@@ -12,7 +12,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Json, Response};
 use serde::Deserialize;
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError};
 use talos_relay_server::RelayAuthority;
 use talos_types::computer_routes::{
     AcquireRouteDemandRequest, AcquireRouteDemandResponse, ComputerRouteReadinessSummary,
@@ -23,9 +23,7 @@ use talos_types::computer_routes::{
 };
 use talos_types::NodeStatus;
 
-use super::{
-    map_tunnel_readiness, pilot_operations, single_header_value, RouteControl, HEADER_DEVICE_KEY_ID,
-};
+use super::{map_tunnel_readiness, pilot_operations, single_header_value, HEADER_DEVICE_KEY_ID};
 use crate::control::{IssueGrantInput, LiveHostLease};
 use crate::http::{
     actor_from_identity, no_store_success, ApiError, AuthIdentity, ConnectionsServer,
@@ -34,22 +32,13 @@ use crate::provisioning::{
     DemandRequest, ReleaseDemandOutcome, ReleaseDemandRequest, TunnelReadiness,
 };
 
-fn require_route_control(server: &ConnectionsServer) -> TalosResult<Arc<RouteControl>> {
-    server.route_control().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::ResourceNotFound,
-            "Computer route control endpoints are not enabled.",
-        )
-    })
-}
-
 pub(super) async fn route_readiness_handler(
     State(server): State<Arc<ConnectionsServer>>,
     AuthIdentity(identity): AuthIdentity,
     headers: HeaderMap,
     Json(req): Json<RouteReadinessRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     let _ = control.verify_live_proof(&server, &headers, &identity)?;
     let actor = actor_from_identity(identity);
@@ -186,7 +175,7 @@ pub(super) async fn resolve_route_handler(
     Path(node_id): Path<String>,
     Json(req): Json<ResolveComputerRouteRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     let (proof, _) = control.verify_live_proof(&server, &headers, &identity)?;
     let actor = actor_from_identity(identity.clone());
@@ -425,7 +414,7 @@ pub(super) async fn acquire_demand_handler(
 ) -> Result<Response, ApiError> {
     let Json(req) = Json::<AcquireRouteDemandRequest>::from_bytes(&body)
         .map_err(|_| TalosError::new(ErrorCode::InvalidRequest, "Invalid demand request."))?;
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     if control.public_forwarder() != PublicForwarderKind::Cloudflare {
         return Err(TalosError::new(
@@ -519,7 +508,7 @@ pub(super) async fn release_demand_handler(
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     if control.public_forwarder() != PublicForwarderKind::Cloudflare {
         return Err(TalosError::new(
             ErrorCode::Conflict,
@@ -592,7 +581,7 @@ pub(super) async fn issue_grant_handler(
     Path(node_id): Path<String>,
     Json(req): Json<IssueRouteGrantRequest>,
 ) -> Result<Response, ApiError> {
-    let control = require_route_control(&server)?;
+    let control = server.route_control();
     req.validate().map_err(TalosError::from)?;
     let (proof, _proof_expires_at) = control
         .verify_user_proof_and_device(&server, &headers, &identity, &req.device_key_id)
