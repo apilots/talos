@@ -73,10 +73,15 @@ export class DesktopAppServerController {
   invalidateRouteAccount() { this.clearSubscriptions(); }
   private get subscriptionAccount() { return this.verifiedAccount; }
   private set subscriptionAccount(next: { token: string; userId: string } | undefined) {
-    if (next && this.verifiedAccount?.token === next.token && this.verifiedAccount.userId === next.userId) return;
-    this.accountLifetime.abort();
+    if (!next && !this.verifiedAccount) return;
+    if (next && this.verifiedAccount?.userId === next.userId) {
+      this.verifiedAccount.token = next.token;
+      return;
+    }
+    const previous = this.accountLifetime;
     this.accountLifetime = new AbortController();
     this.verifiedAccount = next && { ...next, signal: this.accountLifetime.signal };
+    previous.abort();
   }
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
   private readonly subscriptions = new Set<SubscriptionReplayState>();
@@ -145,8 +150,10 @@ export class DesktopAppServerController {
     }
     const current = !this.closed && this.bridge === bridge && epoch === this.subscriptionEpoch;
     if (method === "user/current" && current) {
+      const userId = (result as AppProtocol.UserCurrentResponse).user.user_id;
+      this.retainAccountSubscriptions(userId);
       const token = options?.actorCredentials?.credential.token;
-      if (token) this.subscriptionAccount = { token, userId: (result as AppProtocol.UserCurrentResponse).user.user_id };
+      if (token) this.subscriptionAccount = { token, userId };
     }
     if (clearingAuth && current) this.clearSubscriptions();
     if (method === "auth/login/status" && current) {
@@ -392,6 +399,7 @@ export class DesktopAppServerController {
     const response = (async () => {
       const result = await bridge.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, options);
       if (token && !this.closed && this.bridge === bridge && this.subscriptionEpoch === epoch) {
+        this.retainAccountSubscriptions(result.user.user_id);
         this.subscriptionAccount = { token, userId: result.user.user_id };
       }
       return result.user.user_id;
@@ -436,7 +444,10 @@ export class DesktopAppServerController {
   }
 
   private retainAccountSubscriptions(userId: string | null): void {
-    if ([...this.subscriptions.values()].some((subscription) => subscription.userId !== userId)) this.clearSubscriptions();
+    if ((this.verifiedAccount && this.verifiedAccount.userId !== userId) ||
+        [...this.subscriptions.values()].some((subscription) => subscription.userId !== userId)) {
+      this.clearSubscriptions();
+    }
   }
 
   private emitRuntimeState(kind: TalosRuntimeState["kind"], message: string | null): void {

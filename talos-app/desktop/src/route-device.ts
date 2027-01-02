@@ -4,7 +4,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { app, safeStorage, powerMonitor } from "electron";
 import { DesktopLan } from "./direct-lan";
-import { deferredWebCryptoRoutes, type AppProtocol, type TrustedComputerRoutes } from "@talos/sdk-browser";
+import {
+  deferredWebCryptoRoutes,
+  RouteSelectionError,
+  type AppProtocol,
+  type TrustedComputerRoutes,
+} from "@talos/sdk-browser";
 import type { DesktopAppServerController } from "./app-server-controller";
 import { isInsecureLinuxStorageBackend, writePrivateAtomic } from "./browser-import/store";
 import { createDesktopCloudRouteFetch } from "./desktop-computer-routes";
@@ -67,63 +72,132 @@ function deviceFor(scope: string, issuer: string, userId: string) {
   return loading;
 }
 
+function abortError(reason: unknown): Error {
+  return reason instanceof Error ? reason : new DOMException("The desktop account changed.", "AbortError");
+}
+
+function awaitAccount<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(signal.reason));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal.reason));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
 export function desktopRouteDevice(runtime: DesktopAppServerController, control: typeof fetch, media: RouteMedia) {
   let current: { signal: AbortSignal; ready: ReturnType<typeof create> } | undefined;
 
   async function create(account: NonNullable<DesktopAppServerController["routeAccount"]>) {
+    account.signal.throwIfAborted();
     const identity = await runtime.invoke<AppProtocol.DesktopComputerIdentityResponse>("desktop/computerIdentity", null);
+    account.signal.throwIfAborted();
     const issuer = trustedServerUrl(identity.connectionsEndpoint ?? "").origin;
     const scope = JSON.stringify([issuer, account.userId]);
     const lan = new DesktopLan(() => send.notifyNetworkChange());
+    const assertAccount = () => {
+      if (account.signal.aborted) {
+        throw new RouteSelectionError("accessRevoked", "The desktop account changed.");
+      }
+    };
     const computerRoutes = deferredWebCryptoRoutes(scope, async () => {
+      assertAccount();
       const options = await deviceFor(scope, issuer, account.userId);
-      account.signal.throwIfAborted();
+      assertAccount();
       lan.configure(options.hosts);
       return options;
     });
-    account.signal.throwIfAborted();
     const send = createDesktopCloudRouteFetch(runtime, control, {
+      accountSignal: account.signal,
       getUserId: () => account.signal.aborted ? undefined : account.userId,
       getToken: () => account.signal.aborted ? undefined : account.token,
       computerRoutes: {
         ...computerRoutes, issuer, policy: { supportedLanDirectVersions: [1] },
+        async prepareMode(mode) {
+          assertAccount();
+          await computerRoutes.prepareMode?.(mode);
+          assertAccount();
+        },
+        deviceProof: {
+          getDeviceKeyId: () => account.signal.aborted ? "" : computerRoutes.deviceProof.getDeviceKeyId(),
+          signNativeRequest: (id, binding) => {
+            assertAccount();
+            return computerRoutes.deviceProof.signNativeRequest!(id, binding);
+          },
+          signDeviceProof: input => {
+            assertAccount();
+            return computerRoutes.deviceProof.signDeviceProof(input);
+          },
+          signRequestProof: input => {
+            assertAccount();
+            return computerRoutes.deviceProof.signRequestProof(input);
+          },
+        },
         platform: {
           ...computerRoutes.platform,
-          checkDirectEligibility: id => Promise.resolve(id && lan.permitted(id)
+          checkDirectEligibility: id => Promise.resolve(!account.signal.aborted && id && lan.permitted(id)
             ? { eligible: true as const }
             : { eligible: false as const, reason: "platformVerificationUnavailable" as const }),
           async verifyOriginTrust(origin, kind, id, descriptor) {
+            assertAccount();
             await computerRoutes.platform.verifyOriginTrust!(origin, kind, id, descriptor);
-            account.signal.throwIfAborted();
+            assertAccount();
             if (kind === "direct") lan.approve(id, origin);
+          },
+          verifyHostProof: input => {
+            assertAccount();
+            return computerRoutes.platform.verifyHostProof(input);
           },
         },
       },
       media, alternateTransportFetch: lan.fetch, openDirectSocket: lan.openSocket,
     });
-    const networkChanged = () => { lan.invalidate(); send.notifyNetworkChange(); };
+    const networkChanged = () => {
+      if (account.signal.aborted) return;
+      lan.invalidate();
+      send.notifyNetworkChange();
+    };
     const dispose = () => {
+      if (current?.signal === account.signal) current = undefined;
       account.signal.removeEventListener("abort", dispose);
       powerMonitor.removeListener("resume", networkChanged);
       powerMonitor.removeListener("suspend", networkChanged);
       lan.dispose();
       send.invalidateAuth();
+      send.notifyNetworkChange();
     };
     powerMonitor.on("resume", networkChanged);
     powerMonitor.on("suspend", networkChanged);
     account.signal.addEventListener("abort", dispose, { once: true });
-    return { send, account, networkChanged, deviceId: () => computerRoutes.deviceProof.getDeviceKeyId() };
+    if (account.signal.aborted) {
+      dispose();
+      account.signal.throwIfAborted();
+    }
+    return {
+      send, account, networkChanged,
+      deviceId: () => account.signal.aborted ? "" : computerRoutes.deviceProof.getDeviceKeyId(),
+    };
   }
 
   function active() {
     const account = runtime.routeAccount;
-    if (!account) throw new Error("A verified desktop account is required.");
+    if (!account || account.signal.aborted) throw new Error("A verified desktop account is required.");
     if (current?.signal !== account.signal) {
       const ready = create(account).catch(error => {
         if (current?.ready === ready) current = undefined;
         throw error;
       });
-      current = { signal: account.signal, ready };
+      const entry = { signal: account.signal, ready };
+      current = entry;
+      account.signal.addEventListener("abort", () => {
+        if (current === entry) current = undefined;
+      }, { once: true });
     }
     return current.ready;
   }
@@ -153,7 +227,9 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
       }
       return response;
     }
-    const routes = await active();
+    const account = runtime.routeAccount;
+    if (!account || account.signal.aborted) throw new Error("A verified desktop account is required.");
+    const routes = await awaitAccount(active(), account.signal);
     routes.account.signal.throwIfAborted();
     return routes.send(request);
   };

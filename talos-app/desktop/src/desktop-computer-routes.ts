@@ -47,6 +47,7 @@ export interface DesktopComputerRoutesOptions {
 export interface DesktopIpcComputerRoutesOptions {
   media?: RouteMedia;
   openDirectSocket?: (url: string) => WebSocket;
+  accountSignal?: AbortSignal;
   /** Trusted main-process credential authority; renderer tokens are never trusted. */
   getToken: () => string | null | undefined;
   getUserId: () => string | null | undefined;
@@ -215,9 +216,13 @@ export function createDesktopCloudRouteFetch(
     }
 
     try {
+      const requestSignal = combineAbortSignals([options.accountSignal, request.signal]);
+      if (options.accountSignal?.aborted) {
+        throw new RouteSelectionError("accessRevoked", "The desktop account changed.");
+      }
       const queueList = request.method === "POST" && url.pathname === QUEUE_LIST_PATH && !url.search;
       const body = queueList ? await readQueueTarget(request) : undefined;
-      if (trustedToken !== options.getToken()?.trim() || trustedUserId !== options.getUserId()?.trim()) {
+      if (options.accountSignal?.aborted || trustedToken !== options.getToken()?.trim() || trustedUserId !== options.getUserId()?.trim()) {
         throw new RouteSelectionError("accessRevoked", "The desktop account changed.");
       }
       const read = restrictedSessionRead(request.method, url, body);
@@ -225,9 +230,12 @@ export function createDesktopCloudRouteFetch(
         sessionId: "@computer", operation: "computerRequest" as const, path: url.pathname + url.search,
       };
       const manager = registry.forComputer(computerId);
-      const binding = await manager.selectRoute(scope.sessionId, scope.operation, request.signal);
-      const scopedSignal = combineAbortSignals([binding.scopeSignal, request.signal]);
+      const binding = await manager.selectRoute(scope.sessionId, scope.operation, requestSignal);
+      const scopedSignal = combineAbortSignals([binding.scopeSignal, requestSignal]);
       const bytes = queueList ? body : request.body ? await request.arrayBuffer() : undefined;
+      if (options.accountSignal?.aborted) {
+        throw new RouteSelectionError("accessRevoked", "The desktop account changed.");
+      }
       binding.assertActive();
       if (binding.kind === "direct" || binding.kind === "tunnel") {
         const target = binding.origin! + scope.path;
