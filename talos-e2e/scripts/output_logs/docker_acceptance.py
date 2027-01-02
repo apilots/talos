@@ -23,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS / 'browser-runtime'))
 import fixture as base
 from e2e_net import TlsTcpProxy, create_test_server_certificate
 from lifecycle import container_args, docker_create, stop_processes
+from signed_computer import register_connections_origin
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
 sys.path.insert(0, str(ROOT / 'talos-rs/crates/common/llm/mock/python'))
@@ -164,6 +165,7 @@ walk(root)
         self.log = (REPORT / 'output-logs-connections.log').open('wb')
         self.server = subprocess.Popen([str(CONNECTIONS)], env=env, stdout=self.log, stderr=self.log)
         base.wait(lambda: base.http(self.url + '/health'), 'Real talos-connections startup')
+        register_connections_origin(self.url)
         for token in base.ACCOUNTS:
             base.data(base.http(self.url + '/v1/user', token=token))
         created = base.data(base.http(self.url + '/v1/computers', {

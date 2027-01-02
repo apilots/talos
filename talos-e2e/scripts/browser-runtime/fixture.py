@@ -24,8 +24,13 @@ from e2e_net import (
     caddy_env,
     create_test_server_certificate,
     http_json_response,
+    is_connections_origin,
     JsonFixtureHandler,
+    multipart_body,
     require as net_require,
+    register_connections_origin,
+    signed_raw_response,
+    signed_computer_headers,
     TlsTcpProxy,
     wait_for,
     write_ingress_caddyfile,
@@ -105,10 +110,13 @@ def agent_frames(response):
                 yield event['data'], line
 
 def turn_events(url, session, turn_id, *, timeout, token=TOKEN, strict=True, computer_id=None):
+    event_url = url + f'/v1/sessions/{session}/events?limit=10000&turn_id={turn_id}'
     headers = {'Authorization': 'Bearer ' + token} if token else {}
-    if computer_id:
+    if computer_id and token and is_connections_origin(url):
+        headers.update(signed_computer_headers(event_url, token, computer_id))
+    elif computer_id:
         headers['x-talos-computer'] = computer_id
-    request = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id={turn_id}', headers=headers)
+    request = urllib.request.Request(event_url, headers=headers)
     events = []
     with urllib.request.urlopen(request, timeout=timeout) as response:
         for event, _ in agent_frames(response):
@@ -424,6 +432,7 @@ def run(plugin_packages_only=False, desktop_failure=False):
     ingress_stack.callback(tls_proxy.close)
     try:
         url = f'http://127.0.0.1:{http_port}'
+        register_connections_origin(url)
         print('SERVER_PORT', http_port, 'TLS_PORT', tls_proxy.port, flush=True)
         wait(lambda: http(url + '/health'), 'talos-connections startup')
         start_ingress(ingress_stack, RUN, ingress, url, None, cert, key)
@@ -479,11 +488,15 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
         from home import desktop_home
         desktop_home(url,node,name,http,data,wait,REPORT)
         png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5n8AAAAASUVORK5CYII=')
-        boundary='talos-browser-'+uuid.uuid4().hex
-        metadata=json.dumps({'filename':'browser-upload.png','scope':{'type':'personal'},'tags':[],'metadata':{}})
-        body=('--'+boundary+'\r\nContent-Disposition: form-data; name="metadata"\r\nContent-Type: application/json\r\n\r\n'+metadata+'\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="file"; filename="browser-upload.png"\r\nContent-Type: image/png\r\n\r\n').encode()+png+('\r\n--'+boundary+'--\r\n').encode()
-        upload_request=urllib.request.Request(url+'/v1/files',data=body,headers={'Authorization':'Bearer '+TOKEN,'x-talos-computer':node,'Content-Type':'multipart/form-data; boundary='+boundary})
-        with urllib.request.urlopen(upload_request,timeout=10) as response:attachment=data(json.load(response))['file']['fileId']
+        metadata = {'filename': 'browser-upload.png', 'scope': {'type': 'personal'}, 'tags': [], 'metadata': {}}
+        body, content_type = multipart_body([
+            ('metadata', None, 'application/json', json.dumps(metadata).encode()),
+            ('file', 'browser-upload.png', 'image/png', png),
+        ])
+        status, response = signed_raw_response(url + '/v1/files', TOKEN, node, method='POST',
+                                               body=body, content_type=content_type, timeout=10)
+        require(200 <= status < 300, f'File upload failed with HTTP {status}')
+        attachment = data(response)['file']['fileId']
         session,events,results=browser_task(url,node,attachment,'task')
         inspected = json.loads(subprocess.check_output(['docker', 'inspect', name]))[0]
         require(not inspected['HostConfig']['PortBindings'], 'Container unexpectedly published a port')
