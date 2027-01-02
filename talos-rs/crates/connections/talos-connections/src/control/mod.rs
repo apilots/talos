@@ -304,6 +304,20 @@ impl CurrentProofRef {
             .map(|ms| ms.div_euclid(1000)))
     }
 
+    // Round the absolute deadline down once. Rounding the remaining duration
+    // first would discard every newly verified one-second lease.
+    pub(crate) fn validity_deadline(
+        lease: &AccessTokenLease,
+    ) -> talos_error::TalosResult<(talos_auth::AccessTokenValidity, i64)> {
+        let checked_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let validity = lease.validity()?;
+        let deadline = checked_at.saturating_add(validity.remaining_validity);
+        let seconds = i64::try_from(deadline.as_secs()).unwrap_or(i64::MAX);
+        Ok((validity, seconds))
+    }
+
     pub(crate) fn verify_current(
         &self,
         now_secs: i64,
@@ -311,11 +325,12 @@ impl CurrentProofRef {
     ) -> Result<i64, RouteFailureKind> {
         match &self.source {
             ProofSource::AccessTokenLease(lease) => {
-                let validity = lease.validity().map_err(|e| match e.error_code() {
-                    ErrorCode::ServiceUnavailable => RouteFailureKind::FreshnessExpired,
-                    ErrorCode::PermissionDenied => RouteFailureKind::AccessRevoked,
-                    _ => RouteFailureKind::Unauthenticated,
-                })?;
+                let (validity, mut deadline) =
+                    Self::validity_deadline(lease).map_err(|e| match e.error_code() {
+                        ErrorCode::ServiceUnavailable => RouteFailureKind::FreshnessExpired,
+                        ErrorCode::PermissionDenied => RouteFailureKind::AccessRevoked,
+                        _ => RouteFailureKind::Unauthenticated,
+                    })?;
                 if validity.auth_disabled
                     || validity.user_id != expected_account_id
                     || validity.role != self.profile.role
@@ -323,12 +338,9 @@ impl CurrentProofRef {
                 {
                     return Err(RouteFailureKind::AccessRevoked);
                 }
-                let remaining =
-                    i64::try_from(validity.remaining_validity.as_secs()).unwrap_or(i64::MAX);
-                if remaining <= 0 {
+                if deadline <= now_secs {
                     return Err(RouteFailureKind::FreshnessExpired);
                 }
-                let mut deadline = now_secs.saturating_add(remaining);
                 if let Some(expires_at_ms) = validity.expires_at_ms {
                     let token_expiry = expires_at_ms.div_euclid(1000);
                     if token_expiry <= now_secs {

@@ -91,20 +91,32 @@ struct VerifiedContext {
 }
 
 impl VerifiedContext {
-    fn validate(&self) -> TalosResult<()> {
-        if self
-            .expires_at_ms
-            .is_some_and(|expiry| expiry <= CloudSessionCache::now_ms())
-        {
+    fn remaining_validity(&self) -> TalosResult<Duration> {
+        let now_ms = CloudSessionCache::now_ms();
+        if self.expires_at_ms.is_some_and(|expiry| expiry <= now_ms) {
             return Err(unauthenticated());
         }
-        if self.verified_at.elapsed() >= self.validity {
+        let elapsed = self.verified_at.elapsed();
+        if elapsed >= self.validity {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Authentication verification is temporarily unavailable.",
             ));
         }
-        Ok(())
+        let remaining = self.validity - elapsed;
+        Ok(match self.expires_at_ms {
+            Some(expiry_ms) => {
+                let token_remaining = Duration::from_millis(
+                    u64::try_from(expiry_ms.saturating_sub(now_ms)).unwrap_or(0),
+                );
+                remaining.min(token_remaining)
+            }
+            None => remaining,
+        })
+    }
+
+    fn validate(&self) -> TalosResult<()> {
+        self.remaining_validity().map(|_| ())
     }
 
     fn identity(&self) -> TalosResult<RequestIdentity> {
@@ -113,14 +125,14 @@ impl VerifiedContext {
     }
 
     fn validity_snapshot(&self) -> TalosResult<AccessTokenValidity> {
-        self.validate()?;
+        let remaining_validity = self.remaining_validity()?;
         Ok(AccessTokenValidity {
             user_id: self.identity.user_id.clone(),
             role: self.identity.role,
             user_type: self.identity.user_type,
             auth_disabled: self.identity.auth_disabled,
             expires_at_ms: self.expires_at_ms,
-            remaining_validity: self.validity.saturating_sub(self.verified_at.elapsed()),
+            remaining_validity,
         })
     }
 }

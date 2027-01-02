@@ -275,27 +275,26 @@ impl RouteControl {
             ));
         }
         let lease = server.auth().retain_access_token(token)?;
-        let validity = lease.validity().map_err(|e| match e.error_code() {
-            ErrorCode::PermissionDenied => e,
-            _ => TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Live user authentication proof is required.",
-            ),
-        })?;
+        let (validity, mut proof_expires_at) =
+            CurrentProofRef::validity_deadline(&lease).map_err(|e| match e.error_code() {
+                ErrorCode::PermissionDenied => e,
+                _ => TalosError::new(
+                    ErrorCode::Unauthenticated,
+                    "Live user authentication proof is required.",
+                ),
+            })?;
         if validity.auth_disabled || validity.user_id != identity.user_id {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Authentication proof does not match the current account.",
             ));
         }
-        let remaining = i64::try_from(validity.remaining_validity.as_secs()).unwrap_or(i64::MAX);
-        if remaining <= 0 {
+        if proof_expires_at <= now {
             return Err(TalosError::new(
                 ErrorCode::Unauthenticated,
                 "Authentication proof has expired.",
             ));
         }
-        let mut proof_expires_at = now.saturating_add(remaining);
         if let Some(expires_at_ms) = validity.expires_at_ms {
             let token_expiry = expires_at_ms.div_euclid(1000);
             if token_expiry <= now {
