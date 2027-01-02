@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { previewResource } from "@/shared/api/preview-resources";
 import { PreviewImage } from "./PreviewImage";
@@ -6,18 +6,36 @@ import { previewHtml } from "@/shared/api/preview-html";
 
 function ScopedHtml({ url, root, title }: { url: string; root: string; title: string }) {
   const { t } = useTranslation("files");
-  const [content, setContent] = useState<string | null>();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [documentUrl, setDocumentUrl] = useState(url);
+  const [content, setContent] = useState<Awaited<ReturnType<typeof previewHtml>> | null>();
   useEffect(() => {
     const controller = new AbortController();
-    void previewHtml(url, root, controller.signal).then(
+    setContent(undefined);
+    void previewHtml(documentUrl, root, controller.signal).then(
       value => { if (!controller.signal.aborted) setContent(value); },
       () => { if (!controller.signal.aborted) setContent(null); },
     );
     return () => controller.abort();
-  }, [root, url]);
+  }, [root, documentUrl]);
+  useEffect(() => {
+    if (!content) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.origin !== "null") return;
+      const message = event.data as { type?: unknown; page?: unknown; index?: unknown } | null;
+      if (!message || message.type !== "talos-preview-link" || message.page !== content.pageId ||
+          typeof message.index !== "number" || !Number.isSafeInteger(message.index) || message.index < 0) return;
+      const target = content.links[message.index];
+      if (!target || target === documentUrl || previewResource(target)?.root !== root) return;
+      setContent(undefined);
+      setDocumentUrl(target);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [content, documentUrl, root]);
   if (content === null) return <p role="alert">{t("preview.loadFailed")}</p>;
   if (content === undefined) return <p role="status">{t("preview.loading")}</p>;
-  return <iframe className="min-h-0 flex-1 border-0 bg-white" sandbox="" title={title} referrerPolicy="no-referrer" srcDoc={content} />;
+  return <iframe key={content.pageId} ref={frame} className="min-h-0 flex-1 border-0 bg-white" sandbox={content.interactive ? "allow-scripts" : ""} title={title} referrerPolicy="no-referrer" srcDoc={content.html} />;
 }
 
 /** Choose a renderer for a prepared resource without exposing its transport to callers. */
