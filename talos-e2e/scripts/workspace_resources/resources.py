@@ -174,7 +174,8 @@ def run(cluster):
             browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
                 args=['--ignore-certificate-errors-spki-list=' + cluster.web_spki()])
             context = browser.new_context(viewport={'width': 1560, 'height': 1000}, locale='en-US')
-            seed(context, cluster.users['alice']['access_token'])
+            web_token = cluster.web_session('alice')
+            seed(context, web_token)
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
@@ -295,7 +296,7 @@ def run(cluster):
             expect(page.locator(f'aside button[data-computer-id="{computer["node"]["nodeId"]}"]')).to_have_attribute('aria-pressed', 'true')
             require(prepared.request.post_data_json == {'source': {'kind': 'file', 'fileId': file_id, 'nodeId': computer['node']['nodeId']}}, 'Product prepared a different Markdown source')
             for request in (prepared.request, content_request.value):
-                require(request.headers.get('authorization') == 'Bearer ' + cluster.users['alice']['access_token'], 'Product Markdown preview request omitted owner authentication')
+                require(request.headers.get('authorization') == 'Bearer ' + web_token, 'Product Markdown preview request omitted owner authentication')
             (REPORT / 'workspace-preview-auth.json').write_text(json.dumps({'preparedGrants': [data(response.json())['previewId'] for response in prepared_responses], 'readGrant': content_request.value.post_data_json['previewId'], 'source': prepared.request.post_data_json['source'], 'ownerAuthenticated': True}, indent=2) + '\n')
             expect(workspace.get_by_role('heading', name='Workspace acceptance', exact=True)).to_be_visible()
             expect(workspace.get_by_role('tab', name='workspace-review.md', exact=True)).to_be_visible()

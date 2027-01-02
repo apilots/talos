@@ -372,6 +372,7 @@ class Cluster:
 
     def start_connections_server(self):
         forget_connections_enrollments(self.url)
+        forget_connections_enrollments(self.connections_url)
         self.connections_env = self.config(
             self.connections_home,
             {},
