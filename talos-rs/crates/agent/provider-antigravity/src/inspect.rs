@@ -31,7 +31,9 @@ impl AcpProviderInspector for AntigravityInspector {
         Box::pin(async move {
             let acp = ctx.acp_account_status().await?;
             if let Some(status) = &acp {
-                if status.quota.is_some() {
+                if status.quota.is_some()
+                    || status.authentication == Some(AgentAuthenticationState::Unauthenticated)
+                {
                     return Ok(acp);
                 }
             }

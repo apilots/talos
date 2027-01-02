@@ -131,6 +131,24 @@ impl<T: Clone + Send + Sync + 'static> Observation<T> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum ReadMode {
+    Display,
+    // Internal consumers need current routes and must hold their discovery slot.
+    Current,
+    Force,
+}
+
+impl ReadMode {
+    fn request(refresh: bool) -> Self {
+        if refresh {
+            Self::Force
+        } else {
+            Self::Display
+        }
+    }
+}
+
 /// Probe ownership is independent of value eviction. Both account and model
 /// refreshes run under the provider's cancellation and shutdown barriers.
 struct Refreshes<T> {
@@ -155,7 +173,7 @@ impl<T: Send + Sync + 'static> Refreshes<T> {
         &self,
         provider: &AcpProvider,
         scope: Scope,
-        refresh: bool,
+        mode: ReadMode,
         cached: impl FnOnce() -> Option<(Arc<T>, bool)>,
         load: impl FnOnce(bool) -> F,
     ) -> AgentResult<Arc<T>>
@@ -164,16 +182,22 @@ impl<T: Send + Sync + 'static> Refreshes<T> {
     {
         let requested = Instant::now();
         let flight = self.flights.for_scope(scope);
+        let mut refresh = mode == ReadMode::Force;
         if let Some((value, fresh)) = cached().filter(|_| !refresh) {
-            if fresh || self.backoff.contains_key(&scope) {
+            if fresh {
                 return Ok(value);
             }
-            if let Ok(probe) = flight.try_lock_owned() {
-                if probe.as_ref().is_none_or(|done| done.at <= requested) {
-                    self.schedule(provider, scope, probe, load(true)).await;
+            if mode == ReadMode::Display {
+                if !self.backoff.contains_key(&scope) {
+                    if let Ok(probe) = flight.try_lock_owned() {
+                        if probe.as_ref().is_none_or(|done| done.at <= requested) {
+                            self.schedule(provider, scope, probe, load(true)).await;
+                        }
+                    }
                 }
+                return Ok(value);
             }
-            return Ok(value);
+            refresh = true;
         }
         let mut probe = flight.lock().await;
         if let Some(done) = probe
@@ -323,6 +347,22 @@ impl AcpProvider {
         workspace: &Workspace,
         refresh: bool,
     ) -> AgentResult<ModelListResponse> {
+        self.catalog_with_mode(workspace, ReadMode::request(refresh))
+            .await
+    }
+
+    pub(super) async fn current_catalog(
+        &self,
+        workspace: &Workspace,
+    ) -> AgentResult<ModelListResponse> {
+        self.catalog_with_mode(workspace, ReadMode::Current).await
+    }
+
+    async fn catalog_with_mode(
+        &self,
+        workspace: &Workspace,
+        mode: ReadMode,
+    ) -> AgentResult<ModelListResponse> {
         let scope = self.scope(workspace)?;
         let ttl = Duration::from_secs(self.policy().model_catalog_ttl_secs);
         let cached = || {
@@ -355,7 +395,7 @@ impl AcpProvider {
             .inner
             .catalogs
             .refreshes
-            .read(self, scope, refresh, cached, load)
+            .read(self, scope, mode, cached, load)
             .await?)
             .clone();
         configuration::apply_cached_thoughts(scope, &mut result.models);
@@ -422,7 +462,7 @@ impl AcpProvider {
             }
         };
         ACCOUNT_REFRESHES
-            .read(self, scope, refresh, cached, load)
+            .read(self, scope, ReadMode::request(refresh), cached, load)
             .await
             .map(|response| (*response).clone())
     }
@@ -438,7 +478,7 @@ impl AcpProvider {
         // Pi's CLI needs the set of routes, but no ACP transport. For
         // Antigravity a negotiated CLI-only profile can skip ACP startup.
         let options = if kind == AgentProviderKind::Pi {
-            self.provider_catalog(workspace, false).await?.agent_options
+            self.current_catalog(workspace).await?.agent_options
         } else {
             Vec::new()
         };

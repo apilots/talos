@@ -105,7 +105,7 @@ impl GuardTask for Worker {
                     return;
                 }
                 if let Ok(harness) = self.harnesses.harness(&ProviderInstanceKey::Shared(kind)) {
-                    if let Err(error) = harness.model_catalog(workspace.clone(), false).await {
+                    if let Err(error) = harness.prefetch_model_catalog(workspace.clone()).await {
                         tracing::warn!(provider = kind.as_str(), code = ?error.error_code(), "ACP catalog prefetch failed");
                     }
                 }

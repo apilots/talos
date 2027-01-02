@@ -141,6 +141,22 @@ impl<P: AgentProvider> AgentHarness for DefaultAgentHarness<P> {
         })
     }
 
+    fn prefetch_model_catalog(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            if !self.inner.capabilities.native_sessions
+                || !matches!(self.inner.key, talos_agent::ProviderInstanceKey::Shared(_))
+            {
+                return Ok(());
+            }
+            self.start_provider().await?;
+            self.inner.provider.prefetch_model_catalog(&workspace).await
+        })
+    }
+
     fn prewarm_standard_session(
         &self,
         workspace: talos_config::EffectiveWorkspace,

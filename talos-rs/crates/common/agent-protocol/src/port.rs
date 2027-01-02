@@ -47,6 +47,14 @@ pub trait AgentHarness: Send + Sync {
         refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>>;
 
+    /// Complete any needed catalog discovery before releasing the prefetch slot.
+    fn prefetch_model_catalog(
+        &self,
+        _workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Schedule a server-controlled speculative Standard Session prewarm for a new-chat draft.
     fn prewarm_standard_session(
         &self,

@@ -359,6 +359,14 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         async { Ok(None) }
     }
 
+    /// Fill a shared catalog and wait for discovery even if an older list exists.
+    fn prefetch_model_catalog(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
+
     /// Schedule a speculative Standard Session prewarm for a new-chat draft.
     fn prewarm_standard_session(
         &self,

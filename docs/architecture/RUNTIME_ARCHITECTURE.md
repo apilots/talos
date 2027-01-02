@@ -138,7 +138,9 @@ Object with the SDK byte-stream transport.
 The first authorized Agent Provider list read schedules model discovery for
 available shared ACP providers in the current user and workspace. A `GuardTask`
 coalesces identical selections and prefetches up to two catalogs concurrently.
-Prefetch sends no prompt, reads no accounts and skips disabled model caches.
+A prefetch slot stays occupied until discovery completes, including when
+refreshing an expired catalog. Prefetch sends no prompt, reads no accounts
+and skips disabled model caches.
 
 The Computer checks a five-minute Moka cache before reading a provider's JSON
 model catalog. Both layers use the original `refreshedAt` timestamp and the
@@ -148,7 +150,8 @@ launch, state directory, user and workspace. Attached Sessions keep their live
 options. Model discovery never queries account status.
 
 `agentProvider/accountStatus` reads authentication, billing and quota separately.
-Pi uses model routes to identify its upstream services. Moka expires fresh
+Pi waits for current model routes before identifying its upstream services.
+Moka expires fresh
 account observations after `agent.acp.account_status_ttl_secs` (default 300).
 A capacity-limited memory cache retains the last successful observation for
 each scope. Account data never enters the JSON catalog. A successful empty
@@ -161,6 +164,8 @@ that scope. Concurrent requests share a probe even if Moka evicts its value.
 A transient failure retains the prior observation and pauses automatic retries
 for 30 seconds. Explicit `refresh: true` bypasses this delay and awaits a new
 probe or an overlapping forced refresh, returning its result or error.
+During a manual refresh, clients keep the previous values visible in the same
+scope and replace them on success. A transient failure shows a retry action.
 Zero disables reuse between requests for the corresponding setting. Reloaded
 TTLs apply on the next request. Provider shutdown cancels outstanding refreshes.
 

@@ -413,6 +413,16 @@ impl AgentProvider for AcpProvider {
         Ok(())
     }
 
+    async fn prefetch_model_catalog(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+    ) -> AgentResult<()> {
+        if self.policy().model_catalog_ttl_secs != 0 {
+            self.current_catalog(workspace).await?;
+        }
+        Ok(())
+    }
+
     async fn model_catalog(
         &self,
         workspace: &talos_config::EffectiveWorkspace,

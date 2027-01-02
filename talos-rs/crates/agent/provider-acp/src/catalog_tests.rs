@@ -544,6 +544,38 @@ async fn memory_precedes_disk_and_hot_ttl_changes_use_the_original_observation_t
 }
 
 #[tokio::test]
+async fn prefetch_waits_for_expired_routes_while_display_reads_return_immediately() {
+    use talos_agent::AgentProvider;
+    let (fixture, ws, stale, gate) = stale_fixture("model-prefetch").await;
+    let provider = &fixture.provider;
+    let mut prefetch = Box::pin(provider.prefetch_model_catalog(&ws));
+    tokio::select! {
+        result = &mut prefetch => panic!("prefetch released its slot early: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), gate.entered.notified()) => result.unwrap(),
+    }
+    let display = tokio::time::timeout(
+        Duration::from_secs(2),
+        provider.provider_catalog(&ws, false),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(display, stale);
+    let (routes, (), prepared) = tokio::join!(
+        biased;
+        provider.current_catalog(&ws),
+        async { gate.release.notify_one() },
+        prefetch,
+    );
+    prepared.unwrap();
+    assert_ne!(routes.unwrap().refreshed_at, stale.refreshed_at);
+    provider.prefetch_model_catalog(&ws).await.unwrap();
+    fixture.wait_exited(2).await;
+    assert_eq!(line_count(&fixture.exited()), 2);
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
 async fn expired_reads_do_not_wait_and_manual_refresh_joins_the_single_probe() {
     let (fixture, ws, stale, gate) = stale_fixture("model-stale").await;
     let provider = &fixture.provider;
