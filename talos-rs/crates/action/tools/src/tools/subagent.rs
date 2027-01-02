@@ -67,7 +67,7 @@ macro_rules! define_collaboration_tool {
         description = $description:literal,
         args = $args:ty,
         flags = $flags:expr,
-        |$input:ident, $caller:ident, $control:ident| $body:expr
+        |$input:ident, $caller:ident, $control:ident $(, $ctx:ident)?| $body:expr
     ) => {
         struct $struct_name;
 
@@ -108,6 +108,7 @@ macro_rules! define_collaboration_tool {
                     "subagent tool requires an active caller turn and agent",
                 )?;
                 let $control = control(&context)?;
+                $(let $ctx = &context;)?
                 $body
             }
         }
@@ -117,16 +118,18 @@ macro_rules! define_collaboration_tool {
 define_collaboration_tool!(
     SpawnAgentTool,
     name = "spawn_agent",
-    description = "Start one subagent for a bounded delegated task. Omit modelSelection to inherit the calling session's provider, model and reasoning effort. Only set it when the user explicitly requests a particular model or effort for this task. Use modelSelection.modelRef with the exact configured provider key and id. Set modelSelection.reasoningEffort only for a requested supported effort, otherwise omit it for the chosen model's default. If the requested model is missing or ambiguous, ask the user instead of substituting another model.",
+    description = "Start one subagent for a bounded delegated task. Omit forkTurns or set it to none to start with only the task prompt. Set forkTurns to all to include the caller's committed conversation as reference context when the user requests it. Omit modelSelection to inherit the calling session's provider, model and reasoning effort. Only set it when the user explicitly requests a particular model or effort for this task. Use modelSelection.modelRef with the exact configured provider key and id. Set modelSelection.reasoningEffort only for a requested supported effort, otherwise omit it for the chosen model's default. If the requested model is missing or ambiguous, ask the user instead of substituting another model.",
     args = SpawnAgentArguments,
     flags = ToolBehaviorFlags::mutating(),
-    |input, caller, control| {
+    |input, caller, control, context| {
         let result = control
             .spawn(SpawnSubagentRequest {
                 caller,
                 task_name: input.task_name,
                 prompt: input.prompt,
                 model_selection: input.model_selection,
+                fork_turns: input.fork_turns.unwrap_or_default(),
+                call_id: context.current_call_id().map(str::to_owned),
             })
             .await?;
         collaboration_payload(CollaborationToolResult::SpawnAgent(result))

@@ -184,7 +184,7 @@ internal fun TeamChat(
     val queue = if (established) rememberTeamQueue(gateway, member, state?.activeTurnId, revision) else null
     val route = state.teamRoute(queue?.policy)
     val ready = restored && !busy && !failed && !resuming && state?.reconnecting != true && (reserved || state != null) && queue?.busy != true
-    val canSend = ready && submission == null && state?.cancelling != true && state?.compacting != true && !uploading && !pendingFollowUp &&
+    val canSend = sideQuestion(draft) == null && ready && submission == null && state?.cancelling != true && state?.compacting != true && !uploading && !pendingFollowUp &&
         (state?.activeTurnId == null || (route != null && files.isEmpty() && !uncertain))
     val canContact = canSend && draft.isEmpty() && files.isEmpty() &&
         member.enabled && member.available && members.size > 1

@@ -211,7 +211,7 @@ pub async fn seed_events(
     };
     let bodies: Vec<_> = events.iter().map(|fact| fact.event.clone()).collect();
     let (current, ranges) = store
-        .stage_events(&binding, &bodies, false, lease.clone())
+        .stage_events(&binding, &bodies, false, None, lease.clone())
         .await?;
     if generation != current {
         return Err(super::conflict());
@@ -269,6 +269,7 @@ fn admission(
     };
     AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            child_start: None,
             agent_origin: None,
             session_input: None,
             subagent_limit: None,
@@ -328,6 +329,7 @@ pub fn run_command(
     use talos_types::{ModelSelection, SessionTreeIdentity};
     AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            child_start: None,
             agent_origin: None,
             session_input: None,
             subagent_limit: None,

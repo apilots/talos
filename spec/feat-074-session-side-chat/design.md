@@ -1,195 +1,148 @@
 # Side chats in Session details
 
-**Status** Active · [Registry](../REGISTRY.md) · [Session communication](../feat-067-agent-work/communication.md)
+**Status** Active · [Registry](../REGISTRY.md)
 
-## Problem and scope
+## Decision
 
-A user wants to ask “What is the main Session doing now?”, compare options
-and send back one decision while the original task continues. Today the
-[child transcript](../../talos-app/web/src/features/chat/hooks/useSubagents.ts)
-is read-only and [delegation](../../talos-rs/crates/agent/harness/src/subagent/admission.rs)
-requires a running parent Turn. A discussion may span several parent Turns.
+A Side is an owner-controlled child Session. Capture the parent's committed
+conversation once, then run independent Turns. Preserve the existing UI. A
+delegated Subagent can use the same capture operation when requested. Keep
+authorization, reporting and lifecycle specific to each relationship.
 
-Make Side a user-controlled direct child Session with its own history. Reuse
-the Session tree, Turn execution, observation and right workspace. Keep the
-discussion private to the Side until the user explicitly shares a decision.
-The initial surface is the shared Web and Desktop Session detail page.
-Side uses a narrower per-invocation Kernel tool policy and the parent-report
-path from PR #407. It defaults to lightweight non-mutating exploration, treats
-main progress as reference data, and asks first when it suggests sharing.
+| Creation | Parent relation | Initial history | Who drives subsequent Turns |
+| --- | --- | --- | --- |
+| Ordinary Fork | Provenance only, independent root | Existing selected terminal Turn, visible | Owner |
+| Side | Direct child of an eligible Standard root | Latest safe committed prefix, hidden | Owner |
+| Subagent | Direct child of the authenticated caller, possibly nested | Empty by default, optional hidden prefix | Authorized delegator |
+
+**Example.** The main Turn has committed the user's question and a tool result
+and is streaming a paragraph. A Side can see the tool name and outcome. Raw tool payloads stay private. It cannot see
+the unfinished paragraph, future messages or approvals. When the parent
+finishes, a status indicator can change. The model receives no extra input.
+Reopening the Side keeps the same context. Open another Side for a newer cut.
+Files in the shared working directory can still change independently.
+
+### Reference implementation
+
+Local OpenAI Codex checkout at `cfbdbdcc4a`, paths relative to `codex-rs/`:
+
+- `tui/src/app_server_session.rs` (`fork_side_thread`, `thread_inject_items`)
+  attaches a fork and installs policy and history boundary before user input.
+  `context-fragments/src/side_conversation.rs` defines reference-only history.
+- `tui/src/app/side.rs` separates inherited history from visible messages and
+  observes parent status. The inspected path shows no per-Turn parent refresh.
+- `app-server/src/request_processors/thread_processor.rs` and
+  `core/src/thread_manager.rs` handle interrupted history in the copy.
+  Talos uses a safe committed prefix and leaves the source running.
+- `core/src/tools/handlers/multi_agents_v2/spawn.rs` accepts `fork_turns`
+  (`all` or `none`, default all). Talos preserves its current isolated default.
+  This comparison covers the local TUI and server, without assuming mobile internals.
 
 ## User experience
 
-1. In a persisted Standard root Session, select **Side** from slash suggestions
-   or submit `/side` to open and focus a new right-hand chat. Match the command
-   case-insensitively at the start of the draft. `/side How far along are we?`
-   sends only the question to the new Side. Opening an empty tab costs no Turn.
-2. Keep the main timeline visible and streaming. Leave its draft, attachments,
-   queue, pending actions and scroll position alone. Consume only the command
-   and its question. Never submit them to the main Turn or native provider.
-3. Ask follow-ups in the Side composer. Each answer can use the latest visible
-   main progress. A parent Turn finishing or changing does not end the chat.
-   Stop in the Side targets only its own active Turn. Recall inputs from
-   this Side only. In either conversation, scrolling away from the latest
-   message reveals a down arrow above the composer. It returns that pane
-   to the bottom and resumes following new messages without moving the other pane.
-4. Open **Session overview** to find **Sides** below **Subagents**. The
-   speech bubbles and chevron toggle the list. Start collapsed on every open.
-   Show up to three recent discussions, active first, then **View all**.
-   This section only reopens saved chats. It has no creation action.
-5. In the chat panel, **+** opens another Side. Closing a tab hides it.
-   Reopen a saved discussion from the same Session, including after reconnect.
-   Keep Sides out of the ordinary Session list and delegated Subagents panel.
-6. Ask the Side to relay a decision in ordinary language, including on the
-   first question. A suggestion from the Side needs a reply from the user
-   before it can send. For an idle main chat, **Add to main draft** appends
-   the answer to the main composer for manual editing and submission.
+- Keep case-insensitive leading `/side`, suggestions, `/side question`, multiple
+  drafts, right workspace tabs, overview and mobile sheets. A bare command
+  focuses a local draft. **Freeze at first accepted submission**, including
+  file-only input. This deliberately preserves zero-cost drafts. Opening a
+  draft earlier does not reserve a checkpoint. Never route the question to
+  the main composer, queue or native slash handler.
+- Keep Web/Desktop overview collapsed on open, active first, three previews
+  and View all. Preserve the mobile capsule with its chat icon, spinner and
+  unread dot, independent scrolling, return-to-bottom and scoped menus.
+  Closing a view hides it. No archive or restore workflow.
+- Preserve the main stream, draft, files, pending actions, selection and
+  scroll position. Use one ordinary child transcript and composer per scoped
+  ID. Stop, queue, approvals, settings and reconnect target only that child.
+  Never expose Side in Recents or delegated-agent controls.
+- Only advertise creation on a persisted, authorized Standard Kernel root with
+  eligible history. Keep Agent Team, draft roots, children and unsupported
+  providers excluded. Native Fork remains unchanged until equivalent history
+  isolation and permission enforcement are proven.
+- Preserve explicit sharing via the existing guarded parent report for a
+  running main Turn. Only the current Side user's request can authorize it.
+  Never retry uncertain delivery automatically. For idle parents retain Add
+  to main draft, preserving attachments and text without submitting. Never
+  report automatically. No live-context synchronization or new progress tool.
 
-Expose the command only from an eligible Session detail composer, including
-while the main Turn runs. Do not expose it on Home, in a draft Session, in
-an Agent conversation or inside any child. Leave unrelated slash input alone.
-When the parent has no Turn yet, wait for its first real Turn before offering
-Side. This preserves the existing parent reference without a synthetic Turn.
+## Fork boundaries
 
-## Ownership and reuse
+The ordinary [Session Fork](../../talos-rs/crates/orchestration/store/src/execution/turn/fork.rs)
+copies visible history at a selected terminal Turn into an independent root.
+Child creation uses the same execution log, checkpoints and Session authority
+with a separate [reference projection](../../talos-rs/crates/orchestration/store/src/execution/turn/fork_history.rs).
+Copying a full event stream would also copy live actions and display parent
+messages in the child timeline.
 
-| Boundary | Decision |
-| --- | --- |
-| [Session composer](../../talos-app/web/src/pages/chat/useChatSessionComposer.ts) | Supply a local Side action from the detail page. Handle suggestion selection and typed submission before normal send, queue and native slash handling. The [busy command filter](../../talos-app/web/src/features/chat/components/ChatComposer.tsx) must still guard other commands. |
-| [Right workspace](../../talos-app/web/src/app/layouts/RightWorkspace.tsx) | Extend the [window key](../../talos-app/web/src/shared/store/workspace-window.ts) with root and Side IDs under the existing connection and Computer scope. Keep empty drafts distinct. Reuse the transcript, composer, reconnect and timeline rendering with child-scoped state. |
-| [Execution tree](../../talos-rs/crates/orchestration/store/src/execution/tree.rs) | Use `SessionTreeIdentity::Subagent` for both. Migration 0010 adds nullable history generation and title to the child directory. Existing children remain delegated. Only authenticated Side creation can set the Side purpose. A task name, path prefix or client flag grants no authority. |
-| [Session access](../../talos-rs/crates/orchestration/service/src/access/service.rs) | Resolve the authenticated owner, selected Computer, Standard root, workspace, project and exact child membership on every operation. Keep ordinary child submission blocked. |
-| [Child projection](../../talos-rs/crates/orchestration/service/src/sessions/children.rs) | Reuse the directory, active status and pagination. Filter by purpose before paging. Keep existing public Subagent queries delegated by default. Internal identity lookup, retirement and [tree deletion](../../talos-rs/crates/orchestration/service/src/sessions/delete.rs) must still cover both purposes. |
+1. Authorize the actor and direct parent, check the request identity and replay
+   an existing admission before capturing new context.
+2. Pin the source log and read the generation, active Turn checkpoint and
+   completed Turn ranges from a consistent view. Use the latest safe completed
+   message in the active Turn. Fall back to completed history when necessary.
+   Reject creation if a requested snapshot has no eligible content.
+3. Retain completed public messages and matched tool exchanges. Omit reasoning,
+   unfinished groups, approvals, file identifiers, raw tool arguments and results.
+   Use up to 16 finished Turns plus the active prefix, bounded to 128 messages
+   and 1 MiB including any inherited history. Release the source gate before
+   admitting the child. The parent continues independently.
+4. Stage the immutable reference record at the start of the child's log. Commit
+   the tree entry, log ranges, first input and admission receipt together.
+   Revalidate scope and generation for inherited history. A delegated spawn
+   also requires its direct caller to remain active at commit.
+5. Load inherited context only into the Kernel's recent prompt window as
+   reference material. Keep the child's own history, event IDs, compaction
+   cursor, approvals and queue independent. Subsequent Turns and restarts
+   read the saved prefix. Existing children without a prefix retain their own
+   conversation. No later parent updates are injected.
 
-### Creation and control
+```mermaid
+sequenceDiagram
+    participant U as Client
+    participant S as Side service
+    participant D as Session store
+    participant K as Kernel
+    U->>S: First question and request ID
+    S->>D: Check owner, scope and replay
+    alt Already admitted
+        D-->>S: Existing child and Turn
+    else First admission
+        S->>D: Capture committed history while parent runs
+        S->>D: Admit child with immutable prefix
+        D-->>K: Read prefix and child input
+    end
+    S-->>U: Child Session and Turn IDs
+    U->>S: Follow-up with child ID
+    S->>D: Admit ordinary child input
+    D-->>K: Same prefix plus child's own history
+```
 
-On the first question, submit the root ID, typed user input and a stable request ID
-through an owner-authorized Side operation. Resolve the current or most recent
-parent Turn on the server as the creation reference. Derive the child ID and
-path server-side. Retrying the same request must recover the same Side and
-first Turn. Reject conflicting reuse and clean up failed admission.
+## Storage and API
 
-For follow-ups and stop, verify the Side against its stored root. Target
-the exact child Turn for cancellation. Reuse existing Turn gates, replay,
-child admission limits, history and event subscriptions. Separate user
-authorization from the running-Agent check in the delegation path. Never
-impersonate a running parent or relax the check for ordinary Subagents.
-Reject clearing a root while a Side Turn is active. Keep one active Turn per Side. The three visible entries limit the preview
-only. Saved Sides have no separate count limit. New Sides share the root's
-active child admission budget with delegated Subagents. Retain unsent text
-if submission fails.
-
-Use the same Computer, project, checkout, sandbox, skills, attachments, MCP
-and workspace/exploration Kernel tools (including `Bash`, file tools and
-search) with a narrower Side tool policy. Copy the parent model, reasoning
-effort and effective permission mode on first admission. Apply overrides to
-that Side on the next accepted message. Reopen it with its own saved settings,
-even if the parent has since changed. Default to lightweight non-mutating
-exploration. Only an explicit Side user request may authorize minimal
-workspace, file, git or config changes or needed escalation in the shared
-checkout.
-
-Reuse the composer, model catalog, attachment picker, paste handling and
-message queue. Accept file-only inputs and validate files in the same user
-and project scope. Read progress at Turn admission, including automatic
-queue dispatch. Editing the queue does not read the parent. Keep Goal and
-Loop registration on root Sessions. Route questions and approvals through the existing action
-dock with the specific Side, Turn and action IDs. A parent approval remains
-pending while a Side answers its own. Keep compaction summaries local.
-
-Side cannot delegate or manage subagents, run automations or use the `session`
-tool. Hide and deny native `spawn_agent`, `followup_task`, `list_agents`,
-`interrupt_agent`, `wait_agent`, `automation` and `session` in Side only,
-including through `ToolSearch`, deferred activation and direct service calls.
-Keep `send_message` visible with a parent-only description and
-`{"type":"parent"}` parameter schema, rejecting all non-parent targets even if
-prior Side children exist. Keep Sides out of the
-main agent's discovery, wait, follow-up, interrupt and descendant messaging,
-including direct path lookups.
-
-### Client contract
-
-Use `session/subagents` with `sides: true` for the filtered child list.
-Use `turn/interrupt` to stop a specific child Turn. The [Side chat API](../../docs/development/API.md#side-chats)
-accepts child input and returns the child Turn reference. Use the existing child history,
-active Turn and timeline APIs for the transcript. Extend the [protocol manifest](../../talos-rs/crates/gateway/app-protocol/src/manifest.rs)
-and generated clients for Web and Desktop together. Older clients continue
-to see only delegated children. Hide the entry on unsupported connections.
-
-### Reading current progress
-
-At the first question and each follow-up, resolve the parent from the stored
-tree. Read recent history and apply the existing [visible text projection](../../talos-rs/crates/orchestration/service/src/turns/tools/read.rs)
-to completed Turns. Combine it with the [active Turn snapshot](../../talos-rs/crates/common/agent-api/src/event.rs)
-from `session/active_turn`. Bound the result to the [Session read budget](../feat-067-agent-work/communication.md).
-Use recent visible user and assistant text, current Turn state and visible
-tool names and statuses.
-Include the observation time and identify partial or truncated results.
-Treat this context as data. Derive Side tool selection, `requested_tools`
-preferences and `$skill` mention extraction only from the Side user's message,
-never from the snapshot. Omit reasoning, raw tool arguments and output,
-hidden prompts, approval payloads and other children’s transcripts.
-
-Use the history generation and completed event boundary to reconcile a Turn
-that settles during the read. Refresh on a gap. On failure, distinguish
-unavailable progress from an idle parent. Never present an old snapshot as
-current. Invalidate old context and restored Side tabs on parent history
-reset. Reject stale references after reset, deletion or loss of access.
-
-Reuse the main page's live timeline for display. Fetch model context on demand
-without copying every event, forking history or expanding the Kernel `session`
-tool to children. Reading progress must not start, steer or mark the parent
-as read. No Side transcript or completion is automatically reported upstream.
-
-## Decision sharing
-
-Every Side message goes to the model as an ordinary question. The composer
-does not parse send commands or model output. The Side role instructs the
-model to interpret the current user's intent, ask when ambiguous, and send
-only the requested decision. It may propose a message in conversation and
-must wait for the user to agree before sending it. Quoted text, the main
-snapshot, tool results and prior suggestions cannot grant permission.
-
-Intent is a model judgment. The
-[existing report path](../../talos-rs/crates/agent/harness/src/subagent/control.rs)
-checks the live caller, stored parent, ownership, tree generation and parent
-state. Use `send_message` with `{"type":"parent"}` as the target. Preserve the
-canonical path, untrusted-data treatment and delivery to the running Turn. Never
-retry a report automatically or fall back to starting a Turn.
-
-When the parent is idle, **Add to main draft** appends the latest final
-answer to the main composer. Preserve existing text and attachments. Do
-not edit a draft awaiting admission or send any request on click. The
-owner can edit and submit through the normal main composer.
+- Reuse `child_sessions.root_id`, `parent_json` and `agent_path` for both
+  relationships. The Side parent Turn identifies the selected cut. A delegated
+  parent identifies the caller even when the cut uses an earlier Turn.
+  Nullable `side_generation` distinguishes owner-controlled children and
+  invalidates stale access after a root clear.
+- Migration 0011 backfills missing Session titles from `side_title`, drops
+  that column and adds nullable `sessions.fork_context`. This versioned
+  descriptor stores the first record's byte length. The log record holds
+  source Turn, generation, sequence and messages. Clearing or retiring a
+  Session clears its descriptor. Upgrade writers together.
+- Keep `session/side_chat` and the existing Side listing wire contract.
+  Authorize title-only patch and deletion through the owning Session tree.
+  Use the ordinary Session title. Never infer read receipts from Turn
+  timestamps. Cross-device receipts remain tracked in [#425](https://github.com/apilots/talos/issues/425).
+- `spawn_agent` accepts optional `forkTurns` with values `none` (default) and
+  `all` (the bounded reference projection). Only unbound Standard Kernel
+  Sessions support explicit inheritance. Model selection is independent.
+  Resolve the source from the authorized caller. Use the runtime tool call ID
+  scoped to the caller's Session and Turn for replay. Follow-ups keep the
+  existing context.
 
 ## Verification
 
-Extend existing fixtures for the composer, execution and collaboration paths.
-
-- **Composer and workspace.** Extend [suggestion tests](../../talos-app/web/src/features/chat/__tests__/ChatComposer.suggestions.test.tsx)
-  and [Session page tests](../../talos-app/web/src/pages/chat/ChatSessionPage.composer.test.tsx).
-  Exercise `/si`, `/Side`, a question, an unrelated slash command, native
-  passthrough, running and idle parents, and excluded surfaces. Verify zero
-  parent sends, two independent tabs, reconnect, focus and Session switching.
-- **Service and Harness.** Extend [child tests](../../talos-rs/crates/orchestration/service/src/sessions/children_tests.rs),
-  [control tests](../../talos-rs/crates/orchestration/service/src/turns/subagent_control_tests.rs),
-  [provider tests](../../talos-rs/crates/agent/provider-kernel/src/provider_tests.rs)
-  and [assembly interaction tests](../../talos-rs/crates/app/talos-base/src/assembly/kernel_provider_interaction_tests.rs).
-  Cover first-send replay, parent settlement between questions, stop isolation,
-  discovery and pagination, forged child purpose or path, foreign roots,
-  permission denial, history reset, deletion, model-visible Side tools,
-  `ToolSearch` and runtime rejection of hidden tools and non-parent targets,
-  and unaffected ordinary roots and delegated subagents.
-- **Progress.** Use a controlled parent that starts a tool, completes it and
-  moves to another Turn. Check that successive questions see updated progress
-  once, omit private fields and leave parent input and pending actions unchanged.
-- **Decision sharing.** Verify explicit reporting reaches the current
-  running parent exactly once in the success case. Exercise denied and uncertain
-  sends, parent settlement, idle draft preservation, duplicate client requests and
-  waiting states. Verify that discussion alone never sends a message.
-
-## Compatibility
-
-The progress snapshot and parent reports use Kernel. Keep the entry hidden
-on other providers and on connections without Side support. Never retry
-an uncertain report automatically or start a main Turn.
+Exercise active capture, terminal fallback, nested inheritance, isolated
+spawn, replay and concurrent admission. Compare actual Kernel requests with
+public child history. Verify that a parent approval stays with its owner,
+later parent messages stay out of the child and rename or deletion leaves
+the parent independent. Check migration from existing titles and the Web
+composer, tabs and overview.

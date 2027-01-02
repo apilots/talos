@@ -34,6 +34,17 @@ extension GatewayClient: FollowUpServing {
     }
 
     public func followUp(_ request: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt {
+        try await followUp(request, route: route, sideRoot: nil)
+    }
+
+    public func followUpSide(rootID: String, submission: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt {
+        guard !rootID.isEmpty, submission.sessionID != rootID, submission.activation == nil else {
+            throw ServiceError.invalidRequest
+        }
+        return try await followUp(submission, route: route, sideRoot: rootID)
+    }
+
+    private func followUp(_ request: TurnSubmission, route: FollowUpRoute, sideRoot: String?) async throws -> FollowUpReceipt {
         guard let turnID = request.followUpTurnID, !turnID.isEmpty, !request.sessionID.isEmpty,
               request.providerKind == nil, request.permissionMode == nil, request.model == nil,
               !request.requestID.isEmpty else { throw ServiceError.invalidRequest }
@@ -47,7 +58,11 @@ extension GatewayClient: FollowUpServing {
             content.append(.text(text: request.text))
         }
         if !request.attachments.isEmpty {
-            try await validateAttachments(request)
+            if let sideRoot {
+                try await validateSideAttachments(request, rootID: sideRoot, sideID: request.sessionID)
+            } else {
+                try await validateAttachments(request)
+            }
             content += request.attachments.map { .file(fileId: $0.id) }
         }
         guard !content.isEmpty else { throw ServiceError.invalidRequest }

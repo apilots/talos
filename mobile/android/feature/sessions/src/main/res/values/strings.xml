@@ -23,4 +23,9 @@
     <string name="chat_recipient">Message %1$s…</string>
     <string name="chat_stop_task">Stop this task?</string>
     <string name="chat_cancel">Cancel</string>
+    <string name="main_status_waiting">Main chat needs a reply</string>
+    <string name="main_status_approval">Main chat needs approval</string>
+    <string name="main_status_completed">Main chat completed</string>
+    <string name="main_status_failed">Main chat failed</string>
+    <string name="main_status_stopped">Main chat stopped</string>
 </resources>

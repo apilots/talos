@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ComputerRail, useComputers, useSelectedComputerId, useProductScope } from "@/features/computers";
 import { SwarmProvider } from "@/features/swarm";
 import { SidebarContainer, useSessionQuery } from "@/features/chat";
+import { sessionPath } from "@/shared/api/session-route";
 import { useAppStore } from "@/shared/store/app-store";
 import { AppNavigation, AppSessionContext, AppTopBar, WorkspaceControls } from "./AppTopBar";
 import { ComputerHomePage } from "@/pages/home/ComputerHomePage";
@@ -25,6 +26,14 @@ export function AppLayout() {
   const { selected: computer } = useComputers();
   const computerId = useSelectedComputerId();
   const scope = useProductScope();
+  const navigate = useNavigate();
+  const request = useAppStore(state => state.mainConversationRequest);
+  useEffect(() => {
+    // Settings retains the workspace but unmounts the conversation panel.
+    if (!request || !location.pathname.startsWith("/settings")) return;
+    useAppStore.getState().requestMainConversation(null);
+    void navigate(sessionPath(request.sessionId, computerId));
+  }, [request, location.pathname, computerId, navigate]);
   const sidebarOpen = useAppStore(state => state.sidebarOpen);
   const setSidebarOpen = useAppStore(state => state.setSidebarOpen);
   const workspaceOpen = useAppStore(state => state.workspaceOpen);

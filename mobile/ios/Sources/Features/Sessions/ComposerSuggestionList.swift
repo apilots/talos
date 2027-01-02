@@ -9,6 +9,7 @@ private extension ComposerCommand {
         case .compact: ("arrow.down.right.and.arrow.up.left", "压缩上下文")
         case .clear: ("eraser", "清空上下文")
         case .status: ("info.circle", "查看会话状态")
+        case .side: ("bubble.left.and.bubble.right", "开始侧聊")
         case .model: ("cube", "切换模型")
         case .goal: (SessionIcons.goal, "持续推进目标")
         case .loop: (SessionIcons.loop, "循环执行")

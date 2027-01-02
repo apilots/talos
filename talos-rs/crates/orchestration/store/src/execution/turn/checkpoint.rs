@@ -38,6 +38,16 @@ impl SqliteExecutionStore {
         identity: &AgentTurnRef,
         generation: u64,
     ) -> TalosResult<Option<AgentRunCheckpoint>> {
+        self.checkpoint_at_locked(identity, generation, None).await
+    }
+
+    /// Replay only through the captured sequence while the caller pins the log.
+    pub(in crate::execution) async fn checkpoint_at_locked(
+        &self,
+        identity: &AgentTurnRef,
+        generation: u64,
+        upper_bound: Option<u64>,
+    ) -> TalosResult<Option<AgentRunCheckpoint>> {
         let row: Option<(i64, String, Option<i64>, Option<i64>)> = sqlx::query_as(
             "SELECT last_sequence,metrics_json,anchor_offset,anchor_bytes FROM turn_checkpoints
              WHERE session_id=? AND generation=? AND turn_id=?",
@@ -50,6 +60,10 @@ impl SqliteExecutionStore {
         .map_err(database_error)?;
         let Some((last_sequence, metrics, offset, bytes)) = row else {
             return Ok(None);
+        };
+        let last_sequence = match upper_bound {
+            Some(bound) => last_sequence.min(i64::try_from(bound).map_err(|_| missing_record())?),
+            None => last_sequence,
         };
         let mut reducer = if let (Some(offset), Some(bytes)) = (offset, bytes) {
             let id = identity.session_id.clone();
@@ -65,10 +79,12 @@ impl SqliteExecutionStore {
                 .map_err(|error| {
                     TalosError::internal_with_source("Read execution checkpoint baseline.", error)
                 })??;
-            AgentEventReducer::from_checkpoint(
-                identity.clone(),
-                baseline.pop().ok_or_else(missing_record)?,
-            )?
+            let baseline = baseline.pop().ok_or_else(missing_record)?;
+            if i64::try_from(baseline.last_sequence).map_err(|_| missing_record())? > last_sequence
+            {
+                return Err(missing_record());
+            }
+            AgentEventReducer::from_checkpoint(identity.clone(), baseline)?
         } else {
             AgentEventReducer::new(identity.clone())
         };

@@ -51,6 +51,18 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
     if (next === "tracing") setTracingOpened(true);
     setView(next);
   };
+  const conversationRef = useRef<HTMLDivElement>(null);
+  const conversationRequest = useAppStore(state => state.mainConversationRequest);
+  const requestMainConversation = useAppStore(state => state.requestMainConversation);
+  useEffect(() => {
+    if (conversationRequest?.sessionId !== sessionId) return;
+    changeView("conversation");
+    const frame = requestAnimationFrame(() => {
+      conversationRef.current?.focus({ preventScroll: true });
+      requestMainConversation(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [conversationRequest, sessionId, requestMainConversation]);
   const navigate = useNavigate();
   const sessionQuery = useSessionQuery(sessionId, true);
   const session = sessionQuery.data;
@@ -176,6 +188,8 @@ export function ChatSessionContent({ sessionId, agentRef, delegatedActions, exec
       />}
       <div
         id="session-panel-conversation"
+        ref={conversationRef}
+        tabIndex={-1}
         role={isAgentConversation ? undefined : "tabpanel"}
         aria-labelledby={isAgentConversation ? undefined : "session-view-conversation"}
         className={

@@ -2,15 +2,16 @@ import Foundation
 import TalosModels
 
 enum ComposerCommand: String, CaseIterable {
-    case compact, clear, status, model, goal, loop
+    case compact, clear, status, model, goal, loop, side
 
-    static func available(hasSessionCommands: Bool, hasModels: Bool, goal: Bool, loop: Bool) -> [Self] {
+    static func available(hasSessionCommands: Bool, hasModels: Bool, goal: Bool, loop: Bool, side: Bool = false) -> [Self] {
         allCases.filter {
             switch $0 {
             case .compact, .clear, .status: hasSessionCommands
             case .model: hasModels
             case .goal: goal
             case .loop: loop
+            case .side: side
             }
         }
     }
@@ -53,7 +54,7 @@ struct ComposerTrigger: Equatable {
     }
 
     func suggestions(commands: [ComposerCommand], skills: [ComposerSkill]) -> [ComposerSuggestion] {
-        let matches = commands.filter { slash && $0.rawValue.hasPrefix(query.lowercased()) }
+        let matches = commands.filter { slash && ($0 != .side || range.location == 0) && $0.rawValue.hasPrefix(query.lowercased()) }
         let visible = skills.filter { skill in
             guard skill.scope == "system", let mode = ComposerCommand(rawValue: skill.name),
                   mode == .goal || mode == .loop else { return true }

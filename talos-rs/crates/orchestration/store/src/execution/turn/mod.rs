@@ -12,6 +12,8 @@ use talos_error::{TalosError, TalosResult};
 mod checkpoint;
 pub(super) mod events;
 mod fork;
+mod fork_history;
+mod inherited;
 
 pub use fork::{PreparedSessionFork, SessionFork};
 

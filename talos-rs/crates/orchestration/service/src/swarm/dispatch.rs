@@ -198,6 +198,7 @@ impl crate::TalosService {
         context.history_cursor = Some(Default::default());
         self.turns
             .run_swarm_member(AgentRunParams {
+                child_start: None,
                 context,
                 input,
                 session_input: None,

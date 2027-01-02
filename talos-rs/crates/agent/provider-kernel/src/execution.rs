@@ -96,15 +96,8 @@ pub(crate) async fn execute(
     };
     let result = async {
         let context = &turn.context;
-        let mut request =
+        let request =
             build_request(provider, context, projection, continuation, kernel_config).await?;
-        if let (None, Some(side)) = (&request.continuation, context.tree_identity.side()) {
-            // Escape the snapshot so its content cannot introduce another user field.
-            request.input.text = serde_json::json!({
-                "untrustedMainSnapshot": side.progress,
-                "sideUserMessage": request.input.text,
-            }).to_string();
-        }
         let kernel = provider
             .build_kernel(context)
             .with_trajectory_recorder(capture.recorder());

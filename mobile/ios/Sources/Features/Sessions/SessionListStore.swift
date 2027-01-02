@@ -115,7 +115,7 @@ final class SessionListStore {
                 waitingIDs.remove(row.id)
                 messageIDs.remove(row.id)
                 do {
-                    try scope.drafts.scoped(projectID: row.projectID).save(SessionDraft(), for: row.id)
+                    try scope.drafts.scoped(projectID: row.projectID).removeSession(row.id)
                 } catch {
                     managementFailure = "会话已删除，未能清除本机草稿。"
                 }

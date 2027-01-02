@@ -1,38 +1,15 @@
 //! Keep Session page reads on the active index and terminal facts.
-use crate::{session_instance_key, Execution};
-use agent_protocol::{AgentSessionContext, ChildPage, ChildSession};
+use agent_protocol::{AgentSessionContext, ChildPage};
 use talos_agent_api::{ActiveTurnState, AgentEventPayload};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::{ChildFilter, SqliteExecutionStore};
 use talos_types::{
     SessionSubagent, SessionSubagentStatus as Status, SessionSubagentsRequest,
-    SessionSubagentsResponse, SubagentRef,
+    SessionSubagentsResponse,
 };
 
-impl Execution {
-    pub(crate) async fn import_subagents(
-        &self,
-        root: AgentSessionContext,
-        children: Vec<ChildSession>,
-        register_child: bool,
-    ) -> TalosResult<()> {
-        self.core.harness(&session_instance_key(&root))?;
-        let store = self.core.subagent_store(&root, &children)?;
-        store
-            .import_subagents(&root, None, children, register_child)
-            .await
-    }
-    pub(crate) async fn discard_subagent(
-        &self,
-        root: AgentSessionContext,
-        child: SubagentRef,
-    ) -> TalosResult<()> {
-        self.core.harness(&session_instance_key(&root))?;
-        let store = self.core.subagent_store(&root, &[])?;
-        store.check_tree_owner(&root, None).await?;
-        store.discard_subagent(&root, &child).await
-    }
-    #[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support"))]
+impl crate::Execution {
     pub async fn session_subagents(
         &self,
         root: AgentSessionContext,

@@ -121,6 +121,9 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     /** A background return may arrive even when there is no active foreground turn. */
     fun observePrimary(sessionId: String): Flow<Snapshot> = observe(sessionId)
     suspend fun interruptRequest(sessionId: String, requestId: String): StopOutcome = stop(sessionId, requestId)
+    suspend fun askSide(rootId: String, sideId: String?, requestId: String, text: String,
+                        projectId: String? = null, attachments: List<Attachment> = emptyList(),
+                        options: ProviderOptions? = null): SideTurn = fail(TalosException.Reason.UNAVAILABLE)
     suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
                      projectId: String? = null, attachments: List<Attachment> = emptyList(),
                      activation: ModeActivation? = null, options: ProviderOptions? = null,
@@ -146,6 +149,8 @@ data class SessionSummary(
     val waitingForInput: Boolean = false,
 )
 
+data class TerminalTurn(val turnId: String, val outcome: Outcome)
+
 data class Snapshot(
     val messages: List<Message>,
     val activeTurnId: String?,
@@ -165,6 +170,8 @@ data class Snapshot(
     val lastEventSeq: Long? = null,
     val pendingUserAction: Boolean = false,
     val lastEventId: String? = null,
+    /** Latest known terminal turn, retained while a later turn is active. */
+    val terminalTurn: TerminalTurn? = null,
 ) {
     /** Binary- and positional-compatible 16-argument constructor for pre-lastEventId callers. */
     constructor(
@@ -234,6 +241,7 @@ data class Message(
         fun projectedId(turnId: String, messageId: String) = "${turnId.length}:$turnId:$messageId"
     }
 }
+data class SideTurn(val sessionId: String, val turnId: String)
 data class Admission(val turnId: String, val status: AdmissionStatus, val messageId: String? = null)
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }

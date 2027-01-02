@@ -236,6 +236,7 @@ async fn compaction_preserves_measured_context_and_accumulates_existing_usage() 
                 &scope,
                 &agent_protocol::AgentExecutionCommand::Run {
                     params: Box::new(AgentRunParams {
+                        child_start: None,
                         context,
                         input,
                         agent_origin: None,

@@ -62,7 +62,7 @@ fn complete_identity(scope: &AgentSessionContext) -> bool {
             .is_none_or(|id| !id.trim().is_empty())
 }
 
-pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 10;";
+pub const EXECUTION_ACTIVATION: &str = "PRAGMA user_version = 11;";
 pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0001_init.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0002_session_artifacts.sql"),
@@ -74,6 +74,7 @@ pub const EXECUTION_SCHEMA: &str = concat!(
     include_str!("../../../../../../conf/migrations/sqlite/0008_steering.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0009_agent_avatar_material.sql"),
     include_str!("../../../../../../conf/migrations/sqlite/0010_side_chats.sql"),
+    include_str!("../../../../../../conf/migrations/sqlite/0011_side_title_and_fork_context.sql"),
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]

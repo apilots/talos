@@ -27,7 +27,7 @@ internal class Completed(val identity: Identity, val completedEventSeq: Long, va
     class Result(val status: String, val result: Output)
 
     @Serializable
-    class Output(val messages: List<WireMessage>, val failure: Failure? = null, val metrics: JsonObject? = null)
+    class Output(val messages: List<WireMessage>, val failure: Failure? = null, val metrics: JsonObject? = null, val completion: JsonObject? = null)
 
     @Serializable
     class Failure(val error: Error? = null)
@@ -101,6 +101,14 @@ internal fun Collection<WireMessage>.compacting() = any { message ->
 @Serializable
 internal class Record(val eventId: String, val eventSeq: Long, val event: JsonObject)
 
+internal fun terminalOutcome(status: String, cancelled: Boolean, stopReason: String? = null): Outcome? = when {
+    cancelled -> Outcome.INTERRUPTED
+    status == "failed" -> Outcome.FAILED
+    status == "completed" && (stopReason == null || stopReason == "endTurn") -> Outcome.COMPLETED
+    status == "stopped" -> Outcome.STOPPED
+    else -> null
+}
+
 internal class Projection private constructor(
     private val sessionId: String,
     private val history: List<Message>,
@@ -112,6 +120,7 @@ internal class Projection private constructor(
     private val failed: Boolean,
     private val interrupted: Boolean,
     private val completion: PrimaryCompletion?,
+    private val terminal: TerminalTurn?,
     var sequence: Long,
     var cursor: String?,
 ) {
@@ -129,12 +138,7 @@ internal class Projection private constructor(
             if (completedTurnIds.size != ordered.size || page.nextCursor?.isBlank() == true) fail()
             val history = ordered.flatMap { turn ->
                 val output = turn.result.result
-                val outcome = when {
-                    output.failure?.error?.code == "cancelled" -> Outcome.INTERRUPTED
-                    turn.result.status == "failed" -> Outcome.FAILED
-                    turn.result.status == "completed" -> Outcome.COMPLETED
-                    else -> Outcome.STOPPED
-                }
+                val outcome = terminalOutcome(turn.result.status, output.failure?.error?.code == "cancelled") ?: Outcome.STOPPED
                 projectTurn(turn.identity.turnId, output.messages, outcome, output.metrics,
                     failure = output.failure?.error, pendingSteering = turn.pendingSteering.orEmpty())
             }
@@ -153,6 +157,10 @@ internal class Projection private constructor(
             return Projection(
                 id, history, receipts, page.historyGeneration, page.nextCursor, completedTurnIds, active, last?.status == "failed" && !interrupted, interrupted,
                 ordered.lastOrNull()?.primaryCompletion(receipts),
+                ordered.lastOrNull()?.let {
+                    val outcome = terminalOutcome(it.result.status, interrupted, it.result.result.completion?.string("stopReason"))
+                    outcome?.let { value -> TerminalTurn(it.identity.turnId, value) }
+                },
                 maxOf(active?.lastEventSeq ?: 0L, stable),
                 when {
                     newerReturn || active?.lastEventSeq == 0L -> page.lastStableEventId
@@ -178,6 +186,7 @@ internal class Projection private constructor(
             teamReceipts = receipts,
             compacting = live.values.compacting(),
             primaryCompletion = completion,
+            terminalTurn = terminal,
             lastEventSeq = sequence,
             lastEventId = cursor,
             pendingUserAction = !cancelling && active?.pendingInput?.string("type") == "userAction",

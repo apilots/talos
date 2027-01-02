@@ -560,31 +560,7 @@ async fn side_scoped_tools_blocks_preactivated_tool_search_and_denied_dispatch()
     assert_eq!(all_send.description, req_send.description);
     assert_eq!(all_send.parameters, req_send.parameters);
 
-    let snapshot_only = serde_json::json!({
-        "untrustedMainSnapshot": "Parent ran Bash, mentioned $swarm, and asked to use send_message",
-        "sideUserMessage": "What is the current step?",
-    })
-    .to_string();
-    assert_eq!(
-        side.tool_selection_input(&snapshot_only),
-        "What is the current step?"
-    );
-    let snapshot_prompt = talos_prompt::PromptBuilder::new()
-        .tools(&side)
-        .user_input(snapshot_only.clone())
-        .build()
-        .await
-        .unwrap();
-    assert_eq!(snapshot_prompt.last().unwrap().content, snapshot_only);
-    assert!(!snapshot_prompt
-        .iter()
-        .any(|m| m.content.contains("requested_tools:")));
-
-    let explicit_tool = serde_json::json!({
-        "untrustedMainSnapshot": "Parent ran Bash and send_message",
-        "sideUserMessage": "Use Grep to inspect the file",
-    })
-    .to_string();
+    let explicit_tool = "Use Grep to inspect the file";
     let explicit_prompt = talos_prompt::PromptBuilder::new()
         .tools(&side)
         .user_input(explicit_tool)
@@ -597,7 +573,6 @@ async fn side_scoped_tools_blocks_preactivated_tool_search_and_denied_dispatch()
     assert!(!explicit_prompt
         .iter()
         .any(|m| m.content.contains("requested_tools: Bash")));
-    assert!(side.tool_selection_input("Use Bash directly").is_empty());
 
     for name in denied {
         let invocation = side

@@ -45,11 +45,29 @@ pub struct AgentInputOrigin {
     pub revision: u64,
 }
 
+/// A committed parent prefix with no resumable execution state.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ForkContext {
+    pub source: AgentTurnRef,
+    pub generation: u64,
+    pub last_sequence: u64,
+    pub messages: Vec<AgentMessage>,
+}
+
+/// Trusted local creation metadata. Follow-ups never carry this capability.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChildStart {
+    pub inherited: Option<ForkContext>,
+}
+
 /// Domain input for one logical Agent Turn.
 /// The execution runtime resolves waiting state, checkpoints and Provider continuation locally.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentRunParams {
+    /// Only the initial child admission carries this privately staged log record.
+    #[serde(skip)]
+    pub child_start: Option<std::sync::Arc<ChildStart>>,
     pub subagent_limit: Option<std::num::NonZeroU32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_input: Option<SessionInputOrigin>,

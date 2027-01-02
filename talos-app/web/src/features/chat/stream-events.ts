@@ -328,8 +328,8 @@ export function applyStreamEvent(
       state.setSessionStatus(sessionId, error ? "error" : undefined);
       state.setStreamError(sessionId, error);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle", activeTurnId: undefined,
-        lastOutcome: kind === "reply" && (text?.trim() || fileIds?.length) ? { status: "completed", occurredAt }
-          : kind === "failed" && error?.code !== "cancelled" ? { status: "failed", occurredAt } : undefined,
+        lastOutcome: kind === "reply" && (text?.trim() || fileIds?.length) ? { status: "completed", occurredAt, turnId: identity.turnId, eventSeq: envelope.eventSeq }
+          : kind === "failed" ? { status: error?.code === "cancelled" ? "stopped" : "failed", occurredAt, turnId: identity.turnId, eventSeq: envelope.eventSeq } : undefined,
         lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
       clearEventAccumulator(sessionId);
       return { ...completed, automationInput: stream?.automationInput ?? null };
@@ -347,6 +347,12 @@ export function applyStreamEvent(
   }
   const event = payload.data;
   const sameTurn = stream?.activeTurnId === event.identity.turnId;
+  // A terminal event for older Work must not settle a newer live Turn.
+  if (stream?.isStreaming && stream.activeTurnId && !sameTurn &&
+    (event.payload.type === "turnCompleted" || event.payload.type === "turnFailed")) {
+    state.setStreamMeta(sessionId, { lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
+    return;
+  }
   if (!sameTurn) {
     if (stream?.activeTurnId) {
       state.resetLiveResponse(sessionId);
@@ -488,7 +494,7 @@ export function applyStreamEvent(
       state.setTimelineLive(sessionId, false, event.identity.turnId);
       state.setSessionStatus(sessionId, undefined);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle",
-        lastOutcome: event.payload.data.stopReason === "endTurn" ? { status: "completed", occurredAt: event.occurredAt } : undefined,
+        lastOutcome: event.payload.data.stopReason === "endTurn" ? { status: "completed", occurredAt: event.occurredAt, turnId: event.identity.turnId, eventSeq: envelope.eventSeq } : undefined,
       });
       clearEventAccumulator(sessionId);
       return completed;
@@ -500,7 +506,7 @@ export function applyStreamEvent(
       state.setStreamError(sessionId, event.payload.data.error);
       state.setStreamMeta(sessionId, {
         isStreaming: false, connectionState: "idle",
-        lastOutcome: event.payload.data.error.code === "cancelled" ? undefined : { status: "failed", occurredAt: event.occurredAt },
+        lastOutcome: { status: event.payload.data.error.code === "cancelled" ? "stopped" : "failed", occurredAt: event.occurredAt, turnId: event.identity.turnId, eventSeq: envelope.eventSeq },
       });
       clearEventAccumulator(sessionId);
       return completed;

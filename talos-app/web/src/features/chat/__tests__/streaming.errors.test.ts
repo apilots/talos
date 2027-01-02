@@ -25,11 +25,23 @@ it.each([
   const live = useAppStore.getState().streams["sess-1"];
   const restored = buildBlocksFromHistorySnapshot({ ...history, data: [failed] }).blocks;
   expect(live.error).toEqual(error);
-  expect(live.lastOutcome?.status).toBe(code === AppProtocol.ErrorCode.Cancelled ? undefined : "failed");
+  expect(live.lastOutcome?.status).toBe(code === AppProtocol.ErrorCode.Cancelled ? "stopped" : "failed");
   expect(restored.filter((block) => block.kind === "timeline").map((block) => block.error)).toEqual([error]);
   for (const blocks of [live.blocks, restored]) {
     const timeline = blocks.find((block) => block.kind === "timeline");
     expect(timeline?.completedTurnId).toBeUndefined();
     if (partial) expect(timeline?.items[0]).toMatchObject({ text: "Stopped here" });
   }
+});
+
+it("does not settle a newer live Turn when an older terminal event arrives", () => {
+  const store = useAppStore.getState();
+  store.setStreamMeta("sess-1", { isStreaming: true, activeTurnId: "new-turn" });
+  const record = turnCompleted(2);
+  record.event.data.identity.turnId = "old-turn";
+  expect(applyStreamEvent("sess-1", record)).toBeUndefined();
+  expect(useAppStore.getState().streams["sess-1"]).toMatchObject({
+    isStreaming: true, activeTurnId: "new-turn", lastEventSeq: 2,
+  });
+  expect(useAppStore.getState().streams["sess-1"].lastOutcome).toBeUndefined();
 });

@@ -360,8 +360,52 @@ async fn spawn_forwards_only_an_explicit_model_selection() {
     assert!(inherited.model_selection.is_none());
 }
 
+#[tokio::test]
+async fn spawn_forwards_history_selection_independently_of_model() {
+    let control = Arc::new(RecordingControl::default());
+    for selection in [None, Some("none"), Some("all")] {
+        let mut input = json!({"taskName":"review","prompt":"Review"});
+        if let Some(selection) = selection {
+            input["forkTurns"] = json!(selection);
+        }
+        execute("spawn_agent", input, control.clone())
+            .await
+            .unwrap();
+    }
+    let calls = control.calls.lock().unwrap();
+    let [Call::Spawn(omitted), Call::Spawn(none), Call::Spawn(all)] = calls.as_slice() else {
+        panic!("expected three spawn calls")
+    };
+    assert_eq!(omitted.fork_turns, talos_types::ForkTurns::None);
+    assert_eq!(none.fork_turns, talos_types::ForkTurns::None);
+    assert_eq!(all.fork_turns, talos_types::ForkTurns::All);
+    assert!(all.model_selection.is_none());
+}
+
+#[tokio::test]
+async fn spawn_uses_the_runtime_call_identity() {
+    let control = Arc::new(RecordingControl::default());
+    let tool = subagent_tools()
+        .into_iter()
+        .find(|tool| tool.name() == "spawn_agent")
+        .unwrap();
+    let mut context = ToolContext::new("parent-1", "user-1")
+        .with_turn_id("parent-turn")
+        .with_provider_kind(AgentProviderKind::Kernel)
+        .with_agent_control(control.clone());
+    context.bind_current_call_id("runtime-call");
+    tool.execute_payload(json!({"taskName":"review","prompt":"Review"}), context)
+        .await
+        .unwrap();
+    let calls = control.calls.lock().unwrap();
+    let [Call::Spawn(request)] = calls.as_slice() else {
+        panic!("expected one spawn call")
+    };
+    assert_eq!(request.call_id.as_deref(), Some("runtime-call"));
+}
+
 #[test]
-fn spawn_agent_schema_has_optional_model_selection() {
+fn spawn_agent_schema_has_optional_model_and_history_selection() {
     let schema = subagent_tools()
         .into_iter()
         .find(|tool| tool.name() == "spawn_agent")
@@ -373,6 +417,7 @@ fn spawn_agent_schema_has_optional_model_selection() {
     assert_eq!(
         properties.keys().cloned().collect::<Vec<_>>(),
         [
+            "forkTurns".to_string(),
             "modelSelection".to_string(),
             "prompt".to_string(),
             "taskName".to_string()
@@ -380,6 +425,10 @@ fn spawn_agent_schema_has_optional_model_selection() {
     );
     assert_eq!(schema["required"], json!(["prompt", "taskName"]));
     assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(
+        schema["definitions"]["ForkTurns"]["enum"],
+        json!(["none", "all"])
+    );
 }
 
 #[test]

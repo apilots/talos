@@ -41,6 +41,7 @@ class WorkspaceScreenTest {
     private fun draftVault(allowWrite: Boolean = false) = object : love.talos.storage.Vault {
         override suspend fun credential() = error("unused")
         override suspend fun save(credential: Credential) = error("unused")
+        override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) = error("unused")
         override suspend fun clear() = error("unused")
         override suspend fun read(user: String, computer: String, session: String?) = love.talos.storage.Draft()
         override suspend fun write(user: String, computer: String, session: String?, draft: love.talos.storage.Draft) {

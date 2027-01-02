@@ -26,6 +26,7 @@ interface Vault {
     suspend fun save(credential: Credential)
     suspend fun read(user: String, computer: String, session: String?): Draft
     suspend fun write(user: String, computer: String, session: String?, draft: Draft)
+    suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String)
     suspend fun clear()
 }
 
@@ -60,6 +61,12 @@ internal class SealedValues(context: Context, name: String, private val alias: S
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
         cipher.updateAAD(name.toByteArray())
         return JSONObject(String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8))
+    }
+
+    fun removeMatching(matches: (String) -> Boolean) {
+        val edit = prefs.edit()
+        prefs.all.keys.filter(matches).forEach { edit.remove(it) }
+        check(edit.commit())
     }
 
     fun clear() {
@@ -110,6 +117,16 @@ class DeviceVault(context: Context) : Vault {
                 .put("route", draft.route?.name).put("activeTurn", draft.activeTurn)
                 .put("options", encodeProviderOptions(draft.options)).put("git", draft.gitPlacement?.let(::encodeGit))
         values.put(route(user, computer, session), data)
+    }
+
+    override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) = withContext(io) {
+        val root = route(user, computer, rootKey)
+        values.removeMatching { key ->
+            if (!key.startsWith("[")) return@removeMatching false
+            val path = JSONArray(key)
+            key == root || (path.optString(0) == user && path.optString(1) == computer &&
+                path.optString(2).startsWith(sidePrefix))
+        }
     }
 
     override suspend fun clear() = withContext(io) { values.clear() }

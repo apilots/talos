@@ -163,8 +163,7 @@ impl crate::TalosService {
     ) -> crate::ServiceResult<talos_agent_api::WithdrawTurnInputResponse> {
         validate_client_request_id(Some(&request.client_request_id))?;
         let session = self
-            .access
-            .load_session(actor, &request.identity.session_id)
+            .load_input_session(actor, &request.identity.session_id)
             .await?;
         let scope = self
             .sessions

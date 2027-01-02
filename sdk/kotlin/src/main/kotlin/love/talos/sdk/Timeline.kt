@@ -129,7 +129,7 @@ internal class Timeline(private val http: Transport, private val sessionId: Stri
             var reload = false
             val after = if (cursorExpired) null else state.cursor
             val termination = readStream(
-                after,
+                after, closeWhenIdle = false.takeIf { keepListening },
                 expired = { cursorExpired = true; reload = true },
                 invalidate = { reload = true },
             ) { record ->

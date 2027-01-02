@@ -5,8 +5,11 @@ use talos_types::{AgentTurnRef, QueuedMessageSource, TurnCommandStatus};
 use uuid::Uuid;
 
 pub enum LocalInputSource<'a> {
-    Delegated,
-    Side(AgentCommandIdentity, Option<String>),
+    Delegated(
+        Option<agent_protocol::ChildStart>,
+        Option<AgentCommandIdentity>,
+    ),
+    Side(AgentCommandIdentity, Option<agent_protocol::ForkContext>),
     Queue(Option<&'a str>),
     Worktree(&'a str),
     Session(&'a agent_protocol::SessionInputOrigin),
@@ -161,9 +164,10 @@ impl Execution {
         let mut timestamp = chrono::Utc::now().timestamp();
         let mut session_input = None;
         let mut agent_origin = None;
-        let mut initial_progress = None;
+        let mut child_start = None;
         let (message_id, command) = match source {
-            LocalInputSource::Delegated => {
+            LocalInputSource::Delegated(seed, command) => {
+                child_start = seed.map(Arc::new);
                 if before_commit.is_none()
                     || !matches!(
                         binding.context().tree_identity,
@@ -172,11 +176,19 @@ impl Execution {
                 {
                     return Err(TalosError::authorization_denied());
                 }
-                (request_id, turn_id) = fresh_ids();
-                (format!("msg_{}", Uuid::new_v4().simple()), None)
+                let (fresh_request_id, fresh_turn_id) = fresh_ids();
+                request_id = command
+                    .as_ref()
+                    .map_or(fresh_request_id, |command| command.request_id.clone());
+                turn_id = fresh_turn_id;
+                (format!("msg_{}", Uuid::new_v4().simple()), command)
             }
-            LocalInputSource::Side(command, progress) => {
-                initial_progress = progress;
+            LocalInputSource::Side(command, seed) => {
+                child_start = seed.map(|seed| {
+                    Arc::new(agent_protocol::ChildStart {
+                        inherited: Some(seed),
+                    })
+                });
                 if binding.context().tree_identity.side().is_none() {
                     return Err(TalosError::authorization_denied());
                 }
@@ -248,6 +260,7 @@ impl Execution {
             .start_bound(
                 binding,
                 AgentRunParams {
+                    child_start,
                     session_input,
                     agent_origin,
                     context,
@@ -259,7 +272,6 @@ impl Execution {
                 },
                 Arc::new(move |session| binder(session, &target)),
                 before_commit,
-                initial_progress,
             )
             .await?;
         drop(completion);

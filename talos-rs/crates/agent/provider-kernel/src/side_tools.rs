@@ -26,12 +26,6 @@ const SIDE_DENIED_TOOLS: &[&str] = &[
     "session",
 ];
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SideInputEnvelope {
-    side_user_message: String,
-}
-
 static SIDE_TOOL_POLICY: LazyLock<ToolPolicy> =
     LazyLock::new(|| ToolPolicy::deny_list(SIDE_DENIED_TOOLS.to_vec()));
 
@@ -79,12 +73,6 @@ impl ToolPromptProvider for SideScopedTools {
             catalog.active.retain(|entry| entry.name != "ToolSearch");
         }
         catalog
-    }
-
-    fn tool_selection_input(&self, input: &str) -> String {
-        serde_json::from_str::<SideInputEnvelope>(input)
-            .map(|envelope| envelope.side_user_message)
-            .unwrap_or_default()
     }
 }
 

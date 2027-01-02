@@ -17,6 +17,14 @@ class CommandsTest {
         assertEquals("goal", CommandsTrigger.active(atEnd(" /goal"))?.query)
     }
 
+    @Test fun sideRequiresTheLeadingTokenAndPreservesMultilineInput() {
+        assertEquals("", sideQuestion("/SIDE"))
+        assertEquals("How far?\nNext?", sideQuestion("/Side  How far?\nNext? "))
+        for (text in listOf("/si", "/sideways", "/side.a", "text /side", " /side", "/other")) {
+            assertNull(sideQuestion(text))
+        }
+    }
+
     @Test fun replacementPreservesTheSuffixAndUsesUtf16Offsets() {
         val text = "🧪，\$re!"
         val trigger = checkNotNull(CommandsTrigger.active(TextFieldValue(text, TextRange(text.lastIndex))))

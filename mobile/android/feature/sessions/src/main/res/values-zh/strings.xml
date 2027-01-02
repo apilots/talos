@@ -23,4 +23,9 @@
     <string name="chat_recipient">发消息给 %1$s</string>
     <string name="chat_stop_task">停止这项任务？</string>
     <string name="chat_cancel">取消</string>
+    <string name="main_status_waiting">主会话等待回复</string>
+    <string name="main_status_approval">主会话等待审批</string>
+    <string name="main_status_completed">主会话已完成</string>
+    <string name="main_status_failed">主会话执行失败</string>
+    <string name="main_status_stopped">主会话已停止</string>
 </resources>
