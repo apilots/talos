@@ -1683,12 +1683,24 @@ public actor ComputerConnectionManager {
     ) async throws -> RouteSessionChallengeResponse {
         let budgetMs = coldProbeBudgetMs
         let clockRef = clock
+        let observer = AlternateResponseObserver()
         return try await withThrowingTaskGroup(of: RouteSessionChallengeResponse.self) { group in
             group.addTask {
-                try await self.runChallenge(descriptor: descriptor, verifier: verifier, startGen: startGen)
+                try await self.runChallenge(
+                    descriptor: descriptor, verifier: verifier, startGen: startGen, observer: observer
+                )
             }
             group.addTask {
                 try await clockRef.sleep(milliseconds: budgetMs)
+                try Task.checkCancellation()
+                if let observed = observer.snapshot() {
+                    if !(200..<300).contains(observed.status) {
+                        throw URLSessionAlternateTransport.classifyHTTPErrorBody(
+                            observed.body, status: observed.status, routeKind: .direct
+                        )
+                    }
+                    throw RouteError(.ambiguousPlatformError, routeKind: .direct)
+                }
                 throw RouteError(.reachabilityTimeout, routeKind: .direct)
             }
             guard let first = try await group.next() else {
@@ -1700,7 +1712,10 @@ public actor ComputerConnectionManager {
     }
 
     private func runChallenge(
-        descriptor: RouteEndpointDescriptor, verifier: any RoutePlatformProvider, startGen: UInt64
+        descriptor: RouteEndpointDescriptor,
+        verifier: any RoutePlatformProvider,
+        startGen: UInt64,
+        observer: AlternateResponseObserver? = nil
     ) async throws -> RouteSessionChallengeResponse {
         guard let origin = descriptor.origin, let hostKeyRef = descriptor.hostKeyRef else {
             throw RouteError(.malformedDiscovery, routeKind: descriptor.kind)
@@ -1721,10 +1736,19 @@ public actor ComputerConnectionManager {
         )
         let body = try JSONEncoder().encode(request)
         // Credential-free challenge: zero Cloud Bearer, zero cookies, zero grants.
-        let (raw, status) = try await alternateTransport.send(
-            origin: origin, routeKind: descriptor.kind, method: "POST",
-            path: "/v1/route-sessions/challenge", query: [], headers: [:], body: body
-        )
+        let (raw, status): (Data, Int)
+        if let urlTransport = alternateTransport as? URLSessionAlternateTransport {
+            (raw, status) = try await urlTransport.send(
+                origin: origin, routeKind: descriptor.kind, method: "POST",
+                path: "/v1/route-sessions/challenge", query: [], headers: [:], body: body,
+                observer: observer
+            )
+        } else {
+            (raw, status) = try await alternateTransport.send(
+                origin: origin, routeKind: descriptor.kind, method: "POST",
+                path: "/v1/route-sessions/challenge", query: [], headers: [:], body: body
+            )
+        }
         guard (200..<300).contains(status) else {
             throw URLSessionAlternateTransport.classifyHTTPErrorBody(raw, status: status, routeKind: descriptor.kind)
         }

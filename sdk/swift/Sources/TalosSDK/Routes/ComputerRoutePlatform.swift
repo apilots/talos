@@ -123,6 +123,31 @@ public extension AlternateOriginTransport {
     }
 }
 
+final class AlternateResponseObserver: @unchecked Sendable {
+    private let lock = NSLock()
+    private var status: Int?
+    private var errorBody = Data()
+
+    func recordStatus(_ code: Int) {
+        lock.withLock { status = code }
+    }
+
+    func appendErrorByte(_ byte: UInt8) {
+        lock.withLock {
+            if errorBody.count < 65_536 {
+                errorBody.append(byte)
+            }
+        }
+    }
+
+    func snapshot() -> (status: Int, body: Data)? {
+        lock.withLock {
+            guard let status else { return nil }
+            return (status, errorBody)
+        }
+    }
+}
+
 /// Default `URLSession`-backed transport for alternate origins. Rejects redirects,
 /// cookies, and credential storage, and maps TLS/redirect/reachability errors strictly.
 public final class URLSessionAlternateTransport: AlternateOriginTransport, @unchecked Sendable {
@@ -157,23 +182,83 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
         headers: [String: String],
         body: Data?
     ) async throws -> (Data, Int) {
+        try await send(
+            origin: origin, routeKind: routeKind, method: method, path: path,
+            query: query, headers: headers, body: body, observer: nil
+        )
+    }
+
+    func send(
+        origin: String,
+        routeKind: RouteKind,
+        method: String,
+        path: String,
+        query: [URLQueryItem],
+        headers: [String: String],
+        body: Data?,
+        observer: AlternateResponseObserver?
+    ) async throws -> (Data, Int) {
         let request = try Self.makeRequest(
             origin: origin, routeKind: routeKind, method: method, path: path,
             query: query, headers: headers, body: body
         )
+        var receivedStatus: Int?
+        var receivedBody = Data()
         do {
-            let (data, response) = try await session.data(for: request)
+            // Only Direct probes need to observe headers before the probe timer fires.
+            if observer == nil {
+                let (data, response) = try await session.data(for: request)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else {
+                    throw RouteError(.ambiguousPlatformError, routeKind: routeKind)
+                }
+                guard !(300..<400).contains(http.statusCode) else {
+                    throw RouteError(.redirectRejected, routeKind: routeKind)
+                }
+                return (data, http.statusCode)
+            }
+            let (bytes, response) = try await session.bytes(for: request)
+            defer { bytes.task.cancel() }
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else {
                 throw RouteError(.ambiguousPlatformError, routeKind: routeKind)
             }
-            if (300..<400).contains(http.statusCode) {
+            let status = http.statusCode
+            receivedStatus = status
+            observer?.recordStatus(status)
+            if (300..<400).contains(status) {
                 throw RouteError(.redirectRejected, routeKind: routeKind)
             }
-            return (data, http.statusCode)
+            let isSuccess = (200..<300).contains(status)
+            if isSuccess, http.expectedContentLength > 0, http.expectedContentLength <= 65_536 {
+                receivedBody.reserveCapacity(Int(http.expectedContentLength))
+            }
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                if isSuccess {
+                    guard receivedBody.count < 65_536 else { throw RouteError(.hostProofInvalid, routeKind: routeKind) }
+                    receivedBody.append(byte)
+                } else if receivedBody.count < 65_536 {
+                    receivedBody.append(byte)
+                    observer?.appendErrorByte(byte)
+                } else {
+                    break
+                }
+            }
+            try Task.checkCancellation()
+            return (receivedBody, status)
         } catch let routeError as RouteError {
             throw routeError
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            if let status = receivedStatus {
+                if !(200..<300).contains(status) {
+                    throw Self.classifyHTTPErrorBody(receivedBody, status: status, routeKind: routeKind)
+                }
+                throw RouteError(.ambiguousPlatformError, routeKind: routeKind)
+            }
             throw Self.classifyTransportError(error, routeKind: routeKind)
         }
     }
@@ -205,9 +290,16 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
                     }
                     guard (200..<300).contains(http.statusCode) else {
                         var errorBody = Data()
-                        for try await byte in bytes {
-                            guard errorBody.count < 65_536 else { break }
-                            errorBody.append(byte)
+                        do {
+                            for try await byte in bytes {
+                                try Task.checkCancellation()
+                                guard errorBody.count < 65_536 else { break }
+                                errorBody.append(byte)
+                            }
+                        } catch {
+                            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                                throw CancellationError()
+                            }
                         }
                         throw Self.classifyHTTPErrorBody(errorBody, status: http.statusCode, routeKind: routeKind)
                     }
