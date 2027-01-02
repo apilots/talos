@@ -3,6 +3,10 @@
 use super::*;
 
 impl AcpSession {
+    pub(crate) fn work(&self) -> crate::connection::SessionWork {
+        self.work.read().unwrap().clone()
+    }
+
     pub(super) fn prewarm_enabled(&self) -> bool {
         if !self.provider.supports_prewarm {
             return false;

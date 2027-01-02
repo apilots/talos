@@ -123,10 +123,6 @@ impl AcpSession {
         }
     }
 
-    pub(super) fn work(&self) -> crate::connection::SessionWork {
-        self.work.read().unwrap().clone()
-    }
-
     fn is_primary(&self) -> bool {
         crate::is_primary_session(&self.context)
     }
@@ -373,7 +369,13 @@ impl AcpSession {
             .as_deref()
             .map(prompt::instructions_fingerprint);
         let native = connection
-            .resume(&binding.session_id, &binding.cwd, self.work(), instructions)
+            .resume(
+                &binding.session_id,
+                &binding.cwd,
+                // Preserve the work registry inherited from an adopted prewarmed session.
+                self.work(),
+                instructions,
+            )
             .await?;
         self.validate_resumed_mode(binding, &native).await?;
         Ok(LiveSession::new(
