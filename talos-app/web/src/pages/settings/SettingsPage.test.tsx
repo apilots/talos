@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,13 +14,16 @@ vi.mock("@/features/contributors", () => ({
   ContributorsEmbedView: () => <div>Contributors content</div>,
 }));
 
+vi.mock("@/features/settings/components/SettingsComposerSection", () => ({
+  SettingsComposerSection: () => <div>Composer content</div>,
+}));
+
 vi.mock("@/features/settings", async () => {
   const actual = await vi.importActual<typeof import("@/features/settings")>("@/features/settings");
   return {
     ...actual,
     SettingsPersonalizationSection: () => <div>Personalization content</div>,
     SettingsAppearanceSection: () => <div>Appearance content</div>,
-    SettingsGeneralSection: () => <div>General content</div>,
     SettingsMcpServersSection: () => <div>MCP servers content</div>,
     SettingsModelsSection: () => <div>Models content</div>,
     SettingsProfileSection: () => <div>Profile content</div>,
@@ -77,6 +80,8 @@ function renderSettings(
 describe("SettingsPage", () => {
   afterEach(() => {
     cleanup();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it.each(["models", "agent-providers", "web-search"])("offers retry in place for a failed %s ownership check", (section) => {
@@ -172,7 +177,7 @@ describe("SettingsPage", () => {
 
     expect(screen.getByRole("link", { name: "Model Provider" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Agent Provider" })).toBeTruthy();
-    expect(screen.getByText("General content")).toBeTruthy();
+    expect(screen.getByText("Composer content")).toBeTruthy();
   });
 
   it("redirects the removed account page to the settings profile", () => {
@@ -180,6 +185,43 @@ describe("SettingsPage", () => {
 
     expect(screen.getByText("Profile content")).toBeTruthy();
     expect(screen.queryByText("Account content")).toBeNull();
+  });
+
+  it("opens desktop updates from About without requiring Computer management", async () => {
+    vi.stubEnv("VITE_TALOS_DESKTOP", "1");
+    const settings = vi.fn().mockResolvedValue({ channel: "stable", current: "0.1.24" });
+    vi.stubGlobal("talos", { updates: { settings } });
+    renderSettings("/settings/general", "authenticated", "user", false);
+
+    const about = screen.getByRole("region", { name: "About" });
+    const updates = within(about).getByRole("link", { name: "Updates" });
+    expect(updates.getAttribute("href")).toBe("/settings/updates");
+    expect(settings).not.toHaveBeenCalled();
+    fireEvent.click(updates);
+
+    expect(await screen.findByText("Current version: 0.1.24")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Updates", current: "page" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Check for updates" })).toBeTruthy();
+  });
+
+  it("hides updates on the web and redirects direct visits to the profile", () => {
+    vi.stubEnv("VITE_TALOS_DESKTOP", "0");
+    const settings = vi.fn();
+    vi.stubGlobal("talos", { updates: { settings } });
+    renderSettings("/settings/updates");
+
+    expect(screen.queryByRole("link", { name: "Updates" })).toBeNull();
+    expect(screen.getByText("Profile content")).toBeTruthy();
+    expect(settings).not.toHaveBeenCalled();
+  });
+
+  it("explains why updates are unavailable in unpackaged desktop builds", async () => {
+    vi.stubEnv("VITE_TALOS_DESKTOP", "1");
+    vi.stubGlobal("talos", { updates: { settings: vi.fn().mockResolvedValue(null) } });
+    renderSettings("/settings/updates");
+
+    expect(await screen.findByText(/only available in packaged builds/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   });
 
   it("renders the standalone contributors section in settings", () => {
