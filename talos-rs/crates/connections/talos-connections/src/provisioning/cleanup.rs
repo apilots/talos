@@ -450,19 +450,72 @@ impl ConnectorManager {
                 report.rate_limit_paused = true;
                 return Ok(());
             }
+            let check_now = self.clock.now_secs();
+            let Some(fresh_job) = self.store.get_cleanup_job(&job.job_id).await? else {
+                return Ok(());
+            };
+            if fresh_job.state != CleanupJobState::DeletingProvider
+                || fresh_job.next_retry_at > check_now
+            {
+                return Ok(());
+            }
+            job = fresh_job;
+
             if let Some(binding) = self.store.get_route_binding(&job.node_id).await? {
                 if binding.revision == job.revision {
+                    if binding.owner_user_id != job.owner_user_id
+                        || binding.allocation_id != job.allocation_id
+                    {
+                        self.store
+                            .cancel_cleanup_job(
+                                &job.job_id,
+                                "stale owner or allocation mismatch before deletion",
+                                check_now,
+                            )
+                            .await?;
+                        report.cancelled += 1;
+                        return Ok(());
+                    }
                     if matches!(
                         binding.state,
-                        RouteBindingState::Starting | RouteBindingState::Ready
-                    ) && job.reason != CleanupReason::AbandonedCreate
-                    {
+                        RouteBindingState::Provisioning
+                            | RouteBindingState::Starting
+                            | RouteBindingState::Ready
+                    ) {
+                        self.store
+                            .cancel_cleanup_job(
+                                &job.job_id,
+                                "same-revision binding is active; deletion fenced",
+                                check_now,
+                            )
+                            .await?;
+                        report.cancelled += 1;
                         return Ok(());
                     }
                     if binding.state == RouteBindingState::Retired
                         && job.reason != CleanupReason::AbandonedCreate
                     {
                         return Ok(());
+                    }
+                    if let (Some(j_tid), Some(b_tid)) =
+                        (job.tunnel_id.as_deref(), binding.tunnel_id.as_deref())
+                    {
+                        if j_tid != b_tid {
+                            self.store
+                                .update_cleanup_job_progress(
+                                    &job.job_id,
+                                    job.tunnel_id.as_deref(),
+                                    &job.dns_record_ids,
+                                    CleanupJobState::Stuck,
+                                    job.attempts.saturating_add(1),
+                                    i64::MAX,
+                                    Some("tunnel_id mismatch between cleanup job and binding"),
+                                    check_now,
+                                )
+                                .await?;
+                            report.stuck += 1;
+                            return Ok(());
+                        }
                     }
                     if job.tunnel_id.is_none() && binding.tunnel_id.is_some() {
                         job.tunnel_id = binding.tunnel_id;
@@ -495,10 +548,7 @@ impl ConnectorManager {
                     .remove(&job.node_id, job.revision);
                 report.completed += 1;
                 if reopen_requested
-                    && !matches!(
-                        job.reason,
-                        CleanupReason::Unlinked | CleanupReason::AbandonedCreate
-                    )
+                    && job.reason != CleanupReason::Unlinked
                     && self.live_demand_count(&job.node_id) > 0
                 {
                     let allocation_id = format!("alloc-{}", Uuid::new_v4().simple());

@@ -85,13 +85,15 @@ impl ConnectionsStore {
         }
     }
 
-    /// Record provider resource metadata for an abandoned in-flight create: inserts a new
-    /// `abandoned_create` cleanup job, or updates an existing active cleanup job for the same
-    /// `(node_id, revision)` with the newly discovered `tunnel_id` and merged `dns_record_ids`.
+    /// Record provider resource metadata for an abandoned in-flight create: atomically fences
+    /// a matching `provisioning` binding to `draining` and inserts a new `abandoned_create`
+    /// cleanup job, or merges metadata into an existing active cleanup job for the exact
+    /// `(node_id, owner_user_id, revision, allocation_id)` while preserving retry deadlines and
+    /// terminal `stuck` state.
     pub async fn upsert_abandoned_create_cleanup_job(
         &self,
         job: &StoredCleanupJob,
-    ) -> TalosResult<()> {
+    ) -> TalosResult<bool> {
         let mut conn = self.begin_route_mutation().await?;
         let value = upsert_abandoned_create_tx(&mut conn, job).await?;
         conn.commit()
@@ -114,6 +116,36 @@ impl ConnectionsStore {
             .await
             .map_err(storage_error("commit unlink fence transaction"))?;
         Ok(value)
+    }
+
+    pub async fn get_cleanup_job(&self, job_id: &str) -> TalosResult<Option<StoredCleanupJob>> {
+        let row = sqlx::query(&format!(
+            "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs WHERE job_id = ?"
+        ))
+        .bind(job_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(storage_error("read cleanup job by id"))?;
+        row.as_ref().map(row_to_cleanup_job).transpose()
+    }
+
+    pub async fn cancel_cleanup_job(
+        &self,
+        job_id: &str,
+        note: &str,
+        now: i64,
+    ) -> TalosResult<bool> {
+        let result = sqlx::query(
+            "UPDATE computer_route_cleanup_jobs SET state = 'cancelled', last_error = ?, updated_at = ? \
+             WHERE job_id = ? AND state NOT IN ('completed', 'cancelled', 'stuck')",
+        )
+        .bind(note)
+        .bind(now)
+        .bind(job_id)
+        .execute(&self.pool)
+        .await
+        .map_err(storage_error("cancel cleanup job"))?;
+        Ok(result.rows_affected() > 0)
     }
 
     pub async fn get_active_cleanup_job(

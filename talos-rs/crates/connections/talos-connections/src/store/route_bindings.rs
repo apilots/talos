@@ -153,6 +153,11 @@ impl ConnectionsStore {
                 dns_records_json = ?, \
                 updated_at = ? \
              WHERE node_id = ? AND owner_user_id = ? AND revision = ? AND state = 'provisioning' \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM computer_route_cleanup_jobs \
+                   WHERE node_id = ? AND revision = ? \
+                     AND state NOT IN ('completed', 'cancelled') \
+               ) \
              RETURNING {ROUTE_BINDING_COLUMNS}"
         ))
         .bind(tunnel_id)
@@ -161,6 +166,8 @@ impl ConnectionsStore {
         .bind(now)
         .bind(node_id)
         .bind(owner_user_id)
+        .bind(revision as i64)
+        .bind(node_id)
         .bind(revision as i64)
         .fetch_all(&self.pool)
         .await
@@ -440,6 +447,17 @@ async fn reserve_route_binding_tx(
         .map(row_to_route_binding)
         .transpose()?;
 
+    let max_cleanup_rev: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(revision), 0) FROM computer_route_cleanup_jobs WHERE node_id = ?",
+    )
+    .bind(input.node_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(storage_error("read max cleanup revision in reservation"))?;
+    let min_next_rev = u64::try_from(max_cleanup_rev)
+        .unwrap_or(0)
+        .saturating_add(1);
+
     let next_revision = match existing {
         Some(binding) if binding.state != RouteBindingState::Retired => {
             if binding.owner_user_id != input.owner_user_id {
@@ -447,8 +465,8 @@ async fn reserve_route_binding_tx(
             }
             return Ok(ReserveBindingResult::Existing(binding));
         }
-        Some(retired) => retired.revision.saturating_add(1),
-        None => 1,
+        Some(retired) => retired.revision.saturating_add(1).max(min_next_rev),
+        None => min_next_rev,
     };
 
     let usage = count_occupied_slots_on(conn, input.owner_user_id).await?;

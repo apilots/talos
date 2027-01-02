@@ -72,7 +72,12 @@ impl ConnectorManager {
                         "activation lost authorization",
                         self.clock.now_secs(),
                     );
-                    self.store.upsert_abandoned_create_cleanup_job(&job).await?;
+                    if self.store.upsert_abandoned_create_cleanup_job(&job).await? {
+                        self.credentials
+                            .lock()
+                            .expect("credentials mutex")
+                            .remove(&binding.node_id, binding.revision);
+                    }
                 }
                 return Ok(ReconcileOutcome::NothingPending {
                     node_id: node_id.to_owned(),
@@ -124,7 +129,11 @@ impl ConnectorManager {
                         "activation cancelled during provisioning",
                         finish_now,
                     );
-                    self.store.upsert_abandoned_create_cleanup_job(&job).await?;
+                    let _ = self.store.upsert_abandoned_create_cleanup_job(&job).await?;
+                    self.credentials
+                        .lock()
+                        .expect("credentials mutex")
+                        .remove(&binding.node_id, binding.revision);
                     return Ok(ReconcileOutcome::StaleFenced {
                         node_id: binding.node_id,
                         revision: binding.revision,

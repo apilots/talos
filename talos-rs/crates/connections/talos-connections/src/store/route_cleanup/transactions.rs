@@ -36,21 +36,48 @@ pub(super) async fn complete_and_retire_tx(
         .first()
         .is_some_and(|(flag, reason)| *flag != 0 && reason != "unlinked");
 
-    sqlx::query(
-        "UPDATE computer_route_bindings SET \
-            state = 'retired', tunnel_id = NULL, hostname = NULL, dns_records_json = '[]', \
-            connector_incarnation = NULL, disconnected_since = NULL, pending_work_count = 0, \
-            active_work_count = 0, update_handoff_until = NULL, reopen_requested = 0, \
-            updated_at = ? \
-         WHERE node_id = ? AND owner_user_id = ? AND revision = ?",
-    )
-    .bind(now)
-    .bind(node_id)
-    .bind(owner_user_id)
-    .bind(revision as i64)
-    .execute(&mut *conn)
-    .await
-    .map_err(storage_error("retire route binding"))?;
+    if job_id.is_empty() {
+        sqlx::query(
+            "UPDATE computer_route_bindings SET \
+                state = 'retired', tunnel_id = NULL, hostname = NULL, dns_records_json = '[]', \
+                connector_incarnation = NULL, disconnected_since = NULL, pending_work_count = 0, \
+                active_work_count = 0, update_handoff_until = NULL, reopen_requested = 0, \
+                updated_at = ? \
+             WHERE node_id = ? AND owner_user_id = ? AND revision = ? \
+               AND state = 'provisioning' \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM computer_route_cleanup_jobs \
+                   WHERE node_id = ? AND revision = ? \
+                     AND state NOT IN ('completed', 'cancelled') \
+               )",
+        )
+        .bind(now)
+        .bind(node_id)
+        .bind(owner_user_id)
+        .bind(revision as i64)
+        .bind(node_id)
+        .bind(revision as i64)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("retire empty provisioning route binding"))?;
+    } else {
+        sqlx::query(
+            "UPDATE computer_route_bindings SET \
+                state = 'retired', tunnel_id = NULL, hostname = NULL, dns_records_json = '[]', \
+                connector_incarnation = NULL, disconnected_since = NULL, pending_work_count = 0, \
+                active_work_count = 0, update_handoff_until = NULL, reopen_requested = 0, \
+                updated_at = ? \
+             WHERE node_id = ? AND owner_user_id = ? AND revision = ? \
+               AND state = 'draining'",
+        )
+        .bind(now)
+        .bind(node_id)
+        .bind(owner_user_id)
+        .bind(revision as i64)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("retire route binding"))?;
+    }
 
     Ok(reopen_requested)
 }
@@ -474,7 +501,107 @@ pub(super) async fn cancel_job_on(
 pub(super) async fn upsert_abandoned_create_tx(
     conn: &mut SqliteConnection,
     job: &StoredCleanupJob,
-) -> TalosResult<()> {
+) -> TalosResult<bool> {
+    let mut merged_tunnel_id = job.tunnel_id.clone();
+    let mut merged_dns = job.dns_record_ids.clone();
+
+    let binding_row = sqlx::query(&format!(
+        "SELECT {ROUTE_BINDING_COLUMNS} FROM computer_route_bindings WHERE node_id = ?"
+    ))
+    .bind(&job.node_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read binding for abandoned create cleanup"))?;
+
+    if let Some(binding) = binding_row.as_ref().map(row_to_route_binding).transpose()? {
+        if binding.revision == job.revision {
+            if binding.owner_user_id != job.owner_user_id
+                || binding.allocation_id != job.allocation_id
+            {
+                return Ok(false);
+            }
+            match binding.state {
+                RouteBindingState::Starting | RouteBindingState::Ready => {
+                    return Ok(false);
+                }
+                RouteBindingState::Provisioning | RouteBindingState::Draining => {
+                    if let (Some(existing_tid), Some(new_tid)) =
+                        (binding.tunnel_id.as_deref(), merged_tunnel_id.as_deref())
+                    {
+                        if existing_tid != new_tid {
+                            return Ok(false);
+                        }
+                    }
+                    if merged_tunnel_id.is_none() {
+                        merged_tunnel_id = binding.tunnel_id.clone();
+                    }
+                    let mut binding_dns = binding.dns_record_ids.clone();
+                    for id in &merged_dns {
+                        if !binding_dns.contains(id) {
+                            binding_dns.push(id.clone());
+                        }
+                    }
+                    merged_dns = binding_dns.clone();
+                    let binding_dns_json =
+                        encode_json(&binding_dns, "fenced abandoned create DNS records")?;
+                    if binding.state == RouteBindingState::Provisioning {
+                        let fenced = sqlx::query(
+                            "UPDATE computer_route_bindings SET \
+                                state = 'draining', \
+                                tunnel_id = COALESCE(tunnel_id, ?), \
+                                dns_records_json = ?, \
+                                reopen_requested = 0, \
+                                updated_at = ? \
+                             WHERE node_id = ? AND owner_user_id = ? AND revision = ? \
+                               AND allocation_id = ? AND state = 'provisioning'",
+                        )
+                        .bind(merged_tunnel_id.as_deref())
+                        .bind(&binding_dns_json)
+                        .bind(job.updated_at)
+                        .bind(&job.node_id)
+                        .bind(&job.owner_user_id)
+                        .bind(job.revision as i64)
+                        .bind(&job.allocation_id)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(storage_error(
+                            "fence provisioning binding on abandoned create",
+                        ))?;
+                        if fenced.rows_affected() != 1 {
+                            return Ok(false);
+                        }
+                    } else {
+                        sqlx::query(
+                            "UPDATE computer_route_bindings SET \
+                                tunnel_id = COALESCE(tunnel_id, ?), \
+                                dns_records_json = ?, \
+                                updated_at = ? \
+                             WHERE node_id = ? AND owner_user_id = ? AND revision = ? \
+                               AND allocation_id = ? AND state = 'draining'",
+                        )
+                        .bind(merged_tunnel_id.as_deref())
+                        .bind(&binding_dns_json)
+                        .bind(job.updated_at)
+                        .bind(&job.node_id)
+                        .bind(&job.owner_user_id)
+                        .bind(job.revision as i64)
+                        .bind(&job.allocation_id)
+                        .execute(&mut *conn)
+                        .await
+                        .map_err(storage_error(
+                            "backfill draining binding on abandoned create",
+                        ))?;
+                    }
+                }
+                RouteBindingState::Retired => {
+                    if merged_tunnel_id.is_none() && merged_dns.is_empty() {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+    }
+
     let existing = sqlx::query(&format!(
         "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs \
          WHERE node_id = ? AND revision = ? AND state NOT IN ('completed', 'cancelled')"
@@ -489,24 +616,46 @@ pub(super) async fn upsert_abandoned_create_tx(
 
     if let Some(row) = existing {
         let mut active = row_to_cleanup_job(&row)?;
-        for id in &job.dns_record_ids {
+        if active.owner_user_id != job.owner_user_id || active.allocation_id != job.allocation_id {
+            return Ok(false);
+        }
+        if let (Some(active_tid), Some(new_tid)) =
+            (active.tunnel_id.as_deref(), merged_tunnel_id.as_deref())
+        {
+            if active_tid != new_tid {
+                return Ok(false);
+            }
+        }
+        for id in &merged_dns {
             if !active.dns_record_ids.contains(id) {
                 active.dns_record_ids.push(id.clone());
             }
         }
         let dns_json = encode_json(&active.dns_record_ids, "merged cleanup DNS records")?;
+        let (next_state, next_retry_at) = match active.state {
+            CleanupJobState::Stuck => (CleanupJobState::Stuck, active.next_retry_at),
+            CleanupJobState::DeletingProvider
+            | CleanupJobState::Claimed
+            | CleanupJobState::DrainingHost => (active.state, active.next_retry_at),
+            CleanupJobState::Pending => (
+                CleanupJobState::DeletingProvider,
+                active.next_retry_at.max(job.next_retry_at),
+            ),
+            CleanupJobState::Completed | CleanupJobState::Cancelled => return Ok(false),
+        };
         sqlx::query(
             "UPDATE computer_route_cleanup_jobs SET \
-                tunnel_id = COALESCE(?, tunnel_id), \
+                tunnel_id = COALESCE(tunnel_id, ?), \
                 dns_records_json = ?, \
-                state = 'deleting_provider', \
+                state = ?, \
                 next_retry_at = ?, \
                 updated_at = ? \
-             WHERE job_id = ?",
+             WHERE job_id = ? AND state NOT IN ('completed', 'cancelled')",
         )
-        .bind(job.tunnel_id.as_deref())
+        .bind(merged_tunnel_id.as_deref())
         .bind(dns_json)
-        .bind(job.updated_at)
+        .bind(cleanup_job_state_str(next_state))
+        .bind(next_retry_at)
         .bind(job.updated_at)
         .bind(&active.job_id)
         .execute(&mut *conn)
@@ -514,10 +663,10 @@ pub(super) async fn upsert_abandoned_create_tx(
         .map_err(storage_error(
             "update active cleanup job for abandoned create",
         ))?;
-        return Ok(());
+        return Ok(true);
     }
 
-    let dns_json = encode_json(&job.dns_record_ids, "abandoned create DNS records")?;
+    let dns_json = encode_json(&merged_dns, "abandoned create DNS records")?;
     sqlx::query(
         "INSERT INTO computer_route_cleanup_jobs \
          (job_id, node_id, owner_user_id, revision, allocation_id, allocation_name, \
@@ -531,7 +680,7 @@ pub(super) async fn upsert_abandoned_create_tx(
     .bind(job.revision as i64)
     .bind(&job.allocation_id)
     .bind(&job.allocation_name)
-    .bind(job.tunnel_id.as_deref())
+    .bind(merged_tunnel_id.as_deref())
     .bind(dns_json)
     .bind(cleanup_reason_str(job.reason))
     .bind(cleanup_job_state_str(job.state))
@@ -544,5 +693,5 @@ pub(super) async fn upsert_abandoned_create_tx(
     .execute(&mut *conn)
     .await
     .map_err(storage_error("insert abandoned create cleanup job"))?;
-    Ok(())
+    Ok(true)
 }
