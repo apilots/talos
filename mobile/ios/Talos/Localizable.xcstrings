@@ -1,6 +1,91 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "侧聊": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧聊"
+          }
+        }
+      }
+    },
+    "新回复": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New reply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新回复"
+          }
+        }
+      }
+    },
+    "开始侧聊": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a side chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始侧聊"
+          }
+        }
+      }
+    },
+    "添加到主会话草稿": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to main draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到主会话草稿"
+          }
+        }
+      }
+    },
+    "在这里提问，侧聊内容不会自动发送到主会话。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask a question here. Side chat messages aren’t automatically shared with the main chat."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这里提问，侧聊内容不会自动发送到主会话。"
+          }
+        }
+      }
+    },
     "圆形": {
       "extractionState": "manual",
       "localizations": {

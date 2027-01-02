@@ -99,6 +99,9 @@ interface Gateway : ProjectGateway, AttachmentGateway, ModeGateway, WorkerGatewa
     /** A background return may arrive even when there is no active foreground turn. */
     fun observePrimary(sessionId: String): Flow<Snapshot> = observe(sessionId)
     suspend fun interruptRequest(sessionId: String, requestId: String): StopOutcome = stop(sessionId, requestId)
+    suspend fun askSide(rootId: String, sideId: String?, requestId: String, text: String,
+                        projectId: String? = null, attachments: List<Attachment> = emptyList(),
+                        options: ProviderOptions? = null): SideTurn = fail(TalosException.Reason.UNAVAILABLE)
     suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
                      projectId: String? = null, attachments: List<Attachment> = emptyList(),
                      activation: ModeActivation? = null, options: ProviderOptions? = null,
@@ -212,6 +215,7 @@ data class Message(
         fun projectedId(turnId: String, messageId: String) = "${turnId.length}:$turnId:$messageId"
     }
 }
+data class SideTurn(val sessionId: String, val turnId: String)
 data class Admission(val turnId: String, val status: AdmissionStatus, val messageId: String? = null)
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }

@@ -67,13 +67,13 @@ extension EnvironmentValues {
 
 package struct ActivityPanel<Content: View>: View {
     @Environment(\.activitySheet) private var sheet
-    let title: Text
+    let title: Text?
     let back: (() -> Void)?
     let close: () -> Void
     let content: Content
     @State private var height: CGFloat = 300
 
-    package init(title: Text, back: (() -> Void)? = nil, close: @escaping () -> Void,
+    package init(title: Text? = nil, back: (() -> Void)? = nil, close: @escaping () -> Void,
                  @ViewBuilder content: () -> Content) {
         self.title = title
         self.back = back
@@ -83,22 +83,24 @@ package struct ActivityPanel<Content: View>: View {
 
     package var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if let back {
-                    Button(action: back) {
-                        Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
+            if let title {
+                HStack(spacing: 0) {
+                    if let back {
+                        Button(action: back) {
+                            Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("返回").accessibilityIdentifier("activity.panel.back")
+                        .padding(.leading, -12)
                     }
-                    .accessibilityLabel("返回").accessibilityIdentifier("activity.panel.back")
-                    .padding(.leading, -12)
+                    title.font(.callout.weight(.semibold)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                    Button(action: close) {
+                        Image(systemName: "xmark").foregroundStyle(TalosPalette.muted).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("关闭").padding(.trailing, -10)
                 }
-                title.font(.callout.weight(.semibold)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                Button(action: close) {
-                    Image(systemName: "xmark").foregroundStyle(TalosPalette.muted).frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("关闭").padding(.trailing, -10)
+                .frame(minHeight: 48)
             }
-            .frame(minHeight: 48)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,7 +115,8 @@ package struct ActivityPanel<Content: View>: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(TalosPalette.ink)
-        .padding(.horizontal, 16).padding(.bottom, 14)
+        .padding(.horizontal, 16).padding(.bottom, title == nil ? 8 : 14)
+        .padding(.top, title == nil ? 8 : 0)
         .background(TalosPalette.panel, in: RoundedRectangle(cornerRadius: 24))
         .overlay { if !sheet { RoundedRectangle(cornerRadius: 24).strokeBorder(TalosPalette.line) } }
         .padding(.top, sheet ? 14 : 0)
@@ -124,7 +127,7 @@ package struct ActivityPanel<Content: View>: View {
 /// Only one activity owns the floating surface. Its anchor stays in the composer row.
 @MainActor @Observable
 package final class ActivityDock {
-    package enum Kind { case children, goal, loop, swarm, automation, queue }
+    package enum Kind { case children, sides, goal, loop, swarm, automation, queue }
     package var selected: Kind? {
         didSet { if selected != .swarm { swarmBoardTaskID = nil } }
     }

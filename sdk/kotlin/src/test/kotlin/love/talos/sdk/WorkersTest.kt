@@ -28,6 +28,39 @@ class WorkersTest {
         assertEquals(TalosException.Reason.INVALID_RESPONSE, assertFailsWith<TalosException> { gateway.subagents("sub") }.reason)
     }
 
+    @Test fun sideDirectoryAndQuestionsStayBoundToTheirRoot() = runBlocking {
+        val child = """{"subagent":{"sessionId":"sub","path":"/root/sub","parent":{"sessionId":"source","turnId":"t"}},
+            "status":"completed","statusAt":8,"side":{"title":"Plan","effectiveMode":"askForApproval"},
+            "modelSelection":{"modelRef":{"provider":"demo","id":"mini"},"reasoningEffort":"high"}}"""
+        success("""{"data":[$child]}""")
+        val row = gateway.sideChats("source").single()
+        assertEquals("Plan", row.title)
+        assertEquals("high", row.effort)
+        assertEquals("/v1/sessions/source/subagents?limit=32&sides=true", server.takeRequest().path)
+        success("""{"data":[$child]}""")
+        assertFailsWith<TalosException> { gateway.sideChats("foreign") }
+        server.takeRequest()
+        val receipt = """{"sessionId":"sub","turnId":"answer"}"""
+        success(receipt)
+        assertEquals(SideTurn("sub", "answer"), gateway.askSide("source", null, "request", "Plan?"))
+        val call = server.takeRequest()
+        assertEquals("/v1/sessions/source/side-chat", call.path)
+        val body = decode<JsonObject>(call.body.readUtf8())
+        assertEquals("request", body.required("clientRequestId"))
+        assertNull(body.string("sideId"))
+        assertFalse("providerKind" in body)
+        assertEquals("""{"content":[{"type":"text","text":"Plan?"}]}""", body.obj("input").toString())
+        success(receipt)
+        gateway.askSide("source", "sub", "follow", "Why?", options = ProviderOptions(permission = "askForApproval"))
+        val follow = decode<JsonObject>(server.takeRequest().body.readUtf8())
+        assertEquals("sub", follow.required("sideId"))
+        assertEquals("askForApproval", follow.required("userPermissionMode"))
+        success(receipt)
+        assertEquals(TalosException.Reason.INVALID_RESPONSE, assertFailsWith<TalosException> {
+            gateway.askSide("source", "other", "again", "Why?")
+        }.reason)
+    }
+
     @Test fun swarmDecisionsPreservePlanAndRejectForeignReceipts() = runBlocking {
         val task = """{"taskId":"task","status":"pendingConfirmation","objective":"Review","latestSeq":0,
             "revision":{"objectiveRevision":4,"planRevision":7},"plan":{"costWarning":"Cost","successCriteria":["Read"],

@@ -4,7 +4,7 @@ import TalosModels
 import Testing
 @testable import SessionsFeature
 
-private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
+private actor RunningChat: SessionServing, SideChatServing, SteeringServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
     var route: FollowUpRoute = .steer
     var attempts = [FollowUpRoute]()
     var fail = false
@@ -32,9 +32,42 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
                                 acceptsSteering: true)
     }
 
+    var sides: [SideChat] = []
+    var sideRequests = [TurnSubmission]()
+    var childState: SessionSnapshot?
+    var stops = [String]()
+
+    func updateSides(_ rows: [SideChat], snapshot: SessionSnapshot) {
+        sides = rows
+        childState = snapshot
+    }
+
+    func sideChats(rootID: String) async throws -> [SideChat] {
+        if fail { throw ServiceError.network }
+        return sides
+    }
+
+    func followUpSide(rootID: String, submission: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt {
+        #expect(rootID == "chat" && submission.sessionID == "child")
+        #expect(submission.followUpTurnID == "side-turn")
+        #expect(submission.text == "next")
+        return .queued([])
+    }
+
+    func askSide(rootID: String, sideID: String?, submission: TurnSubmission) async throws -> SideAdmission {
+        #expect(rootID == "chat")
+        #expect(submission.sessionID == (sideID ?? rootID))
+        sideRequests.append(submission)
+        if fail { fail = false; throw ServiceError.network }
+        return SideAdmission(sessionID: "child", turnID: "side-turn")
+    }
+
     func loseReceipt() { fail = true }
     func changePolicy() { route = .queue }
-    func snapshot(sessionID: String) async throws -> SessionSnapshot { state }
+    func snapshot(sessionID: String) async throws -> SessionSnapshot {
+        if sessionID == "child", let childState { return childState }
+        return state
+    }
 
     nonisolated func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error> {
         events ?? AsyncThrowingStream { _ in }
@@ -95,7 +128,7 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
     func models(provider: String) async throws -> [SessionModel] { [] }
     func providers() async throws -> [AgentProvider] { [] }
     func list(cursor: String?) async throws -> SessionPage { .init(sessions: []) }
-    func interrupt(sessionID: String, turnID: String) async throws { throw ServiceError.invalidRequest }
+    func interrupt(sessionID: String, turnID: String) async throws { stops.append(sessionID + "/" + turnID) }
     func start(_ submission: TurnSubmission) async throws -> TurnAdmission {
         Issue.record("Follow-ups must never use turn/start")
         throw ServiceError.invalidRequest
@@ -106,7 +139,7 @@ private actor RunningChat: SessionServing, SteeringServing, FollowUpServing, Ses
 struct ChatFollowUpTests {
     private let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private let session = SessionSummary(id: "chat", title: "Chat", lastActivity: .now,
-                                         hasActiveTurn: true, providerKind: "kernel")
+                                         hasActiveTurn: true, providerKind: "kernel", sessionKind: "standard")
 
     private func scope(_ service: RunningChat) -> SessionScope {
         SessionScope(service: service, drafts: SessionDraftStore(userID: "u", computerID: "c", root: root),
@@ -125,6 +158,113 @@ struct ChatFollowUpTests {
         try await waitForUpdate { chat.snapshot != nil }
         await chat.refreshFollowUps()
         return chat
+    }
+
+    @Test(arguments: [true, false])
+    func sideCommandPrecedesQueueAndSteer(waiting: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: waiting)
+        let chat = try await open(service)
+        let owner = try #require(chat.sideRoot)
+        let attachment = SessionAttachment(id: "file", userID: "u", computerID: "c", projectID: nil,
+                                           filename: "A.txt", mimeType: "text/plain", sizeBytes: 1)
+        chat.attach(attachment)
+        chat.setText("/SiDe  compare")
+        await chat.send()
+        #expect(!chat.canSend && chat.draft.text == "/SiDe  compare")
+        await chat.sides.refresh(owner, parent: chat, service: service)
+        await chat.send()
+        let target = try #require(chat.sides.destination)
+        let side = target.store
+        #expect(target.submit && side.draft.text == "compare" && side.draft.attachments.isEmpty)
+        #expect(chat.draft.text.isEmpty && chat.draft.attachments == [attachment])
+        #expect(side.sideRoot == nil && !side.canStart(.goal))
+        await service.loseReceipt()
+        await target.submitInitialQuestion()
+        await target.submitInitialQuestion()
+        #expect(side.draft.text == "compare")
+        await side.send()
+        let requests = await service.sideRequests
+        #expect(requests.count == 2 && requests.first == requests.last)
+        #expect(requests.first?.text == "compare" && side.sessionID == "child")
+        #expect(await service.attempts.isEmpty)
+        await service.updateSides([], snapshot: .init(messages: [.init(id: "m", role: .user, text: "compare", turnID: "side-turn")],
+                                                      activeTurnID: "side-turn"))
+        let observer = Task { await side.observe() }
+        defer { observer.cancel() }
+        try await waitForUpdate { side.snapshot?.activeTurnID != nil }
+        await side.refreshFollowUps()
+        side.setText("next")
+        await side.send()
+        #expect(side.draft.text.isEmpty)
+        #expect(await service.attempts.isEmpty)
+        await side.stop()
+        #expect(await service.stops == ["child/side-turn"])
+        #expect(chat.snapshot?.activeTurnID == "active")
+    }
+
+    @Test func sideDraftRequiresStandardKernelHistoryAndStaysInItsScope() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false, active: false)
+        for (kind, provider) in [("work", "kernel"), ("primary", "kernel"), ("standard", "codex")] {
+            let row = SessionSummary(id: "chat", title: "", lastActivity: .now, hasActiveTurn: false,
+                                     providerKind: provider, sessionKind: kind)
+            let store = ConversationStore(scope: scope(service), session: row)
+            await store.observe()
+            #expect(store.sideRoot == nil)
+        }
+        let home = ConversationStore(scope: scope(service), session: nil)
+        home.setText("Home")
+        home.flush()
+        #expect(home.sideRoot == nil)
+        let chat = try await open(service)
+        let owner = try #require(chat.sideRoot)
+        await chat.sides.refresh(owner, parent: chat, service: service)
+        chat.setText("/side")
+        await chat.send()
+        let draft = try #require(chat.sides.destination?.store)
+        #expect(draft.sessionID == nil && draft.draft.text.isEmpty && chat.draft.text.isEmpty)
+        draft.setText("Private")
+        draft.flush()
+        chat.sides.destination = nil
+        chat.openSide()
+        #expect(chat.sides.destination?.store.draft.text == "Private")
+        #expect(try chat.scope.drafts.load(nil).text == "Home")
+        #expect(try chat.scope.drafts.sideDrafts(rootID: owner.id, generation: 3).load(nil).text == "")
+        #expect(try chat.scope.drafts.sideDrafts(rootID: "other", generation: 2).load(nil).text == "")
+        try chat.clearDeletedSessionDraft(owner.id)
+        #expect(try chat.scope.drafts.sideDrafts(rootID: owner.id, generation: 2).load(nil).text == "")
+        #expect(await service.sideRequests.isEmpty)
+    }
+
+    @Test func onlyNewFinalRepliesAreUnreadAndAppendWithoutSending() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = RunningChat(waiting: false, active: false)
+        let chat = try await open(service)
+        let owner = try #require(chat.sideRoot)
+        func row(_ time: Int64) -> SideChat {
+            SideChat(id: "child", title: "Side", status: .completed, statusAt: time,
+                     model: SessionModel(provider: "p", modelID: "m", name: "M"), effort: nil, permission: .askForApproval)
+        }
+        for time: Int64 in [1, 2, 3] {
+            let reply = SessionMessage(id: "r", role: .assistant, text: "/goal data", turnID: String(time),
+                                       isFinalAnswer: time != 2)
+            await service.updateSides([row(time), row(time)], snapshot: .init(messages: [reply], completedTurnIDs: [String(time)]))
+            await chat.sides.refresh(owner, parent: chat, service: service)
+            #expect(chat.sides.rows.count == 1)
+            #expect(chat.sides.unread.contains("child") == (time == 3))
+        }
+        chat.setText("Draft")
+        chat.openSide(row(3))
+        let side = try #require(chat.sides.destination?.store)
+        await side.observe()
+        #expect(chat.sides.unread.isEmpty)
+        side.appendToMain()
+        #expect(chat.draft.text == "Draft\n\n> /goal data")
+        #expect(await service.sideRequests.isEmpty)
+        await service.loseReceipt()
+        await chat.sides.refresh(owner, parent: chat, service: service)
+        #expect(!chat.canOpenSide)
     }
 
     @Test(arguments: [true, false])

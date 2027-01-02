@@ -4,6 +4,7 @@ import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import love.talos.sdk.*
+import love.talos.sessions.sideQuestion
 import love.talos.storage.Draft
 import love.talos.storage.Vault
 
@@ -51,6 +52,7 @@ internal class Conversation(
     val project: SessionProject? = null,
     private val draftScope: CoroutineScope = parent,
     private val initialMode: Mode? = null,
+    val side: SideParent? = null,
     private val expired: () -> Unit,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
@@ -62,8 +64,48 @@ internal class Conversation(
     private var pendingSource = row?.id
     private var visible = true
     private var restored = false
-    private val projectId = row?.projectId ?: project?.id
-    private fun draftKey(id: String?) = conversationKey(projectId, id)
+    val projectId = row?.projectId ?: project?.id ?: side?.projectId
+    private fun draftKey(id: String?) = side?.key(id) ?: conversationKey(projectId, id)
+
+    fun child(root: String, generation: Long?, saved: SideChat?): Conversation? {
+        val now = state.value
+        if (side != null || !visible || root != now.sessionId || now.snapshot == null ||
+            now.snapshot.historyGeneration != generation || now.loading || now.sending || now.pending != null) return null
+        val summary = saved?.let { SessionSummary(it.id, it.title, it.statusAt, it.status.active, "kernel", projectId) }
+        return Conversation(scope, gateway, vault, user, computer, summary, project, draftScope,
+            side = SideParent(root, generation, projectId), expired = expired)
+    }
+
+    fun startSide(question: String, consume: () -> Unit) {
+        check(side != null && row == null)
+        scope.launch {
+            val draft = chat.first { !it.loading }
+            if (draft.problem == Problem.STORAGE) return@launch
+            if (question.isEmpty()) {
+                consume()
+            } else if (draft.pending == null && draft.draft.isEmpty() && draft.files.isEmpty() && draft.sessionId == null) {
+                edit(question)
+                flush()
+                consume()
+                send()
+            }
+        }
+    }
+
+    fun consumeCommand(expected: String) {
+        if (state.value.draft != expected) return
+        edit("")
+        flush()
+    }
+
+    fun appendAnswer(answer: String): Boolean {
+        if (!visible) return false
+        val text = state.value.withAnswer(answer) ?: return false
+        edit(text)
+        flush()
+        return true
+    }
+
     private var uploading = false
     fun uploadBusy(value: Boolean) { uploading = value }
 
@@ -205,6 +247,8 @@ internal class Conversation(
 
     fun send(route: FollowUpRoute?) {
         val now = state.value
+        // A dismissed suggestion, reconnect or stale callback must never route a private question upstream.
+        if (sideQuestion(now.draft) != null) return
         if (!visible || !restored || uploading || pending != null || now.sending || now.stopping || now.loading ||
             (now.snapshot?.activeTurnId != null) != (route != null) || now.snapshot?.cancelling == true ||
             now.snapshot?.compacting == true || (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) ||
@@ -212,8 +256,8 @@ internal class Conversation(
         flush()
         val draft = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(),
             files = now.files, mode = now.mode, activeTurn = now.snapshot?.activeTurnId, route = route,
-            options = now.options.takeIf { now.sessionId == null }, gitPlacement = now.gitPlacement)
-        if (now.mode == null && !now.draft.trimStart().startsWith("/")) return submit(draft)
+            options = now.options.takeIf { now.sessionId == null || side != null }, gitPlacement = now.gitPlacement)
+        if (side != null || now.mode == null && !now.draft.trimStart().startsWith("/")) return submit(draft)
         state.update { it.copy(sending = true) }
         scope.launch {
             try {
@@ -269,7 +313,11 @@ internal class Conversation(
                     observe()
                     return@launch
                 }
-                val admission = gateway.send(id, requestId, request.text, source == null,
+                val child = side?.let {
+                    gateway.askSide(it.root, source, requestId, request.text, projectId, request.files, request.options)
+                }
+                val admission = if (child != null) Admission(child.turnId, AdmissionStatus.ACCEPTED)
+                else gateway.send(id, requestId, request.text, source == null,
                     projectId, request.files, request.activation, request.options, request.gitPlacement)
                 ensureActive()
                 if (admission.status in setOf(AdmissionStatus.FAILED, AdmissionStatus.FAILED_NO_FIRST_EVENT)) {
@@ -279,7 +327,7 @@ internal class Conversation(
                 val confirmed = request.copy(acceptedTurn = admission.turnId)
                 // An accepted receipt binds the destination even before the history catches up.
                 pending = confirmed
-                state.update { it.copy(sessionId = id, gitPlacement = null, revision = it.revision + 1) }
+                state.update { it.copy(sessionId = child?.sessionId ?: id, gitPlacement = null, revision = it.revision + 1) }
                 vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)
                 ensureActive()
                 state.update { it.copy(sending = false) }
@@ -425,6 +473,7 @@ internal class Conversation(
                         }
                         val expected = pending?.acceptedTurn
                         if (expected != null && (expected in snapshot.completedTurnIds ||
+                            (side != null && snapshot.activeTurnId == expected) ||
                             snapshot.messages.any { message ->
                                 message.turnId == expected && message.isUser && message.steering == null &&
                                     (message.text.isNotBlank() || message.attachments.isNotEmpty())

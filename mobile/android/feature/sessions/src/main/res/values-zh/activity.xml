@@ -4,4 +4,8 @@
     <string name="chat_queue_hint">排队发送下一条消息…</string>
     <string name="chat_steer_hint">引导当前对话…</string>
     <string name="activity_failed">暂时无法确认任务状态，请刷新后再操作。</string>
+    <string name="side_title">侧聊</string>
+    <string name="side_reply">新回复</string>
+    <string name="side_append">添加到主会话草稿</string>
+    <string name="side_unavailable">暂时无法开启侧聊</string>
 </resources>

@@ -1,0 +1,172 @@
+package love.talos.android
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.*
+import love.talos.sdk.*
+import love.talos.sessions.*
+
+internal data class SideParent(val root: String, val generation: Long?, val projectId: String?) {
+    fun key(id: String?) = "/side/${conversationKey(projectId, root)}/$generation/" +
+        (id?.let { "session/$it" } ?: "draft")
+}
+
+internal fun Snapshot.finalAnswer(): Message? {
+    if (activeTurnId != null || interrupted || lastTurnFailed) return null
+    val last = completedTurnIds.lastOrNull() ?: return null
+    return messages.lastOrNull { it.turnId == last && it.reply != null && it.text.isNotBlank() }
+}
+
+internal fun Chat.withAnswer(answer: String): String? {
+    if (snapshot == null || snapshot.activeTurnId != null || loading || problem != null ||
+        pending != null || sending || answer.isBlank()) return null
+    val text = answer.trim().let { if (it.startsWith("/")) "> $it" else it }
+    if (draft == text || draft.endsWith("\n\n$text")) return null
+    return if (draft.isEmpty()) text else "$draft\n\n$text"
+}
+
+/** Scoped to a root history generation. A status change alone is not evidence of a reply. */
+internal class SideDirectory(private val gateway: Gateway, private val root: String) {
+    var rows by mutableStateOf<List<SideChat>?>(null)
+        private set
+    var available by mutableStateOf(false)
+        private set
+    var unread by mutableStateOf(emptySet<String>())
+        private set
+    private val seen = mutableMapOf<String, String>()
+    val ordered get() = rows.orEmpty().sortedWith(
+        compareByDescending<SideChat> { it.status == SessionChild.Status.WAITING }
+            .thenByDescending { it.id in unread }
+            .thenByDescending { it.status.active }
+            .thenByDescending { it.statusAt }
+    )
+    private val changed = mutableSetOf<String>()
+
+    fun observed(id: String, snapshot: Snapshot) {
+        seen[id] = snapshot.completedTurnIds.lastOrNull() ?: return
+        unread -= id
+    }
+
+    suspend fun refresh(): Boolean {
+        val fresh = try {
+            gateway.sideChats(root)
+        } catch (error: TalosException) {
+            currentCoroutineContext().ensureActive()
+            available = false
+            if (error.reason == TalosException.Reason.FORBIDDEN || error.reason == TalosException.Reason.UNAUTHORIZED) {
+                rows = null
+                unread = emptySet()
+                seen.clear()
+                changed.clear()
+                return false
+            }
+            return true
+        }
+        currentCoroutineContext().ensureActive()
+        available = true
+        val previous = rows?.associateBy { it.id }
+        rows = fresh
+        val ids = fresh.map { it.id }.toSet()
+        unread = unread.intersect(ids)
+        seen.keys.removeAll(previous.orEmpty().keys - ids)
+        changed.retainAll(ids)
+        if (previous == null) return true
+        for (row in fresh) {
+            if (row.status != SessionChild.Status.COMPLETED) {
+                changed -= row.id
+                continue
+            }
+            val old = previous[row.id]
+            if (old?.status != row.status || old.statusAt != row.statusAt) changed += row.id
+            if (row.id !in changed) continue
+            val snapshot = try {
+                gateway.snapshot(row.id)
+            } catch (_: TalosException) {
+                continue
+            }
+            currentCoroutineContext().ensureActive()
+            if (snapshot.activeTurnId != null || snapshot.completedTurnIds.isEmpty()) continue
+            changed -= row.id
+            val answer = snapshot.finalAnswer() ?: continue
+            if (answer.turnId != seen[row.id]) unread += row.id
+        }
+        return true
+    }
+}
+
+@Composable
+internal fun rememberSides(detail: Conversation, view: Chat, online: Boolean, computer: String): SideControls? {
+    val root = view.sessionId ?: return null
+    val snapshot = view.snapshot ?: return null
+    if (detail.side != null || detail.project?.available == false || (detail.row?.providerKind ?: view.options?.provider ?: "kernel") != "kernel" ||
+        (snapshot.activeTurnId == null && snapshot.completedTurnIds.isEmpty())) return null
+    return key(detail, root, snapshot.historyGeneration) {
+        val focus = LocalFocusManager.current
+        val directory = remember { SideDirectory(detail.gateway, root) }
+        var selected by remember { mutableStateOf<Conversation?>(null) }
+        var revision by remember { mutableIntStateOf(0) }
+        val owner = LocalLifecycleOwner.current
+        LaunchedEffect(owner, online, revision) {
+            if (online) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) {
+                    val before = directory.rows.orEmpty()
+                    val allowed = directory.refresh()
+                    val id = selected?.chat?.value?.sessionId
+                    if (!allowed || (before.any { it.id == id } && directory.rows.orEmpty().none { it.id == id })) {
+                        selected = null
+                    }
+                    delay(if (directory.rows.orEmpty().any { it.status.active } || selected != null) 2000 else 10000)
+                }
+            }
+        }
+        val child = selected
+        if (child != null) key(child) {
+            DisposableEffect(child) { onDispose { child.close() } }
+            LaunchedEffect(owner, online) {
+                if (online) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    try {
+                        child.visible(true)
+                        awaitCancellation()
+                    } finally {
+                        child.visible(false)
+                    }
+                }
+            }
+            val chat by child.chat.collectAsStateWithLifecycle()
+            val id = chat.sessionId
+            val saved = directory.rows?.find { it.id == id }
+            val history = chat.snapshot
+            var inherited by remember { mutableStateOf<ProviderSettings?>(null) }
+            LaunchedEffect(id, online, chat.sending) {
+                if (id == null && online && !chat.sending && chat.pending == null) {
+                    inherited = try { detail.gateway.providerSettings(root, "kernel") } catch (_: TalosException) { null }
+                }
+            }
+            LaunchedEffect(id, chat.revision) { revision++ }
+            LaunchedEffect(id, history) {
+                if (id != null && history != null) directory.observed(id, history)
+            }
+            val dismiss = { selected = null; revision++; Unit }
+            val answer = history?.finalAnswer()?.text
+            val canAppend = online && answer != null && view.withAnswer(answer) != null
+            SideSheet(dismiss) {
+                ConversationScreen(child, chat, computer, online, dismiss, sideInfo = saved, inherited = inherited.takeIf { id == null },
+                    appendAnswer = if (!canAppend) null else ({ if (detail.appendAnswer(checkNotNull(answer))) dismiss() }))
+            }
+        }
+        val enabled = online && directory.available && !view.loading && view.problem == null &&
+            view.pending == null && !view.sending && selected == null
+        SideControls(directory.ordered, directory.unread, enabled) { row, question ->
+            if (enabled && selected == null && (row == null || row in directory.rows.orEmpty())) {
+                focus.clearFocus()
+                val session = detail.child(root, snapshot.historyGeneration, row) ?: return@SideControls
+                selected = session
+                if (row == null) session.startSide(question) { detail.consumeCommand(view.draft) }
+            }
+        }
+    }
+}

@@ -37,11 +37,14 @@ public struct SessionSummary: Identifiable, Equatable, Codable, Sendable {
     public let providerKind: String
     public let projectID: String?
 
+    public let sessionKind: String?
+
     /// Absent when this response did not report a pin state.
     public let pinned: Bool?
 
     public init(id: String, title: String, lastActivity: Date, hasActiveTurn: Bool, providerKind: String,
-                projectID: String? = nil, pinned: Bool? = nil) {
+                projectID: String? = nil, pinned: Bool? = nil, sessionKind: String? = nil) {
+        self.sessionKind = sessionKind
         self.pinned = pinned
         self.id = id
         self.title = title

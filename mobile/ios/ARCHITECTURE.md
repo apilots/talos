@@ -55,7 +55,12 @@ or a store. They never read a token from Keychain or construct HTTP requests.
 - `SubagentStore` only retrieves the roster. `ChildNavigation` presents
   `SessionConversationView` at medium and large detents with a separate
   `ConversationStore` bound to the selected child. Both routes share history
-  and SSE recovery. Child detail cannot submit, stop or approve work.
+  and SSE recovery. Delegated Subagent detail cannot submit, stop or approve work.
+- `SideChats` observes the authenticated Side directory for one root and history
+  generation. The sheet owns an independent `ConversationStore`. `SideChatServing`
+  routes submissions through the root and verifies the returned child ID.
+  The child owns its event stream, queue, decisions and exact interrupt target.
+  Side drafts have their own directory within the current Project and Computer.
 - Keep a component in its owning feature while its vocabulary is specific to
   that feature. Move reusable presentation without business dependencies to
   TalosUI. Prefer internal access, use `package` for cross-target contracts,

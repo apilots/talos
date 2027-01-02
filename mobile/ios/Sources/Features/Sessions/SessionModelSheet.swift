@@ -205,7 +205,7 @@ struct SessionModelSheet: View {
                         providerRow
                     }
                     models
-                    if store.creating && !store.catalogLoading { permissions }
+                    if store.usesDraftSettings && !store.catalogLoading { permissions }
                 }
             }
             .padding(.horizontal, 23)
@@ -234,7 +234,14 @@ struct SessionModelSheet: View {
                 store.selectPermission(choice.selection, confirmed: true)
             }
         } message: { choice in
-            if choice.effective == .fullAccess {
+            if store.isSide {
+                let title = store.sessionID == nil ? talosLocalized("侧聊") : store.title
+                if choice.effective == .fullAccess {
+                    Text("允许会话“\(title)”在“\(store.context)”上完全访问？这将解除当前会话的沙箱限制。")
+                } else {
+                    Text("将在“\(store.context)”的会话“\(title)”中自动批准安全操作，风险命令仍需确认。")
+                }
+            } else if choice.effective == .fullAccess {
                 Text("允许“\(store.context)”上的新会话（\(store.providerName)）完全访问？这将解除当前会话的沙箱限制。")
             } else {
                 Text("在“\(store.context)”上的新会话（\(store.providerName)）中自动批准安全操作，风险命令仍需确认。")
@@ -288,8 +295,8 @@ struct SessionModelSheet: View {
                     .foregroundStyle(TalosPalette.blue).frame(minHeight: 44)
             }
             if !store.models.isEmpty || store.draft.model != nil {
-                ModelDisclosure(selected: store.draft.model?.name, expanded: $showingModels) { query in
-                    if query.isEmpty {
+                ModelDisclosure(selected: store.draft.model?.name ?? store.inheritedModel?.name, expanded: $showingModels) { query in
+                    if query.isEmpty && !store.isSide {
                         choice(talosLocalized("默认"), selected: store.draft.model == nil) {
                             store.selectModel(nil)
                             showingModels = false
@@ -297,19 +304,20 @@ struct SessionModelSheet: View {
                     }
                     let matches = store.models.filter { $0.matches(query) }
                     ForEach(matches) { model in
-                        choice(model.name, detail: model.provider, selected: store.draft.model?.id == model.id) {
-                            store.selectModel(model)
+                        choice(model.name, detail: model.provider, selected: (store.draft.model ?? store.inheritedModel)?.id == model.id) {
+                            store.selectModel(store.inheritedModel?.id == model.id ? nil : model)
                             showingModels = false
                         }
                     }
                     if matches.isEmpty && !query.isEmpty { note("没有匹配的模型") }
                 }
-                if let model = store.draft.model, !model.efforts.isEmpty {
+                if let model = store.draft.model ?? store.inheritedModel, !model.efforts.isEmpty {
                     Text("推理强度").font(.subheadline.weight(.semibold)).foregroundStyle(TalosPalette.ink)
                         .padding(.top, 22).padding(.bottom, 9)
                     EffortSelector(count: model.efforts.count) {
                         ForEach(model.efforts, id: \.self) { effort in
-                            EffortOption(title: Text(verbatim: effortLabel(effort)), selected: store.draft.effort == effort) {
+                            EffortOption(title: Text(verbatim: effortLabel(effort)), selected: (store.draft.model == nil ? store.inheritedEffort : store.draft.effort) == effort) {
+                                if store.draft.model == nil { store.selectModel(model) }
                                 store.setEffort(effort)
                             }
                         }

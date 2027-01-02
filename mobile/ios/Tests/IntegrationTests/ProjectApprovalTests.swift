@@ -46,7 +46,16 @@ private final class ProjectGateway: GatewayFixture, @unchecked Sendable {
         case ("GET", "/v1/sessions") where url.query?.contains("pinned=true") == true:
             result = #"{"sessions":[]}"#
         case ("GET", "/v1/sessions") where url.query == "nodeId=mac&projectId=p&limit=20":
-            result = #"{"sessions":[{"userId":"u","nodeId":"mac","id":"s","projectId":"p","providerKind":"kernel","lastActivity":1,"hasActiveTurn":true,"title":"Test"}]}"#
+            result = #"{"sessions":[{"userId":"u","nodeId":"mac","id":"s","projectId":"p","providerKind":"kernel","sessionKind":"standard","lastActivity":1,"hasActiveTurn":true,"title":"Test"}]}"#
+        case ("GET", "/v1/sessions/s/subagents") where url.query == "limit=32&sides=true":
+            result = #"{"data":[]}"#
+        case ("POST", "/v1/sessions/s/side-chat"):
+            guard let fields = body(), fields["sessionId"] as? String == "s", fields["sideId"] is NSNull,
+                  let request = fields["clientRequestId"] as? String, !request.isEmpty,
+                  let input = fields["input"] as? NSDictionary,
+                  input["content"] as? [[String: String]] == [["type": "text", "text": "What needs review?"]]
+            else { return reject() }
+            result = #"{"sessionId":"private","turnId":"discussion"}"#
         case ("GET", "/v1/sessions/s/subagents"):
             let first = url.query == "limit=32"
             guard first || url.query == "limit=32&cursor=page%2B" else { return reject() }
@@ -147,6 +156,17 @@ struct ProjectApprovalTests {
         }
         #expect(store.snapshot?.executions.first?.steps.first?.input == "make test")
         let action = try #require(store.approval.current)
+        let owner = try #require(store.sideRoot)
+        await store.sides.refresh(owner, parent: store, service: service)
+        store.setText("/side What needs review?")
+        await store.send()
+        let side = try #require(store.sides.destination?.store)
+        #expect(side.projectID == project.id && side.draft.text == "What needs review?")
+        await side.send()
+        #expect(side.sessionID == "private" && side.acceptedTurnID == "discussion")
+        #expect(store.approval.current == action && !store.approval.acknowledged)
+        #expect(ProjectGateway.answers.withLock { $0 } == 0)
+        store.sides.destination = nil
         store.setText("Preserve this draft")
         await store.respond(to: action, with: .decision(.deny))
         try #require(store.approval.acknowledged)

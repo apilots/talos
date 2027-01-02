@@ -112,6 +112,91 @@ class ConversationTest {
     private fun TestScope.open() = Conversation(backgroundScope, gateway, vault, "user", "mac", null) { fail() }
         .also { runCurrent() }
 
+    @Test fun busyRootNeverForwardsSideCommandsAndChildRetriesUseTheirOriginalReceipt() = runTest {
+        val calls = mutableListOf<Triple<String, String?, String>>()
+        val main = Snapshot(emptyList(), "mainTurn", false, false, false)
+        var child = Snapshot(emptyList(), "childTurn", false, false, false)
+        val service = object : Gateway by gateway {
+            override fun observe(sessionId: String) = flow {
+                emit(if (sessionId == "root") main else child)
+            }
+            override suspend fun askSide(rootId: String, sideId: String?, requestId: String, text: String,
+                                         projectId: String?, attachments: List<Attachment>, options: ProviderOptions?): SideTurn {
+                assertEquals("root", rootId)
+                assertEquals("project", projectId)
+                assertTrue(attachments.isEmpty())
+                calls += Triple(text, sideId, requestId)
+                if (calls.size == 1) throw TalosException(TalosException.Reason.NETWORK)
+                return SideTurn("discussion", "childTurn")
+            }
+        }
+        val parent = Conversation(backgroundScope, service, vault, "user", "mac",
+            SessionSummary("root", "title", 0, true, "kernel", "project")) { fail() }
+        runCurrent()
+        val file = Attachment("id", "f.png", "image/png", 1, "project")
+        parent.attach(file)
+        parent.edit("/Side hello")
+        for (route in FollowUpRoute.entries) parent.send(route)
+        runCurrent()
+        assertEquals(0, gateway.followUps)
+        val side = checkNotNull(parent.child("root", null, null))
+        side.startSide("hello") { parent.consumeCommand("/Side hello") }
+        runCurrent()
+        assertEquals("", parent.chat.value.draft)
+        assertEquals(listOf(file), parent.chat.value.files)
+        assertEquals(Problem.UNCONFIRMED, side.chat.value.problem)
+        side.close()
+        val restored = checkNotNull(parent.child("root", null, null))
+        runCurrent()
+        assertEquals(1, calls.size)
+        restored.retry()
+        runCurrent()
+        assertEquals(calls[0], calls[1])
+        assertEquals("hello", calls.first().first)
+        assertNull(calls.first().second)
+        restored.stop()
+        runCurrent()
+        assertEquals("discussion" to "childTurn", gateway.stopped)
+        assertEquals("mainTurn", parent.chat.value.snapshot?.activeTurnId)
+        child = child.copy(activeTurnId = null)
+        restored.retry()
+        runCurrent()
+        restored.edit("again")
+        restored.send()
+        runCurrent()
+        assertEquals("discussion", calls.last().second)
+        assertTrue(gateway.requests.isEmpty())
+    }
+
+    @Test fun onlyFreshFinalAnswersMarkRepliesAndAppendIsExplicit() = runTest {
+        val saved = SideChat("side", "Plan", SessionChild.Status.COMPLETED, 1, "model", "demo", null, "askForApproval")
+        var rows = listOf(saved)
+        var history = Snapshot(listOf(Message("partial", "t", false, "progress")), null, false, false, false, setOf("t"))
+        val service = object : Gateway by gateway {
+            override suspend fun sideChats(sessionId: String) = rows
+            override suspend fun snapshot(sessionId: String) = history
+        }
+        val directory = SideDirectory(service, "parent")
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        rows = listOf(saved.copy(statusAt = 2))
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        history = history.copy(messages = listOf(Message("done", "t", false, "answer",
+            reply = ReplyInfo(null, null, null, null, null, null))))
+        rows = listOf(saved.copy(statusAt = 3))
+        directory.refresh()
+        assertEquals(setOf(saved.id), directory.unread)
+        directory.observed(saved.id, history)
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        assertNull(history.copy(interrupted = true).finalAnswer())
+        val main = Chat("main", history, draft = "keep", loading = false)
+        assertEquals("keep\n\n> /clear", main.withAnswer(" /clear"))
+        assertNull(main.copy(pending = "sent").withAnswer("answer"))
+        assertNull(main.copy(draft = "keep\n\nanswer").withAnswer("answer"))
+    }
+
     @Test fun staleUploadRestoresEditableDraftAndProjectDraftsDoNotLeak() = runTest {
         val project = SessionProject("folder", "Project", "/folder", 0, true)
         fun projectChat() = Conversation(backgroundScope, gateway, vault, "user", "mac", null, project) { fail() }

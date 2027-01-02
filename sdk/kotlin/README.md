@@ -47,6 +47,11 @@ this client, including streams on other Computers.
   Explicit HTTP and API errors propagate without a follow-up request.
   `TurnStartResult.Uncertain` carries the original error and a possible
   matching turn. Verify the match against history before retrying.
+- `sideChats(rootId)` lists only Side discussions under a Standard Kernel
+  root. Call `askSide(rootId, null, requestId, text)` for the first question.
+  Pass the returned child session ID as `sideId` for subsequent questions.
+  Retry an uncertain submission only with the original request ID, input
+  and settings. Use the child ID for observation, approvals, queue and stop.
 - `stop` targets the exact active turn. A cancelled observation only closes
   the subscription. Check the returned outcome before reporting cleanup.
 

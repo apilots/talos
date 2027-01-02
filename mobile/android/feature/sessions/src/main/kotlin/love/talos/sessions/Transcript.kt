@@ -47,6 +47,7 @@ internal fun Transcript(
     pendingFiles: List<Attachment> = emptyList(),
     withdrawing: Set<String> = emptySet(),
     onWithdraw: ((Message) -> Unit)? = null,
+    side: Boolean = false,
 ) {
     // Negative indices address team status, links and files, including turns without messages.
     val order: List<Int>? = remember(messages, team?.turns, team?.links) {
@@ -149,7 +150,7 @@ internal fun Transcript(
                         }
                         if (message.text.isNotEmpty()) AssistantMarkdown(message.text)
                         message.reply?.let {
-                            ReplyFooter(message.text, it, actions?.forkAction(message.turnId))
+                            ReplyFooter(message.text, it, actions?.forkAction(message.turnId), compact = side)
                         }
                     }
                 }

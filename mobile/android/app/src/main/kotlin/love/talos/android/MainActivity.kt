@@ -33,6 +33,8 @@ import love.talos.home.ProjectState
 import love.talos.home.ComputerChooser
 import love.talos.account.AccountComputer
 import love.talos.sdk.SessionSummary
+import love.talos.sdk.SideChat
+import love.talos.sdk.ProviderSettings
 import love.talos.sdk.TalosException
 import kotlinx.coroutines.launch
 import love.talos.sdk.TalosClient
@@ -249,33 +251,46 @@ private fun SessionDestination(
         BackHandler { owner.back() }
         val view by detail.chat.collectAsStateWithLifecycle()
         key(detail) {
-            ChatScreen(
-                title = detail.row?.title.orEmpty(), computer = listOfNotNull(detail.project?.name?.takeIf { it.isNotBlank() }, owner.computer.name).joinToString(" · "),
-                provider = detail.row?.providerKind ?: view.options?.provider ?: "kernel",
-                options = view.options, gitPlacement = view.gitPlacement, projectId = detail.row?.projectId ?: detail.project?.id,
-                onOptions = detail::changeOptions, onPlacement = detail::changePlacement, snapshot = view.snapshot,
-                gateway = detail.gateway, sessionId = view.sessionId, revision = view.revision,
-                mode = view.mode, onMode = detail::changeMode, onFollowUp = detail::send,
-                draft = view.draft, isNew = view.sessionId == null,
-                loading = view.loading, sending = view.sending, stopping = view.stopping,
-                offline = !owner.computer.available, pendingText = view.pending,
-                error = view.problem?.let { stringResource(it.message) },
-                onOlder = detail::older, loadingOlder = view.loadingOlder, olderFailed = view.olderFailed,
-                onOpen = owner::enter, onDeleted = { detail.deleted(); owner.back() },
-                onBack = owner::back, onDraft = detail::edit, onSend = detail::send,
-                onStop = detail::stop, onRetry = detail::retry,
-                onWithdraw = detail::withdraw, withdrawing = view.withdrawing,
-                withdrawal = view.withdrawalFeedback?.outcome,
-                withdrawalFailed = view.withdrawalFeedback?.let { it.outcome == null } == true,
-                canRetry = view.problem != Problem.ACCESS,
-                submitting = view.submitting, unconfirmedAction = view.unconfirmedAction, onAnswer = detail::respond,
-                attachments = view.files, onAttach = detail::attach, onRemoveAttachment = detail::remove,
-                computerFiles = detail::computerFiles, sessionFiles = detail::sessionFiles,
-                uploadAttachment = detail::upload, loadAttachment = detail::download,
-                resolveAttachment = detail::resolveFile, onUploadBusy = detail::uploadBusy,
-            )
+            val computer = listOfNotNull(detail.project?.name?.takeIf { it.isNotBlank() }, owner.computer.name).joinToString(" · ")
+            val online = owner.computer.available
+            val sides = rememberSides(detail, view, online, computer)
+            ConversationScreen(detail, view, computer, online, owner::back, owner::enter, sides)
         }
     }
+}
+
+@Composable
+internal fun ConversationScreen(
+    detail: Conversation, view: Chat, computer: String, online: Boolean, back: () -> Unit,
+    onOpen: (SessionSummary?) -> Unit = {}, sides: SideControls? = null, sideInfo: SideChat? = null,
+    inherited: ProviderSettings? = null, appendAnswer: (() -> Unit)? = null,
+) {
+    ChatScreen(
+        title = detail.row?.title.orEmpty(), computer = computer,
+        side = detail.side != null, sideInfo = sideInfo, inherited = inherited, sides = sides, appendAnswer = appendAnswer,
+        provider = detail.row?.providerKind ?: view.options?.provider ?: "kernel",
+        options = view.options, gitPlacement = view.gitPlacement, projectId = detail.projectId,
+        onOptions = detail::changeOptions, onPlacement = detail::changePlacement, snapshot = view.snapshot,
+        gateway = detail.gateway, sessionId = view.sessionId, revision = view.revision,
+        mode = view.mode, onMode = detail::changeMode, onFollowUp = detail::send,
+        draft = view.draft, isNew = view.sessionId == null,
+        loading = view.loading, sending = view.sending, stopping = view.stopping,
+        offline = !online, pendingText = view.pending,
+        error = view.problem?.let { stringResource(it.message) },
+        onOlder = detail::older, loadingOlder = view.loadingOlder, olderFailed = view.olderFailed,
+        onOpen = onOpen, onDeleted = { detail.deleted(); back() },
+        onBack = back, onDraft = detail::edit, onSend = detail::send,
+        onStop = detail::stop, onRetry = detail::retry,
+        onWithdraw = detail::withdraw, withdrawing = view.withdrawing,
+        withdrawal = view.withdrawalFeedback?.outcome,
+        withdrawalFailed = view.withdrawalFeedback?.let { it.outcome == null } == true,
+        canRetry = view.problem != Problem.ACCESS,
+        submitting = view.submitting, unconfirmedAction = view.unconfirmedAction, onAnswer = detail::respond,
+        attachments = view.files, onAttach = detail::attach, onRemoveAttachment = detail::remove,
+        computerFiles = detail::computerFiles, sessionFiles = detail::sessionFiles,
+        uploadAttachment = detail::upload, loadAttachment = detail::download,
+        resolveAttachment = detail::resolveFile, onUploadBusy = detail::uploadBusy,
+    )
 }
 
 private val Problem.message: Int get() = when (this) {

@@ -44,6 +44,17 @@ struct ComposerSuggestionTests {
         }
     }
 
+    @MainActor @Test func sideRequiresLeadingCommandAndWhitespaceBoundary() {
+        let commands = ComposerCommand.available(hasSessionCommands: false, hasModels: false, goal: false, loop: false, side: true)
+        #expect(trigger("/si")?.suggestions(commands: commands, skills: []) == [.command(.side)])
+        #expect(trigger("note /si")?.suggestions(commands: commands, skills: []) == [])
+        #expect(ConversationStore.sideQuestion("/Side") == "")
+        #expect(ConversationStore.sideQuestion("/SIDE\n  question ") == "question")
+        for text in [" /side", "note /side", "/sides", "/side.more", "/other"] {
+            #expect(ConversationStore.sideQuestion(text) == nil)
+        }
+    }
+
     @Test func commandAvailabilityFilteringAndSkillCollisions() throws {
         let commands = ComposerCommand.available(hasSessionCommands: true, hasModels: false, goal: true, loop: false)
         #expect(commands == [.compact, .clear, .status, .goal])

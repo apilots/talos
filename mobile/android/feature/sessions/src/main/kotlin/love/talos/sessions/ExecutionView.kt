@@ -245,7 +245,7 @@ private fun ToolRow(step: ToolStep, expanded: Boolean, files: @Composable (List<
 }
 
 @Composable
-internal fun ReplyFooter(text: String, info: ReplyInfo, onFork: (() -> Unit)? = null) {
+internal fun ReplyFooter(text: String, info: ReplyInfo, onFork: (() -> Unit)? = null, compact: Boolean = false) {
     val metrics = listOfNotNull(
         info.tokensPerSecond?.let { "${DecimalFormat("0.##").format(it)} tokens/s" },
         info.totalTokens?.takeIf { it > 0 }?.let { "${compactTokens(it)} tokens" },
@@ -253,7 +253,7 @@ internal fun ReplyFooter(text: String, info: ReplyInfo, onFork: (() -> Unit)? = 
         info.calls?.takeIf { it > 0 || (info.rounds ?: 0) > 0 }?.let { pluralStringResource(R.plurals.execution_tools, it.toInt(), it) },
         info.errors?.takeIf { it > 0 || (info.rounds ?: 0) > 0 }?.let { pluralStringResource(R.plurals.execution_errors, it.toInt(), it) },
     )
-    if (metrics.isNotEmpty()) {
+    if (!compact && metrics.isNotEmpty()) {
         HorizontalDivider(color = TalosColors.line)
         val style = LocalTextStyle.current.copy(fontSize = 12.sp)
         val measurer = rememberTextMeasurer()
@@ -273,7 +273,7 @@ internal fun ReplyFooter(text: String, info: ReplyInfo, onFork: (() -> Unit)? = 
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         CopyButton(text, R.string.execution_copy_reply)
-        for ((icon, label) in listOf(Icons.Outlined.ThumbUp to R.string.execution_helpful,
+        if (!compact) for ((icon, label) in listOf(Icons.Outlined.ThumbUp to R.string.execution_helpful,
             Icons.Outlined.ThumbDown to R.string.execution_unhelpful)) {
             IconButton(enabled = false, onClick = {}) {
                 Icon(icon, stringResource(label), Modifier.size(17.dp), tint = TalosColors.muted)

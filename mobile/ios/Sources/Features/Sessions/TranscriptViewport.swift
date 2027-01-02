@@ -39,6 +39,7 @@ struct TranscriptViewport: ViewModifier {
     let outgoing: String?
     var failed = false
     var decision: PendingAction? = nil
+    var followSide = false
     var latestTeamReceipt: AgentReceipt? = nil
     @State private var readingHistory = false
     @State private var position: String?
@@ -55,7 +56,7 @@ struct TranscriptViewport: ViewModifier {
 
     private func transcript(_ content: Content) -> some View {
         ScrollViewReader { reader in
-            tracking(content)
+            tracking(content, reader: reader)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: outgoing) { _, text in
                     if text != nil {
@@ -98,10 +99,17 @@ struct TranscriptViewport: ViewModifier {
         }
     }
 
-    @ViewBuilder private func tracking(_ content: Content) -> some View {
+    @ViewBuilder private func tracking(_ content: Content, reader: ScrollViewProxy) -> some View {
         if #available(iOS 18, *) {
             // A second position binding can overshoot the end as lazy rows resolve.
             content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                // A Side can shrink from full screen to half height as the keyboard dismisses.
+                // Keep following until the user scrolls up, including a later final-answer row.
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    followSide ? geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.height : 0
+                } action: { _, _ in
+                    if followSide && !readingHistory { reader.scrollTo(Self.end, anchor: .bottom) }
+                }
                 .onScrollPhaseChange { old, phase in
                     if phase == .interacting { readingHistory = true }
                     if phase == .idle && (old == .interacting || old == .decelerating) { readingHistory = away }

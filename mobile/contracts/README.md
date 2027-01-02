@@ -97,6 +97,28 @@ and [useSessionProviderDraft](../../talos-app/web/src/pages/chat/useSessionProvi
 | Awaiting input | Resolve only the current ActionKey via `turn/input`. Use offered decisions or exact external option IDs. Keep response acceptance distinct from completed execution. If state changed, refresh and invalidate the previous controls. Never retry an uncertain approval automatically. |
 | Stopping | `turn/interrupt` targets an exact Turn. Reconcile cancelled, already completed and cleanup unconfirmed separately. `automation/execute` affects the selected automation. A navigation cancellation sends neither operation. |
 
+## Side chats
+
+Follow [FEAT-074](../../spec/feat-074-session-side-chat/design.md) and the
+[Gateway contract](../../docs/development/API.md#side-chats). On both platforms:
+
+- Offer `/side` only in an eligible Standard Kernel root with a current or past
+  Turn and a successful Side listing. Project roots follow the same rule.
+  Match at the start of the draft, case-insensitively, followed by whitespace
+  or the end of the draft. Route before queue, steer and provider dispatch.
+  Retain a private command while eligibility is unresolved.
+- A bare command opens an empty sheet without starting a Turn. A question
+  starts a Side. Follow-ups use the original root and the returned child ID.
+  Scope draft and retry identity to the Computer, root, generation and Side.
+  Never send an uncertain retry as a new question on the parent.
+- Keep the root transcript live. The Side owns its own timeline, queue, approvals
+  and stop target. Closing the sheet leaves execution alone. Only an explicit
+  user action may append a reply to the idle root draft, without sending it.
+- List saved Sides separately from delegated children. Show a new-reply dot
+  only after observing a new public answer. A historical page on first load,
+  status timestamp or completed Turn alone cannot establish unread state.
+  Visibility is local to the current view until the service supplies read cursors.
+
 ## Timeline and lifecycle
 
 Use the [Web recovery algorithm](../../talos-app/web/src/features/chat/timeline-recovery.ts)

@@ -17,6 +17,8 @@ internal class CommandsContext(
     val refresh: () -> Unit,
     val onModel: (() -> Unit)? = null,
     val projectId: String? = null,
+    val sides: SideControls? = null,
+    val side: Boolean = false,
 )
 
 internal data class CommandsTrigger(val slash: Boolean, val start: Int, val end: Int, val query: String) {
@@ -47,7 +49,7 @@ internal data class CommandsTrigger(val slash: Boolean, val start: Int, val end:
 }
 
 internal enum class ComposerCommand(val label: Int) {
-    COMPACT(R.string.commands_compact), CLEAR(R.string.commands_clear), STATUS(R.string.commands_status),
+    SIDE(R.string.side_title), COMPACT(R.string.commands_compact), CLEAR(R.string.commands_clear), STATUS(R.string.commands_status),
     MODEL(R.string.commands_model), GOAL(R.string.commands_goal), LOOP(R.string.commands_loop)
 }
 
@@ -74,6 +76,10 @@ internal class CommandsState(
 
     fun submit(): Boolean {
         if (busy) return true
+        sideQuestion(input.text)?.let { question ->
+            context?.sides?.takeIf { it.enabled }?.open?.invoke(null, question)
+            return true
+        }
         val command = commands.firstOrNull { input.text.equals("/" + it.name, ignoreCase = true) } ?: return false
         choose(command)
         return true
@@ -81,9 +87,10 @@ internal class CommandsState(
 
     fun choose(command: ComposerCommand) {
         if (busy || trigger == null || command !in commands) return
-        replace(trigger.replace(input.text, null))
+        if (command != ComposerCommand.SIDE) replace(trigger.replace(input.text, null))
         feedback.response = 0
         when (command) {
+            ComposerCommand.SIDE -> context?.sides?.open?.invoke(null, input.text.drop(trigger.end).trim())
             ComposerCommand.GOAL -> onMode(Mode.GOAL)
             ComposerCommand.LOOP -> onMode(Mode.LOOP)
             ComposerCommand.MODEL -> context?.onModel?.invoke()
@@ -139,8 +146,10 @@ internal fun rememberCommands(
     val trigger = query?.takeUnless { dismissed }
     val commands = if (trigger?.slash != true || context == null) emptyList() else ComposerCommand.entries.filter {
         it.name.startsWith(trigger.query, ignoreCase = true) && when (it) {
-            ComposerCommand.GOAL -> modes?.canStart(Mode.GOAL) ?: (context.sessionId == null)
-            ComposerCommand.LOOP -> modes?.canStart(Mode.LOOP) ?: (context.sessionId == null)
+            ComposerCommand.SIDE -> context.sides?.enabled == true && trigger.start == 0 &&
+                value.text.getOrNull(trigger.end)?.isWhitespace() != false
+            ComposerCommand.GOAL -> !context.side && (modes?.canStart(Mode.GOAL) ?: (context.sessionId == null))
+            ComposerCommand.LOOP -> !context.side && (modes?.canStart(Mode.LOOP) ?: (context.sessionId == null))
             ComposerCommand.MODEL -> context.onModel != null
             else -> context.canManage && context.sessionId != null
         }

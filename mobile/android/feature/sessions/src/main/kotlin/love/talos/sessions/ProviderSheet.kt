@@ -56,6 +56,7 @@ private fun effortLabel(value: String) = when (value) {
 fun ProviderSheet(
     gateway: Gateway, computer: String, sessionId: String?, provider: String, options: ProviderOptions?,
     locked: Boolean, onOptions: (ProviderOptions) -> Unit, onDismiss: () -> Unit, agentId: String? = null,
+    side: Boolean = false, sideInfo: SideChat? = null, inherited: ProviderSettings? = null,
 ) {
     val creating = sessionId == null
     var draft by remember(gateway, sessionId) { mutableStateOf(options ?: ProviderOptions(provider)) }
@@ -99,7 +100,7 @@ fun ProviderSheet(
                     permission = draft.permission?.takeIf { it in fresh.permissions },
                     defaultInput = fresh.defaultInput,
                 )
-                onOptions(draft)
+                if (!side) onOptions(draft)
             } else {
                 val fresh = gateway.providerSettings(sessionId, kind, agentId)
                 currentCoroutineContext().ensureActive()
@@ -110,10 +111,12 @@ fun ProviderSheet(
             failure = if (e.code == "providerAuthenticationRequired") R.string.provider_auth else R.string.provider_failed
         }
     }
+    // Inherited values are display defaults, never implicit overrides on a later send.
+    val inheritedAccess = sideInfo?.permission ?: inherited?.effectivePermission
     fun change(update: ProviderChange, confirmed: Boolean = false) {
         if (!writable || saving || catalog == null) return
         val previous = current
-        val access = if (creating) draft.permission ?: catalog?.defaultPermission else previous?.effectivePermission
+        val access = if (creating) draft.permission ?: inheritedAccess ?: catalog?.defaultPermission else previous?.effectivePermission
         if (update is ProviderChange.Permission && !confirmed && update.requiresConfirmation(access)) {
             confirmation = update
             return
@@ -169,7 +172,7 @@ fun ProviderSheet(
                 }
                 Text(stringResource(R.string.provider_locked), color = TalosColors.muted)
             } else {
-                val allowChange = creating && !locked && providers.isNotEmpty()
+                val allowChange = !side && creating && !locked && providers.isNotEmpty()
                 ModelField("Agent Provider", providerName(kind), allowChange,
                     if (allowChange) Icons.Default.ExpandMore else Icons.Default.Lock, kind) { showProviders = true }
                 val problem = failure
@@ -181,9 +184,14 @@ fun ProviderSheet(
                     }
                     available == null -> CircularProgressIndicator()
                     else -> key(kind) {
-                        val selected = if (creating) draft.model else current?.selected
-                        val effort = if (creating) draft.effort else current?.effort
-                        ProviderModels(available, selected, effort, creating, writable, { choice ->
+                        val selected = if (!creating) current?.selected else draft.model ?: inherited?.selected
+                            ?: available.models.find { it.provider == sideInfo?.provider && it.id == sideInfo.model }
+                        val effort = when {
+                            !creating -> current?.effort
+                            draft.model != null -> draft.effort
+                            else -> sideInfo?.effort ?: inherited?.effort
+                        }
+                        ProviderModels(available, selected, effort, creating && !side, writable, { choice ->
                             if (choice == null && creating) {
                                 draft = draft.copy(model = null, effort = null)
                                 onOptions(draft)
@@ -191,7 +199,7 @@ fun ProviderSheet(
                         }) { value -> if (selected != null) change(ProviderChange.Model(selected, value)) }
                         if (agentId == null) {
                             val override = if (creating) draft.permission else current?.permission
-                            val effective = override ?: available.defaultPermission
+                            val effective = override ?: inheritedAccess ?: available.defaultPermission
                             if (effective == "fullAccess") Text(stringResource(R.string.provider_warning), color = TalosColors.gold)
                             if (available.permissions.isNotEmpty() || effective != null) {
                                 Text(stringResource(R.string.provider_access), color = TalosColors.muted)

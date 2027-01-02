@@ -78,6 +78,42 @@ class ChatScreenTest {
         }
     }
 
+    @Test fun privateCommandBeatsBusyRoutingAndThePillOpensOnlySavedSides() {
+        val gateway = object : WorkspaceTestGateway() {}
+        val row = love.talos.sdk.SideChat("side", "Breakfast", love.talos.sdk.SessionChild.Status.COMPLETED,
+            1, "model", "demo", null, "askForApproval")
+        val opened = mutableListOf<Pair<String?, String>>()
+        var enabled by mutableStateOf(true)
+        compose.setContent {
+            ChatScreen(
+                title = "Main", computer = "Computer", provider = "kernel", gateway = gateway, sessionId = "main",
+                snapshot = Snapshot(emptyList(), "turn", false, false, false),
+                draft = draft, isNew = false, loading = false, sending = false, stopping = false,
+                offline = false, error = null, onBack = {}, onDraft = { draft = it },
+                onSend = { sent += draft }, onFollowUp = { sent += draft }, onStop = {}, onRetry = {},
+                sides = SideControls(listOf(row), setOf(row.id), enabled) { child, question ->
+                    opened += child?.id to question
+                    draft = ""
+                },
+            )
+        }
+        val field = compose.onNode(hasSetTextAction())
+        field.performTextReplacement("/si")
+        compose.onNodeWithText("/side").performClick()
+        field.performTextReplacement("/SiDe How far?")
+        val send = compose.onNodeWithContentDescription(label(R.string.chat_send))
+        send.assertIsEnabled().performClick()
+        compose.onNodeWithText(label(R.string.side_reply)).performClick()
+        compose.onNodeWithText(row.title).performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(null to "", null to "How far?", "side" to ""), opened)
+            assertEquals(emptyList<String>(), sent)
+            enabled = false
+        }
+        field.performTextReplacement("/side private")
+        send.assertIsNotEnabled()
+    }
+
     @Test
     fun changingProviderAndTaskRevalidatesAFileOnlyDraft() {
         showChat(isNew = true, files = listOf(love.talos.sdk.Attachment("note", "check.md", "text/markdown", 4)))

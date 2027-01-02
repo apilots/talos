@@ -83,6 +83,14 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
             success(#"{"success":true}"#)
         case ("GET", "/v1/sessions/a%2Fb/events") where authorized && target == "c1":
             respond("event: change\r\ndata: ready\r\n\r\n", type: "text/event-stream")
+        case ("GET", "/v1/sessions/root%2F1/subagents") where authorized && target == "c1":
+            guard route.queryItems?.contains(URLQueryItem(name: "sides", value: "true")) == true
+            else { return respond("Expected sides filter", status: 400) }
+            success(#"""
+            {"data":[{"subagent":{"sessionId":"side-1","path":"root/side","parent":{"sessionId":"root/1","turnId":"main"}},
+             "status":"completed","statusAt":21,"side":{"title":"Check section two","effectiveMode":"askForApproval"},
+             "modelSelection":{"modelRef":{"id":"model","provider":"p"},"reasoningEffort":"high"}}]}
+            """#)
         case ("POST", "/v1/sessions/root%2F1/side-chat") where authorized && target == "c1":
             success(#"{"sessionId":"side-1","turnId":"turn-1"}"#)
         case ("GET", "/stale") where authorized:
@@ -147,6 +155,18 @@ struct ConnectionTests {
             ))
             #expect(reply.sessionId == "side-1")
             #expect(reply.turnId == "turn-1")
+            let rows = try await gateway.sideChats(rootID: "root/1")
+            #expect(rows.map(\.id) == ["side-1"])
+            #expect(rows.first?.effort == "high" && rows.first?.permission == .askForApproval)
+            let firstQuestion = TurnSubmission(sessionID: "root/1", requestID: "first", text: "Check section two")
+            let created = try await gateway.askSide(rootID: "root/1", sideID: nil, submission: firstQuestion)
+            #expect(created.sessionID == "side-1" && created.turnID == "turn-1")
+            let follow = TurnSubmission(sessionID: "side-1", requestID: "follow", text: "And three?")
+            #expect(try await gateway.askSide(rootID: "root/1", sideID: "side-1", submission: follow) == created)
+            await #expect(throws: ServiceError.invalidResponse) {
+                try await gateway.askSide(rootID: "root/1", sideID: "other",
+                    submission: TurnSubmission(sessionID: "other", requestID: "wrong", text: "Check"))
+            }
             await #expect(throws: ServiceError.invalidRequest) {
                 try await gateway.api.agentRead(.init(agentRef: .init(agentId: "a", nodeId: "c2")))
             }

@@ -26,7 +26,7 @@ extension GatewayClient: SessionManaging {
                     rows.append(SessionSummary(id: row.id, title: row.title,
                         lastActivity: Date(timeIntervalSince1970: Double(row.lastActivity) / 1000),
                         hasActiveTurn: row.hasActiveTurn, providerKind: row.providerKind.rawValue,
-                        projectID: row.projectId.value, pinned: row.pinned))
+                        projectID: row.projectId.value, pinned: row.pinned, sessionKind: row.sessionKind.rawValue))
                 }
                 cursor = page.nextCursor.value
                 if let cursor, cursor.isEmpty || !cursors.insert(cursor).inserted {

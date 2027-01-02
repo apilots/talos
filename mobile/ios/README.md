@@ -119,7 +119,13 @@ Installation requires a new signed build for the selected device.
    seen in tool output do not grant access. Each tab sorts newest first.
    Adjacent images less than five minutes from the first image on the same
    day and from the same source share the chat photo stack. A document starts a new group.
-   A child opens the same Session screen in a resizable sheet. Its own
+   After the first Turn of a Standard Kernel Session, choose `/side` or send
+   `/side` followed by a question. This also works during a running Turn.
+   The first question starts a private discussion. Tap the Side chat pill to
+   reopen one, follow up, review a request or stop its own Turn. A blue dot
+   marks a new reply observed locally. When the main chat is idle, **Add to
+   main draft** appends an answer without sending it.
+   A delegated Subagent opens the same Session screen in a resizable sheet. Its own
    SSE cursor, retry state and transcript are independent. The child
    route is read-only. It cannot send messages, approve or stop execution.
    The Swarm pill shows the owning Computer's tasks and board posts.
