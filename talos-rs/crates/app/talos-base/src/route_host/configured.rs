@@ -171,6 +171,14 @@ impl HostPermission {
         Ok(Self { path, digest })
     }
 
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        self.digest
+    }
+
     fn read(&self) -> TalosResult<Vec<u8>> {
         let bytes = read_owned(&self.path, true)?;
         if super::sha256_bytes(&bytes) != self.digest {

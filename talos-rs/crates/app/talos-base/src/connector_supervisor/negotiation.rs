@@ -48,6 +48,17 @@ struct NegotiatedServerCapabilities {
     computer_routes: Option<ComputerRouteCapabilities>,
 }
 
+/// Whether a capability discovery failure is transient and eligible for
+/// supervised recovery. Invalid trust settings, TLS verification failures,
+/// redirects, malformed capabilities, auth rejections and pinned-mode conflicts
+/// are non-transient and must fail closed.
+pub fn is_transient_discovery_error(error: &TalosError) -> bool {
+    matches!(
+        error.error_code(),
+        ErrorCode::ServiceUnavailable | ErrorCode::Timeout | ErrorCode::UsageLimitExceeded
+    )
+}
+
 /// Whether the negotiated deployment mode permits opening a Native product WSS.
 ///
 /// Preserves P9 (`LegacyNative`) and route-aware `Native`, while disabling all
@@ -118,13 +129,7 @@ pub async fn negotiate_same_origin_capabilities(
                 error,
             )
         })?
-        .map_err(|error| {
-            TalosError::from_source(
-                ErrorCode::ServiceUnavailable,
-                "Connections capability negotiation failed.",
-                error.without_url(),
-            )
-        })?;
+        .map_err(classify_discovery_transport_error)?;
     let status = response.status();
     let bytes = tokio::time::timeout(CAPABILITIES_TIMEOUT, response.bytes())
         .await
@@ -135,16 +140,25 @@ pub async fn negotiate_same_origin_capabilities(
                 error,
             )
         })?
-        .map_err(|error| {
-            TalosError::from_source(
-                ErrorCode::ServiceUnavailable,
-                "Connections capability response failed.",
-                error.without_url(),
-            )
-        })?;
+        .map_err(classify_discovery_transport_error)?;
     if !status.is_success() {
+        let code = if status.is_redirection() {
+            ErrorCode::InvalidRequest
+        } else if status == reqwest::StatusCode::UNAUTHORIZED {
+            ErrorCode::Unauthenticated
+        } else if status == reqwest::StatusCode::FORBIDDEN {
+            ErrorCode::PermissionDenied
+        } else if status == reqwest::StatusCode::REQUEST_TIMEOUT {
+            ErrorCode::Timeout
+        } else if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            ErrorCode::UsageLimitExceeded
+        } else if status.is_server_error() {
+            ErrorCode::ServiceUnavailable
+        } else {
+            ErrorCode::InvalidRequest
+        };
         return Err(TalosError::new(
-            ErrorCode::ServiceUnavailable,
+            code,
             format!(
                 "Connections capabilities returned HTTP {}.",
                 status.as_u16()
@@ -275,4 +289,63 @@ fn capabilities_http_client(trust: &RelayTlsTrust) -> TalosResult<reqwest::Clien
     builder.build().map_err(|error| {
         TalosError::internal_with_source("Configure capability HTTP client.", error)
     })
+}
+
+fn classify_discovery_transport_error(error: reqwest::Error) -> TalosError {
+    let sanitized = error.without_url();
+    if is_tls_verification_error(&sanitized) {
+        return TalosError::from_source(
+            ErrorCode::InvalidRequest,
+            "Connections capability TLS verification failed.",
+            sanitized,
+        );
+    }
+    if sanitized.is_redirect() {
+        return TalosError::from_source(
+            ErrorCode::InvalidRequest,
+            "Connections capability negotiation rejected an HTTP redirect.",
+            sanitized,
+        );
+    }
+    if sanitized.is_timeout() {
+        return TalosError::from_source(
+            ErrorCode::Timeout,
+            "Connections capability negotiation timed out.",
+            sanitized,
+        );
+    }
+    TalosError::from_source(
+        ErrorCode::ServiceUnavailable,
+        "Connections capability negotiation failed.",
+        sanitized,
+    )
+}
+
+fn is_tls_verification_error(error: &reqwest::Error) -> bool {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(error);
+    while let Some(source) = current {
+        if source.is::<rustls::Error>() || looks_like_tls_error(&source.to_string()) {
+            return true;
+        }
+        if let Some(io_err) = source.downcast_ref::<std::io::Error>() {
+            if let Some(inner) = io_err.get_ref() {
+                if inner.is::<rustls::Error>() || looks_like_tls_error(&inner.to_string()) {
+                    return true;
+                }
+            }
+        }
+        current = source.source();
+    }
+    false
+}
+
+fn looks_like_tls_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("certificate")
+        || lower.contains("invalid peer")
+        || lower.contains("unknown issuer")
+        || lower.contains("badsignature")
+        || lower.contains("handshake failure")
+        || lower.contains("tls")
+        || lower.contains("webpki")
 }

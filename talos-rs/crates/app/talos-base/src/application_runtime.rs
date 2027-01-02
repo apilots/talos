@@ -305,9 +305,10 @@ pub(crate) async fn build_application_runtime_with_policy(
             host.install_remote_management();
             #[cfg(feature = "relay-client")]
             if let Err(error) = host.refresh_product_relay().await {
-                // A transport outage must not tear down local management or
-                // the independently authenticated registration heartbeat.
-                if !error.is_code(talos_error::ErrorCode::ServiceUnavailable) {
+                // Transient capability discovery or transport outages must not
+                // tear down local management or the registration heartbeat;
+                // invalid trust settings fail closed.
+                if !crate::connector_supervisor::is_transient_discovery_error(&error) {
                     return Err(error);
                 }
                 talos_logging::report_error(&error);

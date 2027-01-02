@@ -1,7 +1,8 @@
 //! Maintain the outgoing Relay socket for the current Computer lease.
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use crate::connector_supervisor::negotiation::{
-    native_wss_allowed, negotiate_and_pin_capabilities, validated_origin, PinnedCapabilityGuard,
+    is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities,
+    validated_origin, PinnedCapabilityGuard,
 };
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
@@ -153,12 +154,7 @@ pub(crate) fn spawn_with_failures_and_pilot_guard(
                         );
                         break;
                     }
-                    Err(error)
-                        if matches!(
-                            error.error_code(),
-                            ErrorCode::Timeout | ErrorCode::ServiceUnavailable
-                        ) =>
-                    {
+                    Err(error) if is_transient_discovery_error(&error) => {
                         // Re-negotiate after an outage. Never open a WSS on failed discovery.
                         talos_logging::report_error(&error);
                         let delay = next_retry_delay(&mut retry_window_ms);

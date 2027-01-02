@@ -38,9 +38,9 @@ mod state;
 pub use command_fence::FencedTransition;
 
 pub use negotiation::{
-    enforce_pinned_mode, native_wss_allowed, negotiate_and_pin_capabilities,
-    negotiate_same_origin_capabilities, routes_pilot_enabled, PinnedCapabilityGuard,
-    PinnedRouteModeSlot, TALOS_CONNECTIONS_ROUTES_PILOT_ENV,
+    enforce_pinned_mode, is_transient_discovery_error, native_wss_allowed,
+    negotiate_and_pin_capabilities, negotiate_same_origin_capabilities, routes_pilot_enabled,
+    PinnedCapabilityGuard, PinnedRouteModeSlot, TALOS_CONNECTIONS_ROUTES_PILOT_ENV,
 };
 pub use state::{
     ActiveAllocationSnapshot, AppliedResponseOutcome, DesiredStateTransition, RejectionReason,
