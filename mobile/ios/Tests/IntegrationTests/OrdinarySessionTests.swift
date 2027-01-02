@@ -21,6 +21,9 @@ private final class Gateway: GatewayFixture, @unchecked Sendable {
         case ("GET", "/v1/capabilities", nil, nil):
             payload = #"{"relay":true,"computerRoutes":{"versions":[1]}}"#
         case ("POST", "/v1/auth/login/start", nil, nil):
+            guard body() as? [String: String] == ["client_kind": "mobile", "client_name": "Talos iOS"] else {
+                return reject()
+            }
             payload = #"{"login_id":"one","login_url":"https://cloud.talos.love/login","user_code":"TEST","interval_ms":1000,"expires_at_ms":100000}"#
         case ("GET", "/v1/auth/login/status", nil, nil) where url.query == "login_id=one":
             payload = #"{"status":"authenticated","user":\#(Self.user),"access_token":"test","token_type":"Bearer"}"#
@@ -87,7 +90,11 @@ struct OrdinarySessionTests {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let vault = TestVault()
-        let connections = TalosClient(http: Gateway.http("integration"), automaticDevice: false)
+        let connections = TalosClient(
+            http: Gateway.http("integration"),
+            profile: .init(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile),
+            automaticDevice: false
+        )
         let account = AccountCoordinator(service: connections, vault: vault,
                                          clearDrafts: { try SessionDraftStore.removeAll(userID: $0, root: root) },
                                          now: { Date(timeIntervalSince1970: 1) }, wait: { _ in })

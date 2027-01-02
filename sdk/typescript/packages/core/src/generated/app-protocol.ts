@@ -1181,7 +1181,7 @@ export type AuthLogoutRequest = Record<string, never>;
 
 export type AuthLogoutResponse = { success: boolean, };
 
-export type CloudLoginClientKind = "web" | "desktop" | "tui" | "cli";
+export type CloudLoginClientKind = "web" | "desktop" | "tui" | "cli" | "mobile";
 
 export type CloudLoginStartRequest = { client_name: string, client_kind: CloudLoginClientKind, };
 

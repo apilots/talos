@@ -23,7 +23,7 @@ sha2 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 reqwest = { workspace = true }
-talos-cloud-sdk = { workspace = true }
+talos-cloud-sdk = { workspace = true, features = ["json-schema", "typescript"] }
 schemars = { workspace = true, features = ["derive"] }
 ts-rs = { workspace = true }
 

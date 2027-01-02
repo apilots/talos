@@ -2203,6 +2203,7 @@ enum class CloudLoginClientKind {
     @SerialName("desktop") `desktop`,
     @SerialName("tui") `tui`,
     @SerialName("cli") `cli`,
+    @SerialName("mobile") `mobile`,
 }
 
 @Serializable

@@ -113,6 +113,9 @@ def operations():
 
 def expand(behavior):
     scenarios = list(behavior["scenarios"])
+    directory = next(s for s in scenarios if s["id"] == "account-directory")
+    for name, identity in directory.get("loginVariants", {}).items():
+        scenarios.append(dict(directory, id=name, loginIdentity=identity))
     original = next(s for s in scenarios if s["id"] == RESUME)
     scenarios.remove(original)
     for name, args in schedules().items():

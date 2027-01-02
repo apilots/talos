@@ -196,7 +196,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
     private fun signIn(registering: Boolean) = replace {
         state.value = AccountState(SERVICE)
         api.checkService()
-        val request = api.startLogin(CloudLoginStartRequest(CloudLoginClientKind.web, "Talos Android"))
+        val request = api.startLogin(CloudLoginStartRequest(CloudLoginClientKind.mobile, "Talos Android"))
         currentCoroutineContext().ensureActive()
         attempt = request
         val waiting = AccountState(SERVICE, AccountPhase.Waiting, userCode = request.userCode, registering = registering)

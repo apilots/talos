@@ -8335,7 +8335,8 @@
         "web",
         "desktop",
         "tui",
-        "cli"
+        "cli",
+        "mobile"
       ],
       "type": "string"
     },
