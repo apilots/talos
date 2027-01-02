@@ -1,7 +1,7 @@
 import { connectDesktopSocket, prepareDesktopSocket } from "./desktop-route";
 export { prepareDesktopSocket, connectDesktopSocket } from "./desktop-route";
 import { readProductResponse } from "./response";
-import { reportBufferedUpload, signedRequest } from "./signed-request";
+import { abortError, reportBufferedUpload, signedRequest } from "./signed-request";
 export { signedRequest, computerRequestBinding } from "./signed-request";
 import {
   EventStreamContentType,
@@ -216,12 +216,6 @@ function xhrRequest(
     signal?.addEventListener("abort", abort, { once: true });
     xhr.send(options.body ?? null);
   });
-}
-
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
 }
 
 class BrowserStreamAdapter implements StreamAdapter {
