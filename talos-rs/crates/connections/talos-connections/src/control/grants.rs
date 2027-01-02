@@ -109,6 +109,11 @@ impl GrantAuthority {
         s.computers.values().map(|c| c.decisions.len()).sum()
     }
 
+    pub fn retired_revision_count(&self) -> usize {
+        let s = self.lock_and_prune();
+        s.retired_revisions.len()
+    }
+
     pub(super) fn device_changes(
         &self,
         issuer: &str,
@@ -359,25 +364,34 @@ impl GrantAuthority {
         if kind == RouteKind::Native || rev == 0 {
             return;
         }
-        let mut s = self.lock_and_prune();
-        s.retired_revisions
-            .entry((computer_id.into(), route_id.into(), kind))
-            .and_modify(|r| *r = (*r).max(rev))
-            .or_insert(rev);
+        let now = (self.clock)();
+        let mut s = self.lock_state();
+        s.prune_expired(now);
+        let retain_until = s.retired_retain_until(computer_id, route_id, kind, rev, now);
         s.pending_grants.retain(|_, g| {
             !(g.claims.binding.computer_id == computer_id
                 && g.claims.route_id == route_id
                 && g.claims.route_kind == kind
                 && g.claims.binding.binding_revision <= rev)
         });
-        let (epoch, limits) = (s.authority_epoch.clone(), s.limits);
+        let limits = s.limits;
+        for ((cid, _), comp) in &mut s.computers {
+            if cid == computer_id {
+                comp.revoke_decisions_where(K::AccessRevoked, limits, |d| {
+                    d.claims.route_id == route_id
+                        && d.claims.route_kind == kind
+                        && d.claims.binding.binding_revision <= rev
+                });
+            }
+        }
+        s.record_retired_binding(
+            (computer_id.into(), route_id.into(), kind),
+            rev,
+            retain_until,
+        );
+        let epoch = s.authority_epoch.clone();
         let key = (computer_id.into(), inc.into());
         if let Some(comp) = s.computers.get_mut(&key) {
-            comp.revoke_decisions_where(K::AccessRevoked, limits, |d| {
-                d.claims.route_id == route_id
-                    && d.claims.route_kind == kind
-                    && d.claims.binding.binding_revision <= rev
-            });
             let payload = ControlUpdatePayload::RetireBindingRevision {
                 route_id: route_id.into(),
                 route_kind: kind,
@@ -440,6 +454,8 @@ impl GrantAuthority {
         for comp in s.computers.values_mut() {
             comp.revoke_decisions_where(K::StaleAuthorityEpoch, limits, |_| true);
         }
+        let now = (self.clock)();
+        s.prune_expired(now);
         Ok(())
     }
 

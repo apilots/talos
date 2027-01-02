@@ -36,6 +36,7 @@ pub struct GrantAuthorityLimits {
     pub max_active_decisions_per_computer: usize,
     pub max_updates_per_computer: usize,
     pub max_revoked_proofs: usize,
+    pub max_retired_revisions: usize,
     pub max_revoked_decisions_per_computer: usize,
     pub max_sync_decisions: usize,
     pub grant_ttl_secs: i64,
@@ -52,6 +53,7 @@ impl Default for GrantAuthorityLimits {
             max_active_decisions_per_computer: 256,
             max_updates_per_computer: 256,
             max_revoked_proofs: 4096,
+            max_retired_revisions: 4096,
             max_revoked_decisions_per_computer: 256,
             max_sync_decisions: 256,
             grant_ttl_secs: MAX_ROUTE_GRANT_TTL_SECS,
@@ -62,6 +64,7 @@ impl Default for GrantAuthorityLimits {
 
 impl GrantAuthorityLimits {
     pub(crate) fn normalized(mut self) -> Self {
+        self.max_retired_revisions = self.max_retired_revisions.max(1);
         self.grant_ttl_secs = self.grant_ttl_secs.clamp(1, MAX_ROUTE_GRANT_TTL_SECS);
         self.session_ttl_secs = self.session_ttl_secs.clamp(1, MAX_ROUTE_SESSION_TTL_SECS);
         self

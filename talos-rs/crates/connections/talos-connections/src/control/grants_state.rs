@@ -6,6 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use talos_types::computer_routes::{
     AuthorizationDecisionRef, ControlUpdatePayload, CoveredDecisionStatus, HostControlUpdate,
     RouteFailureKind as K, RouteGrantClaims, RouteKind, COMPUTER_ROUTES_PROTOCOL_V1,
+    MAX_ROUTE_DESCRIPTOR_CACHE_SECS,
 };
 
 use super::{
@@ -48,6 +49,13 @@ pub(super) struct ComputerState {
     pub(super) revoked_order: VecDeque<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct RetiredBinding {
+    pub(super) revision: u64,
+    pub(super) deployment_revision: u64,
+    pub(super) retain_until: i64,
+}
+
 #[derive(Default)]
 pub(super) struct AuthorityState {
     pub(super) authority_epoch: String,
@@ -56,7 +64,7 @@ pub(super) struct AuthorityState {
     pub(super) account_generations: HashMap<AccountKey, u64>,
     pub(super) devices: HashMap<DeviceKey, DeviceRecord>,
     pub(super) revoked_proofs: HashMap<String, i64>,
-    pub(super) retired_revisions: HashMap<RouteBindKey, u64>,
+    pub(super) retired_revisions: HashMap<RouteBindKey, RetiredBinding>,
     pub(super) pending_grants: HashMap<[u8; 32], StoredGrant>,
     pub(super) computers: HashMap<CompIncKey, ComputerState>,
 }
@@ -161,12 +169,105 @@ impl AuthorityState {
     pub(super) fn prune_expired(&mut self, now: i64) {
         self.pending_grants.retain(|_, g| g.claims.expires_at > now);
         self.revoked_proofs.retain(|_, until| *until > now);
+        let current_dep = self.deployment_revision;
+        self.retired_revisions.retain(|_, entry| {
+            entry.deployment_revision >= current_dep || entry.retain_until > now
+        });
         for comp in self.computers.values_mut() {
             comp.decisions.retain(|_, d| d.max_session_expires_at > now);
             comp.revoked_decisions.retain(|_, (_, until)| *until > now);
             comp.revoked_order
                 .retain(|id| comp.revoked_decisions.contains_key(id));
         }
+    }
+
+    pub(super) fn retired_retain_until(
+        &self,
+        computer_id: &str,
+        route_id: &str,
+        kind: RouteKind,
+        rev: u64,
+        now: i64,
+    ) -> i64 {
+        let retention_secs = self
+            .limits
+            .grant_ttl_secs
+            .max(self.limits.session_ttl_secs)
+            .max(MAX_ROUTE_DESCRIPTOR_CACHE_SECS);
+        let mut retain_until = now.saturating_add(retention_secs);
+        for grant in self.pending_grants.values() {
+            let c = &grant.claims;
+            if c.binding.computer_id == computer_id
+                && c.route_id == route_id
+                && c.route_kind == kind
+                && c.binding.binding_revision <= rev
+            {
+                retain_until = retain_until.max(c.expires_at);
+            }
+        }
+        for ((cid, _), comp) in &self.computers {
+            if cid == computer_id {
+                for dec in comp.decisions.values() {
+                    let c = &dec.claims;
+                    if c.route_id == route_id
+                        && c.route_kind == kind
+                        && c.binding.binding_revision <= rev
+                    {
+                        retain_until = retain_until.max(dec.max_session_expires_at);
+                    }
+                }
+            }
+        }
+        retain_until
+    }
+
+    pub(super) fn supersede_deployment_revision(&mut self) {
+        if let Some(next) = self.deployment_revision.checked_add(1) {
+            self.deployment_revision = next;
+        } else {
+            self.authority_epoch = format!("epoch-{}", random_opaque_token(16));
+            self.deployment_revision = 1;
+        }
+        for device in self.devices.values() {
+            device.changes.send_replace(());
+        }
+        self.pending_grants.clear();
+        let limits = self.limits;
+        for comp in self.computers.values_mut() {
+            comp.revoke_decisions_where(K::StaleAuthorityEpoch, limits, |_| true);
+        }
+        self.retired_revisions.clear();
+    }
+
+    pub(super) fn record_retired_binding(
+        &mut self,
+        key: RouteBindKey,
+        rev: u64,
+        retain_until: i64,
+    ) {
+        if let Some(entry) = self.retired_revisions.get_mut(&key) {
+            entry.revision = entry.revision.max(rev);
+            entry.deployment_revision = self.deployment_revision;
+            entry.retain_until = entry.retain_until.max(retain_until);
+            return;
+        }
+        let limit = self.limits.max_retired_revisions.max(1);
+        if self.retired_revisions.len() >= limit {
+            let current_dep = self.deployment_revision;
+            self.retired_revisions
+                .retain(|_, entry| entry.deployment_revision >= current_dep);
+        }
+        if self.retired_revisions.len() >= limit {
+            self.supersede_deployment_revision();
+        }
+        self.retired_revisions.insert(
+            key,
+            RetiredBinding {
+                revision: rev,
+                deployment_revision: self.deployment_revision,
+                retain_until,
+            },
+        );
     }
 
     pub(super) fn invalidate_generation_scope(
@@ -292,7 +393,7 @@ impl AuthorityState {
     ) -> bool {
         self.retired_revisions
             .get(&(computer_id.into(), route_id.into(), kind))
-            .is_some_and(|r| rev <= *r)
+            .is_some_and(|entry| rev <= entry.revision)
     }
 }
 
