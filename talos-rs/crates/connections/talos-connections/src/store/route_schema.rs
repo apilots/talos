@@ -178,10 +178,7 @@ pub async fn run_route_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
         .await
         .map_err(storage_error("acquire connections database connection"))?;
     let existing = inspect_route_extension(&mut conn).await?;
-    sqlx::query(super::connector_commands::CREATE_COMMAND_JOURNAL)
-        .execute(&mut *conn)
-        .await
-        .map_err(storage_error("initialize connector command journal"))?;
+    super::connector_commands::migrate(&mut conn).await?;
     if existing {
         return Ok(());
     }

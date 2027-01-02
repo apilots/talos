@@ -1,5 +1,36 @@
 //! Negotiated per-Computer Tunnel transitions.
 use super::*;
+use talos_types::computer_routes::ConnectorCommandAction;
+
+fn restore_node_checkpoint(
+    control: &RouteControl,
+    authority_epoch: &str,
+    node_id: &str,
+    allocation_id: Option<&str>,
+    checkpoint: &crate::store::CommandCheckpoint,
+) {
+    let mut cmds = control.commands.lock().expect("connector commands");
+    if let Some(allocation_id) = allocation_id {
+        cmds.restore_checkpoint(
+            authority_epoch,
+            node_id,
+            allocation_id,
+            checkpoint.epoch,
+            checkpoint.retired_through,
+        );
+    } else if checkpoint.epoch > 0 {
+        cmds.restore_checkpoint(authority_epoch, node_id, "", checkpoint.epoch, 0);
+    }
+    for (tombstoned_alloc, retired_through) in &checkpoint.tombstones {
+        cmds.restore_checkpoint(
+            authority_epoch,
+            node_id,
+            tombstoned_alloc,
+            checkpoint.epoch,
+            *retired_through,
+        );
+    }
+}
 
 pub(super) async fn sync_tunnel_state_from_host(
     server: &ConnectionsServer,
@@ -21,7 +52,7 @@ pub(super) async fn sync_tunnel_state_from_host(
     let lease_tag = compute_lease_tag(node_id, &auth.token);
     let authority_epoch = control.authority_epoch();
     let mut generation = 0;
-    let mut last_epoch = 0;
+    let last_epoch;
     let mut short_circuit: Option<(u64, DesiredConnectorState, RouteStateResponseFenceHeaders)> =
         None;
 
@@ -61,13 +92,12 @@ pub(super) async fn sync_tunnel_state_from_host(
 
         report_tunnel_activities(control, owner_user_id, node_id, &req.activities).await?;
 
-        if let Some(binding) = server
+        let raw_binding = server
             .directory()
             .store()
             .get_route_binding(node_id)
-            .await?
-            .filter(|b| b.owner_user_id == owner_user_id)
-        {
+            .await?;
+        if let Some(binding) = raw_binding.filter(|b| b.owner_user_id == owner_user_id) {
             let revision = binding.revision;
             let allocation_id = binding.allocation_id.as_str();
             let checkpoint = server
@@ -78,17 +108,13 @@ pub(super) async fn sync_tunnel_state_from_host(
             generation = checkpoint.generation;
             last_epoch = checkpoint.epoch;
             if negotiated {
-                control
-                    .commands
-                    .lock()
-                    .expect("connector commands")
-                    .restore_checkpoint(
-                        &authority_epoch,
-                        node_id,
-                        allocation_id,
-                        last_epoch,
-                        checkpoint.retired_through,
-                    );
+                restore_node_checkpoint(
+                    control,
+                    &authority_epoch,
+                    node_id,
+                    Some(allocation_id),
+                    &checkpoint,
+                );
             } else if checkpoint.epoch > 0 {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
@@ -260,16 +286,36 @@ pub(super) async fn sync_tunnel_state_from_host(
                 }
                 RouteBindingState::Provisioning | RouteBindingState::Retired => {}
             }
+        } else {
+            let checkpoint = server
+                .directory()
+                .store()
+                .orphan_command_checkpoint(node_id)
+                .await?;
+            last_epoch = checkpoint.epoch;
+            if negotiated {
+                restore_node_checkpoint(control, &authority_epoch, node_id, None, &checkpoint);
+            } else if checkpoint.epoch > 0 {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "Negotiated connector commands are required for this Computer.",
+                ));
+            }
         }
 
         if negotiated && short_circuit.is_none() {
-            let current = server
+            let raw_current = server
                 .directory()
                 .store()
                 .get_route_binding(node_id)
-                .await?
-                .filter(|b| b.owner_user_id == owner_user_id);
-            if let Some(snapshot) = binding_to_fast_snapshot(current, generation) {
+                .await?;
+            let snapshot = match raw_current {
+                Some(b) if b.owner_user_id != owner_user_id => (b.state
+                    == RouteBindingState::Retired)
+                    .then_some(FencedBindingSnapshot::RetiredOrNone),
+                other => binding_to_fast_snapshot(other, generation),
+            };
+            if let Some(snapshot) = snapshot {
                 short_circuit = control
                     .commands
                     .lock()
@@ -291,8 +337,17 @@ pub(super) async fn sync_tunnel_state_from_host(
                     server
                         .directory()
                         .store()
-                        .save_command(node_id, cmd)
+                        .save_command(node_id, owner_user_id, cmd)
                         .await?;
+                }
+                if cmd.action == ConnectorCommandAction::Stop {
+                    control.authority().retire_binding_revision(
+                        node_id,
+                        &req.host_incarnation,
+                        &cmd.allocation_id,
+                        RouteKind::Tunnel,
+                        cmd.binding_revision,
+                    );
                 }
             }
             return Ok(result);
@@ -380,8 +435,17 @@ pub(super) async fn sync_tunnel_state_from_host(
             server
                 .directory()
                 .store()
-                .save_command(node_id, cmd)
+                .save_command(node_id, owner_user_id, cmd)
                 .await?;
+        }
+        if cmd.action == ConnectorCommandAction::Stop {
+            control.authority().retire_binding_revision(
+                node_id,
+                &req.host_incarnation,
+                &cmd.allocation_id,
+                RouteKind::Tunnel,
+                cmd.binding_revision,
+            );
         }
     }
     Ok(result)

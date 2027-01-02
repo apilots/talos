@@ -1,4 +1,5 @@
 mod connector_commands;
+pub(crate) use connector_commands::CommandCheckpoint;
 pub(crate) mod devices;
 mod route_bindings;
 mod route_cleanup;
