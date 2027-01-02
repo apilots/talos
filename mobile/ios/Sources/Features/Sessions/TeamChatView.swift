@@ -206,6 +206,7 @@ struct TeamThread: View {
                                         store.snapshot == nil || store.draft.pending != nil,
                                        reader: store.preferenceReader, initial: preferences,
                                        onModelResult: { store.composerResponse = $0 }, onUpdate: updatePreferences)
+                    .id([id, store.provider, context.member.id])
             }
         }
         .task(id: active ? preferenceRetry : nil) {

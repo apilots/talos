@@ -214,7 +214,7 @@ struct SessionModelSheet: View {
                         providerRow
                     }
                     models
-                    if store.creating && !store.catalogLoading { permissions }
+                    if store.creating { permissions.disabled(!store.catalogReady) }
                 }
             }
             .padding(.horizontal, 23)
@@ -290,12 +290,13 @@ struct SessionModelSheet: View {
     @ViewBuilder private var models: some View {
         if store.catalogLoading {
             ProgressView("正在加载模型…").font(.footnote).frame(maxWidth: .infinity, minHeight: 53)
-        } else {
-            if let error = store.catalogFailure {
-                note(LocalizedStringKey(error))
-                Button("重新加载") { store.refresh() }
-                    .foregroundStyle(TalosPalette.blue).frame(minHeight: 44)
-            }
+        }
+        if let error = store.catalogFailure {
+            note(LocalizedStringKey(error))
+            Button("重新加载") { Task { await store.loadCatalog(refresh: true) } }
+                .foregroundStyle(TalosPalette.blue).frame(minHeight: 44)
+        }
+        Group {
             if !store.models.isEmpty || store.draft.model != nil {
                 ModelDisclosure(selected: store.draft.model?.name, expanded: $showingModels) { query in
                     if query.isEmpty {
@@ -325,10 +326,11 @@ struct SessionModelSheet: View {
                     }
                     note("推理强度越高，回复可能需要更长时间。")
                 }
-            } else if store.catalogFailure == nil {
+            } else if !store.catalogLoading && store.catalogFailure == nil {
                 note("使用 Agent Provider 的默认模型。")
             }
         }
+        .disabled(!store.catalogReady)
     }
 
     private func note(_ text: LocalizedStringKey) -> some View {

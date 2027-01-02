@@ -55,7 +55,7 @@ final class ConversationStore {
     private(set) var models: [SessionModel] = []
     private(set) var permissionModes: [SessionPermissionMode] = []
     private(set) var defaultPermissionMode: SessionPermissionMode?
-    private var catalogReady = false
+    private(set) var catalogReady = false
     private var confirmedMode: SessionPermissionMode?
     private(set) var defaultAttachmentKinds: [String] = []
     private(set) var existingAttachmentKinds: [String] = []
@@ -491,6 +491,7 @@ final class ConversationStore {
     func selectProvider(_ id: String) {
         guard creating, !sending, provider != id, providers.contains(where: { $0.id == id }) else { return }
         catalogRevision += 1
+        catalogFailure = nil
         models = []
         catalogLoading = true
         catalogReady = false
@@ -567,7 +568,7 @@ final class ConversationStore {
         catalogReady = false
         catalogLoading = true
         catalogFailure = nil
-        models = []
+        if !refresh { models = [] }
         defer { if revision == catalogRevision { catalogLoading = false } }
         do {
             // On a known provider, overlap the two remote reads. Always revalidate
@@ -625,7 +626,6 @@ final class ConversationStore {
             }
         } catch {
             guard revision == catalogRevision, creating, !Task.isCancelled, scope.drafts.isCurrent else { return }
-            models = []
             catalogFailure = scope.explain(error, fallback: "暂时无法读取模型列表。")
         }
     }

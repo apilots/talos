@@ -9,6 +9,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import love.talos.ui.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import love.talos.sdk.*
 import love.talos.ui.TalosColors
@@ -51,17 +52,17 @@ internal fun TeamEditor(
     var successor by remember { mutableStateOf<TeamMember?>(null) }
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var loadFailed by remember { mutableStateOf(false) }
-    var retry by remember(draft.provider) { mutableIntStateOf(0) }
+    val provider = draft.provider
+    var retry by remember(provider) { mutableIntStateOf(0) }
+    var loadFailed by remember(provider, retry) { mutableStateOf(false) }
+    var loading by remember(provider, original, retry) { mutableStateOf(true) }
     var providers by remember { mutableStateOf(emptyList<String>()) }
-    var catalog by remember(draft.provider) { mutableStateOf<ProviderCatalog?>(null) }
+    var catalog by remember(provider) { mutableStateOf<ProviderCatalog?>(null) }
     val configuring = action == TeamAction.EDIT || action == TeamAction.ADD
-    val loading = configuring && catalog == null
     val needsSuccessor = action == TeamAction.HANDOFF ||
         (action == TeamAction.MOVE && member?.leader == true && roster.size > 1)
-    LaunchedEffect(edit, draft.provider, original, retry) {
+    LaunchedEffect(provider, original, retry) {
         if (!configuring) return@LaunchedEffect
-        loadFailed = false
         try {
             if (action == TeamAction.ADD && providers.isEmpty()) {
                 providers = gateway.providers()
@@ -83,9 +84,15 @@ internal fun TeamEditor(
                 }
                 return@LaunchedEffect
             }
-            catalog = gateway.providerCatalog(draft.provider, original?.id, refresh = retry > 0)
+            val fresh = gateway.providerCatalog(provider, original?.id, refresh = retry > 0)
+            ensureActive()
+            if (draft.provider != provider) return@LaunchedEffect
+            catalog = fresh
+            draft.selection?.let { draft = draft.copy(selection = it.withFreshModels(fresh.models)) }
         } catch (_: TalosException) {
             loadFailed = true
+        } finally {
+            loading = false
         }
     }
     fun close() {
@@ -99,10 +106,11 @@ internal fun TeamEditor(
             Text(listOfNotNull(computer, team?.name, member?.name).joinToString(" · "), color = TalosColors.dim)
             if (loadFailed) {
                 TextButton(onClick = { retry++ }) { Text(stringResource(R.string.worker_retry)) }
-            } else if (failed) {
+            }
+            if (failed) {
                 TextButton(onClick = { refresh(null) }) { Text(stringResource(R.string.team_action_failed)) }
-            } else if (loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else {
+            } else if (saving || (configuring && loading)) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (!failed && !saving && (!configuring || catalog != null)) {
                 val named = action in listOf(TeamAction.NEW, TeamAction.ADD, TeamAction.EDIT)
                 if (named) OutlinedTextField(draft.name, { draft = draft.copy(name = it) },
                     Modifier.fillMaxWidth(), singleLine = true, label = { Text(stringResource(R.string.team_name)) })
@@ -120,14 +128,14 @@ internal fun TeamEditor(
                         Text(stringResource(R.string.team_provider) + " · " + providerName(draft.provider))
                     }
                     if (draft.provider != "kernel") {
-                        TextButton(onClick = { catalog = null; retry++ }) {
+                        TextButton(enabled = !loading, onClick = { retry++ }) {
                             Text(stringResource(R.string.provider_refresh_models))
                         }
                     }
                     catalog?.let { models ->
                         val options = draft.selection ?: original?.metadata?.options(draft.provider, models)
                             ?: ProviderOptions(draft.provider)
-                        ProviderModels(models, options.model, options.effort, creating = true, enabled = true,
+                        ProviderModels(models, options.model, options.effort, creating = true, enabled = !loading && !loadFailed,
                             select = { draft = draft.copy(selection = ProviderOptions(draft.provider, it)) },
                             allowReset = true,
                             setEffort = { draft = draft.copy(selection = options.copy(effort = it)) })
@@ -147,7 +155,7 @@ internal fun TeamEditor(
                 val limit = if (action == TeamAction.NEW) 80 else 256
                 val valid = (!named || title.codePointCount(0, title.length) in 1..limit) &&
                     (!needsSuccessor || successor != null) && (action != TeamAction.MOVE || target != null)
-                Button(enabled = valid, onClick = {
+                Button(enabled = valid && (!configuring || (!loading && !loadFailed)), onClick = {
                     if (!saving) {
                         saving = true
                         scope.launch {

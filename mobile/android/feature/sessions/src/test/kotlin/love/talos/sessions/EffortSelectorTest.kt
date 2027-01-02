@@ -1,6 +1,7 @@
 package love.talos.sessions
 
 import love.talos.sdk.ProviderModel
+import love.talos.sdk.ProviderOptions
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
@@ -8,6 +9,16 @@ import org.junit.Test
 class EffortSelectorTest {
     private val model = ProviderModel("demo", "model", "Demo", listOf("low", "medium", "high", "xhigh", "max"),
         defaultEffort = "medium", reset = "required")
+
+    @Test fun refreshingDraftRebindsOnlyMatchingModelsAndSupportedEfforts() {
+        val draft = ProviderOptions("codex", model, "high")
+        val other = model.copy(provider = "other")
+        val fresh = model.copy(name = "Updated")
+        assertEquals(ProviderOptions("codex", fresh, "high"), draft.withFreshModels(listOf(other, fresh)))
+        val reduced = fresh.copy(efforts = listOf("low"), defaultEffort = "low")
+        assertEquals(ProviderOptions("codex", reduced), draft.withFreshModels(listOf(reduced)))
+        assertEquals(ProviderOptions("codex"), draft.withFreshModels(listOf(other)))
+    }
 
     @Test fun confirmedValueWinsOverModelDefault() {
         val choices = model.effortOptions(allowReset = true)

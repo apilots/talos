@@ -90,13 +90,14 @@ struct SessionPreferencesView: View {
                         Text(LocalizedStringKey(failure)).font(.subheadline).padding(.vertical)
                         Button("重新加载") { reload += 1 }
                             .foregroundStyle(TalosPalette.blue).frame(minHeight: 44)
-                    } else if let current {
+                    }
+                    if available, let current {
                         Group {
                             models(current)
                             if agentID == nil { permissions(current) }
                         }
-                        .disabled(locked || loading || pending != nil)
-                    } else {
+                        .disabled(locked || loading || pending != nil || failure != nil)
+                    } else if available && failure == nil {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 80)
                     }
                 }

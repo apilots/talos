@@ -273,13 +273,15 @@ private fun TeamsContent(
         }
         val action = if (creating) TeamEdit(TeamAction.NEW) else edit
         if (active != null && action != null) {
-            TeamEditor(active.gateway, action, team, active.teams, roster, computer, {
-                edit = null
-                if (creating) selected = null
-            }) { id ->
-                edit = null
-                if (creating) selected = id?.let { TeamSelection(active, teamId = it) }
-                active.refresh()
+            key(active.gateway, team?.teamId, action.action, action.member?.id) {
+                TeamEditor(active.gateway, action, team, active.teams, roster, computer, {
+                    edit = null
+                    if (creating) selected = null
+                }) { id ->
+                    edit = null
+                    if (creating) selected = id?.let { TeamSelection(active, teamId = it) }
+                    active.refresh()
+                }
             }
         }
     }
