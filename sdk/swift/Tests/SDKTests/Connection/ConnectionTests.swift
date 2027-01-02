@@ -150,7 +150,7 @@ struct ConnectionTests {
     }
 
     @Test func talosClientForComputerPreservesGatewayRoleAndIsolation() async throws {
-        let client = TalosClient(http: http())
+        let client = TalosClient(http: http(), automaticDevice: false)
         let computers = try await client.computers(credential)
         let first = try #require(computers.first)
         let byID = try client.forComputer(first.id, credential: credential)

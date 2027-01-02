@@ -87,7 +87,7 @@ struct OrdinarySessionTests {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let vault = TestVault()
-        let connections = TalosClient(http: Gateway.http("integration"))
+        let connections = TalosClient(http: Gateway.http("integration"), automaticDevice: false)
         let account = AccountCoordinator(service: connections, vault: vault,
                                          clearDrafts: { try SessionDraftStore.removeAll(userID: $0, root: root) },
                                          now: { Date(timeIntervalSince1970: 1) }, wait: { _ in })
