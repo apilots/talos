@@ -2,13 +2,13 @@
 import json
 import gzip
 from pathlib import Path
-import subprocess
 import base64
 import shutil
 from urllib.parse import urlencode
 from urllib.parse import unquote, urlsplit
 
 from fixture import ROOT, REPORT, data, require, wait_for, http
+from e2e_net import multipart_body, signed_raw_response
 from resources import settle_workspace
 from playwright.sync_api import expect
 
@@ -30,12 +30,12 @@ def verify_default_admission(cluster):
     results = []
     for case in [row for row in CASES if row['admission'] == 'default'] + [row for row in CASES if row['name'] in ('matrix-content.html', 'matrix-bundle.zip')]:
         metadata = json.dumps({'filename': case['name'], 'scope': {'type': 'personal'}, 'tags': [], 'metadata': {}})
-        response = subprocess.run(['curl', '--fail-with-body', '-sS', '--noproxy', '*', cluster.url + '/v1/files',
-            '-H', 'Authorization: Bearer ' + cluster.users['alice']['access_token'],
-            '-H', 'x-talos-computer: ' + node,
-            '-F', 'metadata=' + metadata + ';type=application/json',
-            '-F', 'file=@' + str(FIXTURES / case['name']) + ';type=application/octet-stream'], capture_output=True)
-        body = json.loads(response.stdout)
+        body, content_type = multipart_body([
+            ('metadata', None, 'application/json', metadata.encode()),
+            ('file', case['name'], 'application/octet-stream', (FIXTURES / case['name']).read_bytes()),
+        ])
+        _, body = signed_raw_response(cluster.url + '/v1/files', cluster.users['alice']['access_token'],
+                                      node, method='POST', body=body, content_type=content_type)
         if case['admission'] == 'default':
             file = data(body)['file']
             require(file['mimeType'] == case['mime'], 'Default admission MIME differed: ' + repr(file))
@@ -69,6 +69,8 @@ def exercise_formats(page, upload, *, native_pages=None, cases=CASES):
                 if native_pages:
                     surface = wait_for(lambda: next((child for child in native_pages(page)
                         if child.url.startswith('talos-preview:') and unquote(urlsplit(child.url).path).lstrip('/') == case['name']), None), 'Native format ' + case['name'])
+                elif viewer == 'image':
+                    surface = workspace.get_by_role('tabpanel', name=case['name'], exact=True)
                 else:
                     surface = workspace.frame_locator('iframe[title=' + json.dumps(case['name']) + ']:visible')
                 if viewer == 'image':
