@@ -28,7 +28,7 @@ use sqlx::{
     Connection, SqliteConnection,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -43,9 +43,10 @@ use talos_app_protocol::requests::ServerCapabilities;
 use talos_auth::{
     AuthService, CloudAuthService, CloudLoginCancelRequest, CloudLoginClientKind,
     CloudLoginService, CloudLoginStartRequest, CloudLoginStartResponse, CloudLoginStatusResponse,
-    CloudSessionCache, CloudSessionCacheManager, RequestIdentity, UserRole, UserType,
+    CloudSessionCache, CloudSessionCacheManager,
 };
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::ErrorCode;
+use talos_sdk::computer_routes::HEADER_ROUTE_DEVICE_PROOF;
 use talos_storage::SqliteStorage;
 use talos_types::{
     ApiResponse, AuthLogoutResponse, BrowserInputMode, CloudLoginCancelResponse, ConnectionAuth,
@@ -68,38 +69,9 @@ use tokio_util::sync::CancellationToken;
 
 type WsSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
-struct TestAuthService;
-
-#[async_trait::async_trait]
-impl AuthService for TestAuthService {
-    async fn logout(&self, _actor: &RequestIdentity) -> TalosResult<()> {
-        Ok(())
-    }
-    fn local_identity(&self, token: &str) -> TalosResult<RequestIdentity> {
-        let (user_id, role) = match token {
-            "alice-token" => ("alice", UserRole::User),
-            "bob-token" => ("bob", UserRole::User),
-            "admin-token" => ("admin", UserRole::Admin),
-            _ => {
-                return Err(TalosError::new(
-                    ErrorCode::Unauthenticated,
-                    "Unknown test token.",
-                ))
-            }
-        };
-        Ok(RequestIdentity {
-            user_id: user_id.to_owned(),
-            username: Some(user_id.to_owned()),
-            role,
-            user_type: UserType::Free,
-            auth_disabled: false,
-            access_token: Some(token.to_owned()),
-        })
-    }
-    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-        self.local_identity(token)
-    }
-}
+#[path = "../tests/support/native.rs"]
+mod native;
+use native::{enrollment, sign_native_binding, TestCloudAuth};
 
 struct TestHarness {
     addr: std::net::SocketAddr,
@@ -107,6 +79,8 @@ struct TestHarness {
     client: reqwest::Client,
     shutdown: CancellationToken,
     store: ConnectionsStore,
+    _cloud_auth: Option<TestCloudAuth>,
+    enrolled: tokio::sync::Mutex<HashSet<String>>,
 }
 
 impl Drop for TestHarness {
@@ -123,21 +97,46 @@ struct MockHostHandle {
 }
 
 impl TestHarness {
+    fn attach_server(
+        addr: std::net::SocketAddr,
+        client: reqwest::Client,
+        shutdown: CancellationToken,
+        store: ConnectionsStore,
+        cloud_auth: Option<TestCloudAuth>,
+    ) -> Self {
+        Self {
+            addr,
+            base_url: format!("http://{addr}"),
+            client,
+            shutdown,
+            store,
+            _cloud_auth: cloud_auth,
+            enrolled: tokio::sync::Mutex::new(HashSet::new()),
+        }
+    }
+
     async fn start(config: ConnectionsConfig) -> Self {
-        Self::start_with(config, Arc::new(TestAuthService), None, None).await
+        Self::start_with(config, None, None, None).await
     }
 
     async fn start_with(
         config: ConnectionsConfig,
-        auth: Arc<dyn AuthService>,
+        auth: Option<Arc<dyn AuthService>>,
         cloud_login: Option<Arc<CloudLoginService>>,
         webui_dir: Option<PathBuf>,
     ) -> Self {
         let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
             .unwrap();
-        run_migrations(storage.pool()).await.unwrap();
+        run_device_migrations(storage.pool()).await.unwrap();
         let store = ConnectionsStore::new(storage.pool().clone());
+        let (auth, cloud_auth) = match auth {
+            Some(auth) => (auth, None),
+            None => {
+                let cloud = TestCloudAuth::start().await;
+                (cloud.service(), Some(cloud))
+            }
+        };
         let mut server =
             ConnectionsServer::new(store.clone(), auth, config).with_webui_dir(webui_dir);
         if let Some(login) = cloud_login {
@@ -159,13 +158,94 @@ impl TestHarness {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap();
-        Self {
-            addr,
-            base_url: format!("http://{addr}"),
-            client,
-            shutdown,
-            store,
+        Self::attach_server(addr, client, shutdown, store, cloud_auth)
+    }
+
+    async fn enroll_device(&self, token: &str, computer_id: &str) {
+        let mut enrolled = self.enrolled.lock().await;
+        if enrolled.contains(token) {
+            return;
         }
+        let (body, proof) = enrollment(token, computer_id).await;
+        let device_key_id = &body.device_key_id;
+        let resp = self
+            .client
+            .post(format!(
+                "{}/v1/computers/{computer_id}/resolve",
+                self.base_url
+            ))
+            .bearer_auth(token)
+            .header(HEADER_DEVICE_KEY_ID, device_key_id)
+            .header(HEADER_ROUTE_DEVICE_PROOF, &proof)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "device enrollment via /resolve must succeed"
+        );
+        enrolled.insert(token.to_owned());
+    }
+
+    async fn native_request(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: &str,
+        computer_id: &str,
+        body: Option<&[u8]>,
+        content_type: Option<&str>,
+        range: Option<&str>,
+    ) -> reqwest::RequestBuilder {
+        let binding = talos_types::computer_request_binding(
+            method.as_str(),
+            path_and_query,
+            body.unwrap_or_default(),
+            content_type.unwrap_or_default(),
+            range.unwrap_or_default(),
+        );
+        let (device_key_id, proof) = sign_native_binding(token, computer_id, &binding).await;
+        let mut req = self
+            .client
+            .request(method, format!("{}{path_and_query}", self.base_url))
+            .bearer_auth(token)
+            .header("x-talos-computer", computer_id)
+            .header(HEADER_NEGOTIATED_NATIVE_FALLBACK, "native")
+            .header(HEADER_DEVICE_KEY_ID, device_key_id)
+            .header(HEADER_ROUTE_DEVICE_PROOF, proof);
+        if let Some(ct) = content_type {
+            req = req.header(reqwest::header::CONTENT_TYPE, ct);
+        }
+        if let Some(r) = range {
+            req = req.header(reqwest::header::RANGE, r);
+        }
+        if let Some(bytes) = body {
+            req = req.body(bytes.to_vec());
+        }
+        req
+    }
+
+    async fn native_json_request<B: Serialize>(
+        &self,
+        method: Method,
+        path_and_query: &str,
+        token: &str,
+        computer_id: &str,
+        body: &B,
+    ) -> reqwest::RequestBuilder {
+        let encoded = serde_json::to_vec(body).unwrap();
+        self.native_request(
+            method,
+            path_and_query,
+            token,
+            computer_id,
+            Some(&encoded),
+            Some("application/json"),
+            None,
+        )
+        .await
     }
 
     async fn call<B: Serialize>(
@@ -176,18 +256,29 @@ impl TestHarness {
         computer: Option<&str>,
         body: Option<&B>,
     ) -> (StatusCode, Vec<u8>) {
-        let mut req = self
-            .client
-            .request(method, format!("{}{path}", self.base_url));
-        if let Some(t) = token {
-            req = req.bearer_auth(t);
-        }
-        if let Some(c) = computer {
-            req = req.header("x-talos-computer", c);
-        }
-        if let Some(b) = body {
-            req = req.json(b);
-        }
+        let req = match (token, computer) {
+            (Some(t), Some(c)) => {
+                let encoded = body.map(|b| serde_json::to_vec(b).unwrap());
+                let content_type = encoded.as_ref().map(|_| "application/json");
+                self.native_request(method, path, t, c, encoded.as_deref(), content_type, None)
+                    .await
+            }
+            _ => {
+                let mut req = self
+                    .client
+                    .request(method, format!("{}{path}", self.base_url));
+                if let Some(t) = token {
+                    req = req.bearer_auth(t);
+                }
+                if let Some(c) = computer {
+                    req = req.header("x-talos-computer", c);
+                }
+                if let Some(b) = body {
+                    req = req.json(b);
+                }
+                req
+            }
+        };
         let resp = req.send().await.unwrap();
         (resp.status(), resp.bytes().await.unwrap().to_vec())
     }
@@ -223,7 +314,9 @@ impl TestHarness {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
-        decode_success(&bytes)
+        let created: CreatedNode = decode_success(&bytes);
+        self.enroll_device(token, &created.node.node_id).await;
+        created
     }
 
     async fn register_computer(
@@ -244,21 +337,43 @@ impl TestHarness {
         decode_success(&bytes)
     }
 
-    async fn open_desktop_ws(&self, stream_id: &str, ticket: &str, token: &str) -> WsSocket {
+    async fn open_desktop_ws_with_proof(
+        &self,
+        stream_id: &str,
+        ticket: &str,
+        token: &str,
+        device_proof: Option<&str>,
+    ) -> WsSocket {
         let mut req = format!("ws://{}/v1/desktop/stream?streamId={stream_id}", self.addr)
             .into_client_request()
             .unwrap();
         req.headers_mut()
             .insert("origin", format!("http://{}", self.addr).parse().unwrap());
         let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-        ws.send(Message::Text(
-            json!({ "ticket": ticket, "accessToken": token })
-                .to_string()
-                .into(),
-        ))
-        .await
-        .unwrap();
+        let payload = match device_proof {
+            Some(proof) => {
+                json!({ "ticket": ticket, "accessToken": token, "deviceProof": proof })
+            }
+            None => json!({ "ticket": ticket, "accessToken": token }),
+        };
+        ws.send(Message::Text(payload.to_string().into()))
+            .await
+            .unwrap();
         ws
+    }
+
+    async fn open_desktop_ws(
+        &self,
+        computer_id: &str,
+        stream_id: &str,
+        ticket: &str,
+        token: &str,
+    ) -> WsSocket {
+        let uri = format!("/v1/desktop/stream?streamId={stream_id}");
+        let binding = talos_types::computer_request_binding("GET", &uri, ticket.as_bytes(), "", "");
+        let (_, proof) = sign_native_binding(token, computer_id, &binding).await;
+        self.open_desktop_ws_with_proof(stream_id, ticket, token, Some(&proof))
+            .await
     }
 
     async fn connect_host(&self, label: &'static str, auth: ConnectionAuth) -> MockHostHandle {
@@ -606,6 +721,17 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         )
         .await;
 
+    // Unsigned Native product request without device proof is rejected.
+    let unsigned = h
+        .client
+        .get(format!("{}/v1/workspace/info", h.base_url))
+        .bearer_auth("alice-token")
+        .header("x-talos-computer", &id_a)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsigned.status(), StatusCode::FORBIDDEN);
+
     for (target, expected) in [(&id_a, "comp_a"), (&id_b, "comp_b")] {
         let (s, b) = h
             .call::<()>(
@@ -619,7 +745,9 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(decode_success::<Value>(&b)["computer"], expected);
     }
+    // Enrolled foreign accounts with valid device proofs still fail owner isolation.
     for foreign in ["bob-token", "admin-token"] {
+        let _ = h.create_computer(foreign, "Foreign-Own").await;
         let (s, _) = h
             .call::<()>(
                 Method::GET,
@@ -650,13 +778,13 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
     assert_eq!(ps, StatusCode::OK);
     let desc: FilePreviewDescriptor = decode_success(&pb);
     assert_eq!(desc.preview_id, host_a.preview_id);
-    let preview_host = url::Url::parse(desc.resource_base_url.as_deref().unwrap())
-        .unwrap()
-        .host_str()
-        .unwrap()
-        .to_owned();
-    assert!(preview_host.starts_with("r-") && preview_host.ends_with(".preview.example.test"));
+    assert!(
+        desc.resource_base_url.is_none(),
+        "signed Native routes must not expose unsigned preview subdomains"
+    );
 
+    let preview_route = PreviewSubdomainRoute::new(&id_a, &host_a.preview_id).unwrap();
+    let preview_host = format!("{}.preview.example.test", preview_route.host_label());
     let pget = h
         .client
         .get(format!("{}/index.html", h.base_url))
@@ -664,11 +792,7 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(pget.status(), StatusCode::OK);
-    assert_eq!(
-        pget.bytes().await.unwrap().as_ref(),
-        b"preview-bytes-comp_a"
-    );
+    assert_eq!(pget.status(), StatusCode::SERVICE_UNAVAILABLE);
     let ppost = h
         .client
         .post(format!("{}/index.html", h.base_url))
@@ -676,7 +800,22 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         .send()
         .await
         .unwrap();
-    assert_eq!(ppost.status(), StatusCode::FORBIDDEN);
+    assert_eq!(ppost.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let (auth_preview_s, auth_preview_b) = h
+        .call::<()>(
+            Method::GET,
+            &format!(
+                "/v1/file-previews/resources/{}/index.html",
+                host_a.preview_id
+            ),
+            Some("alice-token"),
+            Some(&id_a),
+            None,
+        )
+        .await;
+    assert_eq!(auth_preview_s, StatusCode::OK);
+    assert_eq!(auth_preview_b, b"preview-bytes-comp_a");
 
     let mcp_req = McpAuthenticationStartRequest {
         node_id: None,
@@ -810,8 +949,20 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
         ("dt-secret-1", "ds-1")
     );
 
+    // Missing deviceProof is rejected without consuming the ticket.
+    let mut ws_unsigned = h
+        .open_desktop_ws_with_proof("ds-1", "dt-secret-1", "alice-token", None)
+        .await;
+    let unsigned_outcome = tokio::time::timeout(Duration::from_secs(3), ws_unsigned.next())
+        .await
+        .unwrap();
+    assert!(matches!(
+        unsigned_outcome,
+        None | Some(Ok(Message::Close(_))) | Some(Err(_))
+    ));
+
     let mut ws1 = h
-        .open_desktop_ws("ds-1", "dt-secret-1", "alice-token")
+        .open_desktop_ws(&id_a, "ds-1", "dt-secret-1", "alice-token")
         .await;
     let payload = b"RFB 003.008\n".to_vec();
     ws1.send(Message::Binary(payload.clone().into()))
@@ -833,7 +984,7 @@ async fn remote_desktop_websocket_routes_by_ticket_over_relay_media_stream() {
     assert_eq!(echoed, payload);
 
     let mut ws2 = h
-        .open_desktop_ws("ds-1", "dt-secret-1", "alice-token")
+        .open_desktop_ws(&id_a, "ds-1", "dt-secret-1", "alice-token")
         .await;
     let second_outcome = tokio::time::timeout(Duration::from_secs(3), ws2.next())
         .await

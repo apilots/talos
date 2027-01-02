@@ -5808,6 +5808,7 @@ dependencies = [
  "talos-error",
  "talos-logging",
  "talos-relay-server",
+ "talos-sdk",
  "talos-storage",
  "talos-types",
  "tempfile",

@@ -6,11 +6,12 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
     let default_storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(default_storage.pool()).await.unwrap();
+    run_device_migrations(default_storage.pool()).await.unwrap();
     let default_store = ConnectionsStore::new(default_storage.pool().clone());
+    let default_cloud = TestCloudAuth::start().await;
     let default_server = ConnectionsServer::new(
         default_store.clone(),
-        Arc::new(TestAuthService),
+        default_cloud.service(),
         ConnectionsConfig::default(),
     );
     assert_eq!(
@@ -28,13 +29,13 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
             .await
             .unwrap();
     });
-    let default_h = TestHarness {
-        addr: default_addr,
-        base_url: format!("http://{default_addr}"),
-        client: reqwest::Client::new(),
-        shutdown: default_shutdown.clone(),
-        store: default_store.clone(),
-    };
+    let default_h = TestHarness::attach_server(
+        default_addr,
+        reqwest::Client::new(),
+        default_shutdown.clone(),
+        default_store.clone(),
+        Some(default_cloud),
+    );
     let c0 = default_h.create_computer("alice-token", "Default30s").await;
     let l0 = default_h
         .register_computer(&c0.node.node_id, &c0.credential.token, None)
@@ -109,15 +110,13 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
     let storage = SqliteStorage::new_with_max_connections(":memory:", 4)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
     let store = ConnectionsStore::new(storage.pool().clone());
     let interval = Duration::from_millis(800);
-    let server = ConnectionsServer::new(
-        store.clone(),
-        Arc::new(TestAuthService),
-        ConnectionsConfig::default(),
-    )
-    .with_relay_validation_interval(interval);
+    let cloud = TestCloudAuth::start().await;
+    let server =
+        ConnectionsServer::new(store.clone(), cloud.service(), ConnectionsConfig::default())
+            .with_relay_validation_interval(interval);
     let shutdown = CancellationToken::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -129,13 +128,13 @@ async fn idle_100_wss_connections_periodic_sqlite_reads_stay_within_budget() {
             .await
             .unwrap();
     });
-    let h = TestHarness {
+    let h = TestHarness::attach_server(
         addr,
-        base_url: format!("http://{addr}"),
-        client: reqwest::Client::new(),
-        shutdown: shutdown.clone(),
-        store: store.clone(),
-    };
+        reqwest::Client::new(),
+        shutdown.clone(),
+        store.clone(),
+        Some(cloud),
+    );
 
     const CONN_COUNT: usize = 100;
     let mut hosts = Vec::with_capacity(CONN_COUNT);

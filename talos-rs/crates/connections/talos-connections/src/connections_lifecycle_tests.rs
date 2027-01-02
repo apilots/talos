@@ -212,11 +212,12 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("connections.db");
     let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
 
+    let cloud_v1 = TestCloudAuth::start().await;
     let server_v1 = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud_v1.service(),
         ConnectionsConfig::default(),
     );
     let shutdown_v1 = CancellationToken::new();
@@ -230,16 +231,16 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
             .await
             .unwrap();
     });
-    let h1 = TestHarness {
-        addr: addr_v1,
-        base_url: format!("http://{addr_v1}"),
-        client: reqwest::Client::builder()
+    let h1 = TestHarness::attach_server(
+        addr_v1,
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap(),
-        shutdown: shutdown_v1.clone(),
-        store: server_v1.directory().store().clone(),
-    };
+        shutdown_v1.clone(),
+        server_v1.directory().store().clone(),
+        Some(cloud_v1),
+    );
 
     let comp = h1.create_computer("alice-token", "Workstation").await;
     let node_id = comp.node.node_id.clone();
@@ -320,9 +321,10 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
     // Simulate process restart against the same SQLite store (still holding fresh lease & heartbeat).
     shutdown_v1.cancel();
     task_v1.await.unwrap();
+    let cloud_v2 = TestCloudAuth::start().await;
     let server_v2 = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud_v2.service(),
         ConnectionsConfig::default(),
     );
     let shutdown_v2 = CancellationToken::new();
@@ -336,16 +338,16 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
             .await
             .unwrap();
     });
-    let h2 = TestHarness {
-        addr: addr_v2,
-        base_url: format!("http://{addr_v2}"),
-        client: reqwest::Client::builder()
+    let h2 = TestHarness::attach_server(
+        addr_v2,
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap(),
-        shutdown: shutdown_v2.clone(),
-        store: server_v2.directory().store().clone(),
-    };
+        shutdown_v2.clone(),
+        server_v2.directory().store().clone(),
+        Some(cloud_v2),
+    );
 
     let (_, b_restart_get) = h2
         .call::<()>(

@@ -37,6 +37,7 @@ url = "2"
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+talos-sdk.workspace = true
 tempfile = "3"
 tokio-tungstenite = "0.29"
 

@@ -132,21 +132,17 @@ async fn stale_read_cannot_install_lease_cancel_replacement_or_extend_deadline()
 
 async fn start_real_connections_server() -> (
     ConnectionsServer,
-    SocketAddr,
-    reqwest::Client,
+    TestHarness,
     CancellationToken,
     tokio::task::JoinHandle<()>,
 ) {
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
     let store = ConnectionsStore::new(storage.pool().clone());
-    let server = ConnectionsServer::new(
-        store,
-        Arc::new(TestAuthService),
-        ConnectionsConfig::default(),
-    );
+    let cloud_auth = TestCloudAuth::start().await;
+    let server = ConnectionsServer::new(store, cloud_auth.service(), ConnectionsConfig::default());
     let shutdown = CancellationToken::new();
     let router = server.router(shutdown.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -162,7 +158,14 @@ async fn start_real_connections_server() -> (
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    (server, addr, client, shutdown, task)
+    let harness = TestHarness::attach_server(
+        addr,
+        client,
+        shutdown.clone(),
+        server.directory().store().clone(),
+        Some(cloud_auth),
+    );
+    (server, harness, shutdown, task)
 }
 
 struct ActiveStreamsHost {
@@ -303,16 +306,9 @@ async fn connect_streaming_host(addr: SocketAddr, auth: ConnectionAuth) -> Activ
 
 #[tokio::test]
 async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_100ms() {
-    let (server, addr, client, shutdown, server_task) = start_real_connections_server().await;
-    let base_url = format!("http://{addr}");
+    let (server, h_temp, shutdown, server_task) = start_real_connections_server().await;
+    let addr = h_temp.addr;
     let owner = Actor::regular("alice");
-    let h_temp = TestHarness {
-        addr,
-        base_url: base_url.clone(),
-        client: client.clone(),
-        shutdown: shutdown.clone(),
-        store: server.directory().store().clone(),
-    };
 
     for transition in ["disable", "rotate", "unregister", "reregister", "delete"] {
         let comp = h_temp
@@ -329,10 +325,17 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
         let host = connect_streaming_host(addr, auth.clone()).await;
 
         // Open active HTTP stream, SSE stream, and Media stream concurrently.
-        let mut http_resp = client
-            .get(format!("{base_url}/v1/files/stream-1"))
-            .bearer_auth("alice-token")
-            .header("x-talos-computer", &node_id)
+        let mut http_resp = h_temp
+            .native_request(
+                Method::GET,
+                "/v1/files/stream-1",
+                "alice-token",
+                &node_id,
+                None,
+                None,
+                None,
+            )
+            .await
             .send()
             .await
             .unwrap();
@@ -342,10 +345,17 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
             b"chunk-1"
         );
 
-        let mut sse_resp = client
-            .get(format!("{base_url}/v1/sessions/s1/events"))
-            .bearer_auth("alice-token")
-            .header("x-talos-computer", &node_id)
+        let mut sse_resp = h_temp
+            .native_request(
+                Method::GET,
+                "/v1/sessions/s1/events",
+                "alice-token",
+                &node_id,
+                None,
+                None,
+                None,
+            )
+            .await
             .send()
             .await
             .unwrap();
@@ -493,17 +503,11 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
 
 #[tokio::test]
 async fn circular_ownership_removed_weak_directory_and_relay_expire_after_shutdown() {
-    let (server, addr, client, shutdown, server_task) = start_real_connections_server().await;
+    let (server, h_temp, shutdown, server_task) = start_real_connections_server().await;
+    let addr = h_temp.addr;
     let weak_dir = Arc::downgrade(server.directory());
     let weak_relay = server.relay().downgrade_inner();
 
-    let h_temp = TestHarness {
-        addr,
-        base_url: format!("http://{addr}"),
-        client,
-        shutdown: shutdown.clone(),
-        store: server.directory().store().clone(),
-    };
     let comp = h_temp.create_computer("alice-token", "PresenceBox").await;
     let node_id = comp.node.node_id.clone();
 

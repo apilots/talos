@@ -26,6 +26,12 @@ async fn health_and_capabilities_match_frontend_connections_contract() {
     assert_eq!(cap_status, StatusCode::OK);
     let caps: ServerCapabilities = decode_success(&cap_bytes);
     assert!(caps.relay);
+    assert_eq!(
+        caps.computer_routes
+            .as_ref()
+            .and_then(|routes| routes.validate(caps.relay).ok()),
+        Some(PublicForwarderKind::Native)
+    );
 }
 
 #[tokio::test]
@@ -128,7 +134,7 @@ async fn auth_and_user_endpoints_match_gateway_http_contract() {
     let cloud_auth = Arc::new(CloudAuthService::new(&cloud_url));
     let h = TestHarness::start_with(
         ConnectionsConfig::default(),
-        cloud_auth,
+        Some(cloud_auth),
         Some(cloud_login),
         None,
     )
@@ -248,13 +254,7 @@ async fn webui_static_serving_falls_back_to_index_while_preserving_api_and_relay
     std::fs::write(assets.join("app.js"), "console.log('ok');").unwrap();
     std::fs::write(root.path().join("secret.txt"), "top-secret").unwrap();
 
-    let h = TestHarness::start_with(
-        ConnectionsConfig::default(),
-        Arc::new(TestAuthService),
-        None,
-        Some(webui),
-    )
-    .await;
+    let h = TestHarness::start_with(ConnectionsConfig::default(), None, None, Some(webui)).await;
 
     let (s_root, b_root) = h.call::<()>(Method::GET, "/", None, None, None).await;
     assert_eq!(s_root, StatusCode::OK);
@@ -602,7 +602,7 @@ async fn preview_subdomain_origin_isolation_blocks_connections_and_webui_and_rej
             cloud_auth_url: None,
             ..Default::default()
         },
-        Arc::new(TestAuthService),
+        None,
         None,
         Some(webui.path().to_path_buf()),
     )
@@ -626,26 +626,12 @@ async fn preview_subdomain_origin_isolation_blocks_connections_and_webui_and_rej
     let route = PreviewSubdomainRoute::new(&node_id, &host.preview_id).unwrap();
     let valid_preview_host = format!("{}.preview.example.test", route.host_label());
 
-    // (a) Valid preview subdomain serves preview assets including paths starting with /v1/.
-    for path in ["/index.html", "/v1/app.js", "/v1/desktop/stream"] {
-        let resp = h
-            .client
-            .get(format!("{}{path}", h.base_url))
-            .header(reqwest::header::HOST, &valid_preview_host)
-            .header(reqwest::header::AUTHORIZATION, "Bearer alice-token")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "preview path {path}");
-        assert_eq!(
-            resp.bytes().await.unwrap().as_ref(),
-            b"preview-bytes-studio",
-            "preview path {path} must hit forward_preview, not Connections API"
-        );
-    }
-
-    // (b) Valid preview subdomain CANNOT access Connections API/WS/health/WebUI even with auth.
+    // (a) Unsigned preview subdomains are disabled under signed Native enforcement and
+    // cannot reach preview forwarding, Connections API/WS/health, or WebUI even with auth.
     for path in [
+        "/index.html",
+        "/v1/app.js",
+        "/v1/desktop/stream",
         "/health",
         "/v1/capabilities",
         "/v1/user",
@@ -662,16 +648,14 @@ async fn preview_subdomain_origin_isolation_blocks_connections_and_webui_and_rej
             .send()
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "path {path}");
-        let body = resp.bytes().await.unwrap();
         assert_eq!(
-            body.as_ref(),
-            b"preview-bytes-studio",
-            "preview host on {path} must stay confined to forward_preview"
+            resp.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "preview host on {path} must be disabled under signed Native"
         );
     }
 
-    // (c) Non-r- or malformed subdomains under preview_base_url are strictly rejected
+    // (b) Non-r- or malformed subdomains under preview_base_url are likewise blocked
     // and never fall through to /health, /v1/computers, /v1/desktop/stream, or WebUI.
     for bad_host in [
         "evil.preview.example.test",
@@ -692,7 +676,7 @@ async fn preview_subdomain_origin_isolation_blocks_connections_and_webui_and_rej
                 .unwrap();
             assert_eq!(
                 resp.status(),
-                StatusCode::BAD_REQUEST,
+                StatusCode::SERVICE_UNAVAILABLE,
                 "bad preview host {bad_host} on {path} must be rejected"
             );
         }
@@ -915,7 +899,10 @@ async fn cors_allows_cross_origin_connections_requests_while_preserving_preview_
         .send()
         .await
         .unwrap();
-    assert_eq!(bad_preview_preflight.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bad_preview_preflight.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
     assert!(bad_preview_preflight
         .headers()
         .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
