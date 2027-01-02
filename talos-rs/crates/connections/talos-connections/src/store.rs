@@ -582,30 +582,97 @@ impl ConnectionsStore {
     }
 
     pub async fn revoke_node(&self, owner_user_id: &str, node_id: &str) -> TalosResult<bool> {
+        self.revoke_node_at(owner_user_id, node_id, chrono::Utc::now().timestamp())
+            .await
+    }
+
+    pub async fn revoke_node_at(
+        &self,
+        owner_user_id: &str,
+        node_id: &str,
+        now: i64,
+    ) -> TalosResult<bool> {
         let _change = self.pages.changing(owner_user_id);
-        let result = sqlx::query(
-            "UPDATE agent_nodes SET \
-                revoked = 1, \
-                status = 'disabled', \
-                display_name = '', \
-                credential_hash = NULL, \
-                credential_expires_at = NULL, \
-                lease_token_hash = NULL, \
-                lease_expires_at = NULL, \
-                last_heartbeat_at = NULL, \
-                health = 'unknown', \
-                system_info = NULL, \
-                created_at = 0, \
-                updated_at = 0 \
-             WHERE node_id = ? AND owner_user_id = ? AND revoked = 0",
+        // The first statement is the node update. Deployments without a route
+        // database must still be able to revoke the Computer.
+        let mut conn = self
+            .pool
+            .begin()
+            .await
+            .map_err(storage_error("begin Computer revocation transaction"))?;
+        let value = revoke_node_and_fence_tx(&mut conn, owner_user_id, node_id, now).await?;
+        conn.commit()
+            .await
+            .map_err(storage_error("commit Computer revocation transaction"))?;
+        Ok(value)
+    }
+}
+
+async fn revoke_node_and_fence_tx(
+    conn: &mut SqliteConnection,
+    owner_user_id: &str,
+    node_id: &str,
+    now: i64,
+) -> TalosResult<bool> {
+    let result = sqlx::query(
+        "UPDATE agent_nodes SET \
+            revoked = 1, \
+            status = 'disabled', \
+            display_name = '', \
+            credential_hash = NULL, \
+            credential_expires_at = NULL, \
+            lease_token_hash = NULL, \
+            lease_expires_at = NULL, \
+            last_heartbeat_at = NULL, \
+            health = 'unknown', \
+            system_info = NULL, \
+            created_at = 0, \
+            updated_at = 0 \
+         WHERE node_id = ? AND owner_user_id = ? AND revoked = 0",
+    )
+    .bind(node_id)
+    .bind(owner_user_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("revoke Computer"))?;
+
+    let revoked_now = result.rows_affected() > 0;
+    let owner_revoked = if revoked_now {
+        true
+    } else {
+        sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agent_nodes WHERE node_id = ? AND owner_user_id = ? AND revoked <> 0)",
         )
         .bind(node_id)
         .bind(owner_user_id)
-        .execute(&self.pool)
+        .fetch_one(&mut *conn)
         .await
-        .map_err(storage_error("revoke Computer"))?;
-        Ok(result.rows_affected() > 0)
+        .map_err(storage_error("check revoked Computer owner"))?
+    };
+
+    if owner_revoked {
+        let route_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master \
+             WHERE type = 'table' AND name IN ('computer_route_bindings', 'computer_route_cleanup_jobs')",
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(storage_error("check route tables during revocation"))?;
+        if route_tables == 2 {
+            let job_id = format!("cln-{}", uuid::Uuid::new_v4().simple());
+            let _ = route_cleanup::fence_and_enqueue_unlink_tx(
+                conn,
+                owner_user_id,
+                node_id,
+                &job_id,
+                now,
+                0,
+            )
+            .await?;
+        }
     }
+
+    Ok(revoked_now)
 }
 
 fn row_to_stored_node(row: &SqliteRow) -> TalosResult<StoredNode> {

@@ -111,10 +111,26 @@ impl ConnectionsStore {
     ) -> TalosResult<Option<StoredRouteBinding>> {
         let mut conn = self.begin_route_mutation().await?;
         let value =
-            fence_and_enqueue_unlink_tx(&mut conn, owner_user_id, node_id, job_id, now).await?;
+            fence_and_enqueue_unlink_tx(&mut conn, owner_user_id, node_id, job_id, now, now)
+                .await?;
         conn.commit()
             .await
             .map_err(storage_error("commit unlink fence transaction"))?;
+        Ok(value)
+    }
+
+    /// Reconcile any revoked `agent_nodes` that still have a non-retired route binding without
+    /// an active forced `unlinked` cleanup job. Idempotent and owner-fenced.
+    pub async fn reconcile_revoked_node_bindings(
+        &self,
+        limit: usize,
+        now: i64,
+    ) -> TalosResult<Vec<StoredRouteBinding>> {
+        let mut conn = self.begin_route_mutation().await?;
+        let value = reconcile_revoked_node_bindings_tx(&mut conn, limit, now).await?;
+        conn.commit()
+            .await
+            .map_err(storage_error("commit revoked node reconciliation"))?;
         Ok(value)
     }
 

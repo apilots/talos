@@ -88,6 +88,7 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
     node_id: &str,
     job_id: &str,
     now: i64,
+    initial_next_retry_at: i64,
 ) -> TalosResult<Option<StoredRouteBinding>> {
     let row = sqlx::query(&format!(
         "SELECT {ROUTE_BINDING_COLUMNS} FROM computer_route_bindings \
@@ -122,25 +123,79 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
         .map(row_to_route_binding)
         .transpose()?;
 
-    let dns_json = encode_json(&binding.dns_record_ids, "unlink DNS records")?;
-    let upgraded = sqlx::query(
-        "UPDATE computer_route_cleanup_jobs SET \
-            reason = 'unlinked', state = 'deleting_provider', \
-            tunnel_id = COALESCE(?, tunnel_id), dns_records_json = ?, \
-            next_retry_at = ?, updated_at = ? \
-         WHERE node_id = ? AND revision = ? AND state NOT IN ('completed', 'cancelled')",
+    let has_commands_table: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'computer_connector_commands')",
     )
-    .bind(binding.tunnel_id.as_deref())
-    .bind(&dns_json)
-    .bind(now)
-    .bind(now)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(storage_error("check connector commands table on unlink"))?;
+    if has_commands_table {
+        sqlx::query(
+            "UPDATE computer_connector_commands SET \
+                epoch = epoch + 1, \
+                retired_through = MAX(retired_through, ?), \
+                stopped = CASE WHEN allocation_id = ? THEN stopped ELSE 0 END \
+             WHERE node_id = ? AND epoch < 9223372036854775807",
+        )
+        .bind(binding.revision as i64)
+        .bind(&binding.allocation_id)
+        .bind(&binding.node_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("fence connector command on unlink"))?;
+    }
+
+    let existing_row = sqlx::query(&format!(
+        "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs \
+         WHERE node_id = ? AND revision = ? AND state NOT IN ('completed', 'cancelled')"
+    ))
     .bind(node_id)
     .bind(binding.revision as i64)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await
-    .map_err(storage_error("upgrade cleanup job for unlink"))?;
+    .map_err(storage_error("read active cleanup job on unlink"))?;
 
-    if upgraded.rows_affected() == 0 {
+    if let Some(row) = existing_row {
+        let mut active = row_to_cleanup_job(&row)?;
+        for id in &binding.dns_record_ids {
+            if !active.dns_record_ids.contains(id) {
+                active.dns_record_ids.push(id.clone());
+            }
+        }
+        let dns_json = encode_json(&active.dns_record_ids, "unlink merged DNS records")?;
+        let (next_state, next_retry_at) = if active.reason == CleanupReason::Unlinked {
+            (active.state, active.next_retry_at)
+        } else {
+            match active.state {
+                CleanupJobState::Stuck => (CleanupJobState::Stuck, active.next_retry_at),
+                CleanupJobState::DeletingProvider => (
+                    CleanupJobState::DeletingProvider,
+                    active.next_retry_at.max(initial_next_retry_at),
+                ),
+                _ => (CleanupJobState::DeletingProvider, initial_next_retry_at),
+            }
+        };
+        sqlx::query(
+            "UPDATE computer_route_cleanup_jobs SET \
+                reason = 'unlinked', \
+                state = ?, \
+                tunnel_id = COALESCE(tunnel_id, ?), \
+                dns_records_json = ?, \
+                next_retry_at = ?, \
+                updated_at = ? \
+             WHERE job_id = ? AND state NOT IN ('completed', 'cancelled')",
+        )
+        .bind(cleanup_job_state_str(next_state))
+        .bind(binding.tunnel_id.as_deref())
+        .bind(dns_json)
+        .bind(next_retry_at)
+        .bind(now)
+        .bind(&active.job_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("upgrade cleanup job for unlink"))?;
+    } else {
+        let dns_json = encode_json(&binding.dns_record_ids, "unlink DNS records")?;
         sqlx::query(
             "INSERT INTO computer_route_cleanup_jobs \
              (job_id, node_id, owner_user_id, revision, allocation_id, allocation_name, \
@@ -157,7 +212,7 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
         .bind(binding.tunnel_id.as_deref())
         .bind(dns_json)
         .bind(now)
-        .bind(now)
+        .bind(initial_next_retry_at)
         .bind(now)
         .bind(now)
         .execute(&mut *conn)
@@ -165,6 +220,49 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
         .map_err(storage_error("insert unlink cleanup job"))?;
     }
 
+    Ok(fenced)
+}
+
+pub(super) async fn reconcile_revoked_node_bindings_tx(
+    conn: &mut SqliteConnection,
+    limit: usize,
+    now: i64,
+) -> TalosResult<Vec<StoredRouteBinding>> {
+    let limit = limit.max(1) as i64;
+    let targets: Vec<(String, String)> = sqlx::query_as(
+        "SELECT b.owner_user_id, b.node_id \
+         FROM computer_route_bindings b \
+         JOIN agent_nodes n ON n.node_id = b.node_id AND n.owner_user_id = b.owner_user_id \
+         WHERE n.revoked <> 0 \
+           AND b.state <> 'retired' \
+           AND ( \
+               b.state <> 'draining' \
+               OR b.reopen_requested <> 0 \
+               OR NOT EXISTS ( \
+                   SELECT 1 FROM computer_route_cleanup_jobs j \
+                   WHERE j.node_id = b.node_id \
+                     AND j.revision = b.revision \
+                     AND j.reason = 'unlinked' \
+                     AND j.state NOT IN ('completed', 'cancelled') \
+               ) \
+           ) \
+         ORDER BY b.node_id ASC \
+         LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(storage_error("list revoked nodes needing unlink cleanup"))?;
+
+    let mut fenced = Vec::with_capacity(targets.len());
+    for (owner_user_id, node_id) in targets {
+        let job_id = format!("cln-{}", uuid::Uuid::new_v4().simple());
+        if let Some(binding) =
+            fence_and_enqueue_unlink_tx(conn, &owner_user_id, &node_id, &job_id, now, now).await?
+        {
+            fenced.push(binding);
+        }
+    }
     Ok(fenced)
 }
 

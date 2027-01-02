@@ -641,7 +641,32 @@ impl ConnectorManager {
         }
     }
 
+    pub async fn reconcile_revoked_bindings(&self, limit: usize) -> TalosResult<usize> {
+        let now = self.clock.now_secs();
+        let fenced = self
+            .store
+            .reconcile_revoked_node_bindings(limit.max(1), now)
+            .await?;
+        for binding in &fenced {
+            self.demands
+                .lock()
+                .expect("demand mutex")
+                .clear_node(&binding.node_id);
+            self.credentials
+                .lock()
+                .expect("credentials mutex")
+                .remove(&binding.node_id, binding.revision);
+            if let Some(authority) = self.dispatch.authority.get() {
+                authority.invalidate_computer_incarnation(&binding.node_id, None);
+            }
+        }
+        Ok(fenced.len())
+    }
+
     pub async fn recover_on_startup(&self) -> TalosResult<StartupRecoveryReport> {
+        let _ = self
+            .reconcile_revoked_bindings(self.config.scan_page_limit)
+            .await?;
         let reconciled = self
             .reconcile_all_provisioning(self.config.scan_page_limit)
             .await?;

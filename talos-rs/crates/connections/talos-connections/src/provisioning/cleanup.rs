@@ -47,6 +47,9 @@ impl ConnectorManager {
         let report_only = !enabled || dry_run;
 
         let page_limit = self.config.scan_page_limit.max(1);
+        if !report_only {
+            let _ = self.reconcile_revoked_bindings(page_limit).await?;
+        }
         let start_cursor = self.scan_cursor.lock().expect("scan_cursor mutex").clone();
         let mut bindings = self
             .store
@@ -546,6 +549,12 @@ impl ConnectorManager {
                     .lock()
                     .expect("credentials mutex")
                     .remove(&job.node_id, job.revision);
+                if job.reason == CleanupReason::Unlinked {
+                    self.demands
+                        .lock()
+                        .expect("demand mutex")
+                        .clear_node(&job.node_id);
+                }
                 report.completed += 1;
                 if reopen_requested
                     && job.reason != CleanupReason::Unlinked
