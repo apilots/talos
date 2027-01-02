@@ -14,18 +14,24 @@ extension GatewayClient {
         if let closeOnTerminal { query.append(URLQueryItem(name: "close_on_terminal", value: String(closeOnTerminal))) }
 
         return TimelineSubscription(id: UUID().uuidString, sessionID: sessionID) { [query, routeManager, http] sink in
-            let frames: AsyncThrowingStream<ServerEvent, Error>
-            if let routeManager {
-                frames = try await routeManager.subscribeEvents(sessionID: sessionID, query: query)
-            } else {
-                frames = http.events(path, query: query)
-            }
-            for try await frame in frames {
-                try Task.checkCancellation()
-                if frame.data == "[DONE]" { return }
-                guard let method = frame.event else { throw ServiceError.invalidResponse }
-                let record: GatewayValue = try Self.decode(Data(frame.data.utf8))
-                if try !sink.receive(method, record) { return }
+            do {
+                let frames: AsyncThrowingStream<ServerEvent, Error>
+                if let routeManager {
+                    frames = try await routeManager.subscribeEvents(sessionID: sessionID, query: query)
+                } else {
+                    frames = http.events(path, query: query)
+                }
+                for try await frame in frames {
+                    try Task.checkCancellation()
+                    if frame.data == "[DONE]" { return }
+                    guard let method = frame.event else { throw ServiceError.invalidResponse }
+                    let record: GatewayValue = try Self.decode(Data(frame.data.utf8))
+                    if try !sink.receive(method, record) { return }
+                }
+            } catch let termination as TimelineTermination {
+                throw termination
+            } catch {
+                throw HTTPClient.failure(error)
             }
             throw TimelineSink.interrupted
         }

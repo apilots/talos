@@ -100,35 +100,38 @@ enum class RouteFailureKind(val failureClass: RouteFailureClass) {
             this == TRANSPORT_LOST_BEFORE_DISPATCH
 }
 
+internal fun RouteFailureKind.toTalosReason(): TalosException.Reason = when (this) {
+    RouteFailureKind.UNAUTHENTICATED -> TalosException.Reason.UNAUTHORIZED
+    RouteFailureKind.ACCESS_DENIED,
+    RouteFailureKind.ACCESS_REVOKED,
+    RouteFailureKind.OPERATION_NOT_ALLOWED,
+    RouteFailureKind.UPGRADE_REQUIRED -> TalosException.Reason.FORBIDDEN
+    RouteFailureKind.NO_LOCAL_ROUTE,
+    RouteFailureKind.CONNECTION_REFUSED,
+    RouteFailureKind.REACHABILITY_TIMEOUT,
+    RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH -> TalosException.Reason.NETWORK
+    RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED,
+    RouteFailureKind.DIRECT_UNSUPPORTED,
+    RouteFailureKind.OS_LOCAL_NETWORK_PERMISSION_DENIED,
+    RouteFailureKind.PLATFORM_VERIFICATION_UNAVAILABLE -> TalosException.Reason.UNAVAILABLE
+    else -> TalosException.Reason.INVALID_RESPONSE
+}
+
 class TalosRouteException(
     val failureKind: RouteFailureKind,
     val routeKind: RouteKind? = null,
     code: String? = null,
     val routeDraining: Boolean = false,
     val retryAfterMs: Long? = null,
-) : IOException(failureKind.name) {
+) : TalosException(
+    reason = failureKind.toTalosReason(),
+    code = code ?: failureKind.name,
+    message = failureKind.name,
+) {
     val failureClass: RouteFailureClass get() = failureKind.failureClass
     val errorCode: String = code ?: failureKind.name
 
-    fun toTalosException(): TalosException = TalosException(
-        reason = when (failureKind) {
-            RouteFailureKind.UNAUTHENTICATED -> TalosException.Reason.UNAUTHORIZED
-            RouteFailureKind.ACCESS_DENIED,
-            RouteFailureKind.ACCESS_REVOKED,
-            RouteFailureKind.OPERATION_NOT_ALLOWED,
-            RouteFailureKind.UPGRADE_REQUIRED -> TalosException.Reason.FORBIDDEN
-            RouteFailureKind.NO_LOCAL_ROUTE,
-            RouteFailureKind.CONNECTION_REFUSED,
-            RouteFailureKind.REACHABILITY_TIMEOUT,
-            RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH -> TalosException.Reason.NETWORK
-            RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED,
-            RouteFailureKind.DIRECT_UNSUPPORTED,
-            RouteFailureKind.OS_LOCAL_NETWORK_PERMISSION_DENIED,
-            RouteFailureKind.PLATFORM_VERIFICATION_UNAVAILABLE -> TalosException.Reason.UNAVAILABLE
-            else -> TalosException.Reason.INVALID_RESPONSE
-        },
-        code = errorCode,
-    )
+    fun toTalosException(): TalosException = TalosException(reason = reason, code = errorCode)
 }
 
 @Serializable

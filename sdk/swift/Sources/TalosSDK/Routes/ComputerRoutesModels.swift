@@ -1,4 +1,5 @@
 import Foundation
+import TalosModels
 
 /// Constants matching `talos-rs/crates/common/types/src/computer_routes/mod.rs`.
 public enum ComputerRoutesConstants {
@@ -135,6 +136,25 @@ public struct RouteError: Error, Sendable, Equatable, CustomStringConvertible {
             return "RouteError(\(kind.rawValue), route: \(routeKind.rawValue))"
         }
         return "RouteError(\(kind.rawValue))"
+    }
+
+    public var serviceError: ServiceError {
+        switch kind {
+        case .unauthenticated:
+            return .unauthorized
+        case .accessDenied, .accessRevoked, .operationNotAllowed, .upgradeRequired:
+            return .forbidden
+        case .noLocalRoute, .connectionRefused, .reachabilityTimeout, .transportLostBeforeDispatch:
+            return .network
+        case .leaseUnavailableOrExpired, .directUnsupported,
+             .osLocalNetworkPermissionDenied, .platformVerificationUnavailable:
+            return .unavailable
+        case .tlsVerificationFailed, .hostProofInvalid, .originOrPeerMismatch, .redirectRejected,
+             .grantInvalidOrConsumed, .staleAuthorityEpoch, .freshnessExpired,
+             .conflictingRouteMode, .malformedDiscovery, .incompatibleProtocolVersion,
+             .ambiguousPlatformError:
+            return .invalidResponse
+        }
     }
 }
 

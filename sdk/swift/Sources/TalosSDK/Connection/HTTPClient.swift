@@ -124,13 +124,13 @@ public struct HTTPClient: Sendable {
         _ method: String, _ path: String, query: [URLQueryItem] = [],
         body: Data? = nil, headers: [String: String] = [:]
     ) async throws -> Data {
-        if let routeGuard {
-            if let data = try await routeGuard.routedRead(method: method, path: path, query: query, body: body) {
-                return data
-            }
-        }
-        let request = try makeRequest(method, path, query, body, headers)
         do {
+            if let routeGuard {
+                if let data = try await routeGuard.routedRead(method: method, path: path, query: query, body: body) {
+                    return data
+                }
+            }
+            let request = try makeRequest(method, path, query, body, headers)
             if let routeGuard, path == GatewayRoute.desktopOpen.path, method == GatewayRoute.desktopOpen.verb {
                 return try await routeGuard.openDesktop(request, http: self)
             }
@@ -312,8 +312,8 @@ public struct HTTPClient: Sendable {
         default: break
         }
         switch code {
-        case "unauthenticated": return .unauthorized
-        case "permissionDenied": return .forbidden
+        case "unauthenticated", "unauthorized": return .unauthorized
+        case "permissionDenied", "accessRevoked": return .forbidden
         case "serviceUnavailable": return .unavailable
         case let code? where code.count <= 96 && code.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }):
             return .server(code: code)
@@ -325,7 +325,7 @@ public struct HTTPClient: Sendable {
         if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
             return CancellationError()
         }
-        if let routeError = error as? RouteError { return routeError }
+        if let routeError = error as? RouteError { return routeError.serviceError }
         if let failure = error as? GatewayAPIError { return failure }
         return error as? ServiceError ?? .network
     }

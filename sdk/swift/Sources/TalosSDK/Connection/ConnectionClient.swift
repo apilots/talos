@@ -174,8 +174,12 @@ public struct ConnectionClient: ConnectionService {
 
     public func checkService() async throws {
         if routes != nil || network != nil {
-            _ = try await checkServiceNegotiated()
-            return
+            do {
+                _ = try await checkServiceNegotiated()
+                return
+            } catch {
+                throw HTTPClient.failure(error)
+            }
         }
         let health = try await http.health()
         guard health.status == "healthy", health.service == "talos-connections",
@@ -333,6 +337,7 @@ actor RouteDiscovery {
             case .unauthorized: throw RouteError(.unauthenticated)
             case .forbidden: throw RouteError(.accessDenied)
             case .unavailable: throw RouteError(.leaseUnavailableOrExpired)
+            case .network: throw RouteError(.transportLostBeforeDispatch)
             default: throw RouteError(.malformedDiscovery)
             }
         }

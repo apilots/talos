@@ -34,7 +34,7 @@ extension GatewayClient {
                     output.yield(try await snapshot(sessionID: sessionID))
                     output.finish()
                 } catch {
-                    output.finish(throwing: error)
+                    output.finish(throwing: HTTPClient.failure(error))
                 }
             }
             output.onTermination = { _ in task.cancel() }

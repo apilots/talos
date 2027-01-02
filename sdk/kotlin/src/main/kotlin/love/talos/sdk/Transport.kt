@@ -356,7 +356,7 @@ internal class Transport(
         return exchange(request.build(), stream, range, detectRouteDraining).retryWhen { error, attempt ->
             // Connections may have lost its actor cache. Reverify before retrying a read only.
             if (credential == null || method != "GET" || path == GatewayOperation.USER_CURRENT.route.path.removePrefix("/") ||
-                (error as? TalosException)?.reason != UNAUTHORIZED
+                error is TalosRouteException || (error as? TalosException)?.reason != UNAUTHORIZED
             ) return@retryWhen false
             if (attempt > 0) {
                 // Only a verified Talos account can distinguish an external provider login failure.

@@ -35,6 +35,10 @@ internal class ComputerConnectionManager(
     private val settings = lazy {
         suppliedConfig ?: try {
             requireNotNull(automaticDevice).invoke()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TalosRouteException) {
+            throw e
         } catch (_: Exception) {
             throw TalosRouteException(RouteFailureKind.PLATFORM_VERIFICATION_UNAVAILABLE)
         }
@@ -1248,12 +1252,16 @@ internal class ComputerConnectionManager(
         return null to created
     }
 
-    private fun mapControlException(e: TalosException, kind: RouteKind?): TalosRouteException = when (e.reason) {
-        TalosException.Reason.UNAUTHORIZED -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, e.code)
-        TalosException.Reason.FORBIDDEN -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, e.code)
-        TalosException.Reason.UNAVAILABLE -> TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, kind, e.code)
-        TalosException.Reason.NETWORK -> TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, kind, e.code)
-        else -> TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY, kind, e.code)
+    private fun mapControlException(e: TalosException, kind: RouteKind?): TalosRouteException {
+        if (e is TalosRouteException) return e
+        return when {
+            e.code == "accessRevoked" -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, kind, e.code)
+            e.reason == TalosException.Reason.UNAUTHORIZED -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, e.code)
+            e.reason == TalosException.Reason.FORBIDDEN -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, e.code)
+            e.reason == TalosException.Reason.UNAVAILABLE -> TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, kind, e.code)
+            e.reason == TalosException.Reason.NETWORK -> TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, kind, e.code)
+            else -> TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY, kind, e.code)
+        }
     }
 
     private fun findWarmSession(

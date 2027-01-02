@@ -237,11 +237,12 @@ data class Admission(val turnId: String, val status: AdmissionStatus, val messag
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }
 
-class TalosException(
+open class TalosException(
     val reason: Reason, val code: String? = null,
     /** Validation failed before the turn request could reach the server. */
     val attachmentCheckFailed: Boolean = false,
-) : IOException(reason.name) {
+    message: String = reason.name,
+) : IOException(message) {
     internal val cursorExpired get() = code == "eventCursorExpired"
     enum class Reason { UNAUTHORIZED, FORBIDDEN, NETWORK, UNAVAILABLE, INVALID_RESPONSE, INVALID_REQUEST }
 }

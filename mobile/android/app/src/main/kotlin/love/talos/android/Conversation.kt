@@ -117,6 +117,8 @@ internal class Conversation(
                     gitPlacement = draft.gitPlacement, loading = row != null, problem = null) }
                 observe()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ensureActive()
             state.update { it.copy(loading = false, problem = Problem.STORAGE) }
@@ -128,6 +130,8 @@ internal class Conversation(
         ensureActive()
         try {
             vault.write(user, computer, draftKey(id), draft)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ensureActive()
             state.update { it.copy(problem = Problem.STORAGE) }
@@ -236,10 +240,18 @@ internal class Conversation(
                     state.update { it.copy(sending = false, draft = "", mode = null, revision = it.revision + 1) }
                     write(now.sessionId, Draft())
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (error: Exception) {
                 ensureActive()
-                state.update { it.copy(sending = false, problem = Problem.SEND) }
-                if ((error as? TalosException)?.reason == TalosException.Reason.UNAUTHORIZED) expired()
+                val reason = (error as? TalosException)?.reason
+                if (reason == TalosException.Reason.UNAUTHORIZED) {
+                    state.update { it.copy(sending = false) }
+                    expired()
+                } else {
+                    val problem = if (reason == TalosException.Reason.FORBIDDEN) Problem.ACCESS else Problem.SEND
+                    state.update { it.copy(sending = false, problem = problem) }
+                }
             }
         }
     }
@@ -306,6 +318,8 @@ internal class Conversation(
                     TalosException.Reason.INVALID_REQUEST -> rejected(source, request, Problem.SEND)
                     else -> state.update { it.copy(sending = false, problem = Problem.UNCONFIRMED) }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ensureActive()
                 state.update { it.copy(sending = false, problem = Problem.STORAGE) }
@@ -345,6 +359,8 @@ internal class Conversation(
                             ensureActive()
                             state.update { it.copy(loading = false, problem = null) }
                             observe()
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             ensureActive()
                             state.update { it.copy(loading = false, problem = Problem.STORAGE) }
@@ -441,6 +457,8 @@ internal class Conversation(
                     delay(400L * (attempt + 1))
                 }
                 state.update { it.copy(problem = Problem.READ, loading = false) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ensureActive()
                 handle(e, Problem.READ)
@@ -486,6 +504,8 @@ internal class Conversation(
                 state.update { it.copy(stopping = false) }
                 if (outcome == StopOutcome.CLEANUP_UNCONFIRMED) state.update { it.copy(problem = Problem.STOP) }
                 else observe()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 ensureActive()
                 handle(e, Problem.STOP)

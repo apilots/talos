@@ -83,7 +83,12 @@ extension GatewayClient {
         }
         let query = [URLQueryItem(name: "streamId", value: grant.streamId)]
         let route = try http.makeRequest("GET", "/v1/desktop/stream", query, nil, [:])
-        let product = try await routeManager?.prepareDesktop(route, session: http.session, grant: grant)
+        let product: ComputerConnectionManager.ProductRequest?
+        do {
+            product = try await routeManager?.prepareDesktop(route, session: http.session, grant: grant)
+        } catch {
+            throw HTTPClient.failure(error)
+        }
         let signed = product?.request ?? route
         guard var parts = signed.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             throw ServiceError.invalidRequest
@@ -100,7 +105,7 @@ extension GatewayClient {
         if let product, product.kind != .native {
             guard let session = signed.value(forHTTPHeaderField: "x-talos-route-session"),
                   let proof = signed.value(forHTTPHeaderField: "x-talos-device-proof") else {
-                throw RouteError(.unauthenticated)
+                throw ServiceError.unauthorized
             }
             payload = try JSONEncoder().encode(["ticket": grant.ticket, "routeSession": session, "deviceProof": proof])
         } else {
