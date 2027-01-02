@@ -921,3 +921,23 @@ async fn cors_allows_cross_origin_connections_requests_while_preserving_preview_
         .get(reqwest::header::ACCESS_CONTROL_ALLOW_ORIGIN)
         .is_none());
 }
+
+#[test]
+fn app_request_consumes_file_hint_before_forwarding() {
+    use talos_app_protocol::relay::{RelayLane, RELAY_FILE_TRANSFER_HEADER};
+
+    for (hint, expected) in [
+        (Some("true"), RelayLane::File),
+        (Some("other"), RelayLane::Interactive),
+        (None, RelayLane::Interactive),
+    ] {
+        let mut request = axum::http::Request::post("/v1/app/request");
+        if let Some(value) = hint {
+            request = request.header(RELAY_FILE_TRANSFER_HEADER, value);
+        }
+        let mut request = request.body(axum::body::Body::empty()).unwrap();
+        crate::control::edge_policy::assign_lane(&mut request);
+        assert_eq!(request.extensions().get::<RelayLane>(), Some(&expected));
+        assert!(!request.headers().contains_key(RELAY_FILE_TRANSFER_HEADER));
+    }
+}

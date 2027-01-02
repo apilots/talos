@@ -11,8 +11,8 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use talos_app_protocol::relay::{
-    HostToRelay, RelayHeader, RelayMediaKind, RelayResponseHead, RelayToHost, RELAY_CHUNK_BYTES,
-    RELAY_VERSION, RELAY_WINDOW_FRAMES,
+    HostToRelay, RelayHeader, RelayLane, RelayMediaKind, RelayRequestHead, RelayResponseHead,
+    RelayToHost, RELAY_CHUNK_BYTES, RELAY_VERSION, RELAY_WINDOW_FRAMES,
 };
 use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -254,22 +254,28 @@ impl Fixture {
         path: &str,
         body: Body,
     ) -> tokio::task::JoinHandle<TalosResult<axum::http::Response<Body>>> {
+        self.request_with_lane(path, body, None)
+    }
+    fn request_with_lane(
+        &self,
+        path: &str,
+        body: Body,
+        lane: Option<RelayLane>,
+    ) -> tokio::task::JoinHandle<TalosResult<axum::http::Response<Body>>> {
         let relay = self.relay.clone();
         let owner = self.owner.clone();
         let computer = self.auth.node_id.clone();
         let path = path.to_owned();
         tokio::spawn(async move {
-            relay
-                .forward(
-                    &owner,
-                    &computer,
-                    Request::builder()
-                        .method("POST")
-                        .uri(path)
-                        .body(body)
-                        .unwrap(),
-                )
-                .await
+            let mut request = Request::builder()
+                .method("POST")
+                .uri(path)
+                .body(body)
+                .unwrap();
+            if let Some(lane) = lane {
+                request.extensions_mut().insert(lane);
+            }
+            relay.forward(&owner, &computer, request).await
         })
     }
 }
@@ -298,12 +304,15 @@ async fn next(socket: &mut HostSocket) -> RelayToHost {
         return serde_json::from_slice(&raw).unwrap();
     }
 }
-async fn next_request(socket: &mut HostSocket) -> u64 {
+async fn next_request_head(socket: &mut HostSocket) -> RelayRequestHead {
     loop {
         if let RelayToHost::RequestHead { head } = next(socket).await {
-            return head.stream_id;
+            return head;
         }
     }
+}
+async fn next_request(socket: &mut HostSocket) -> u64 {
+    next_request_head(socket).await.stream_id
 }
 async fn next_media_open(socket: &mut HostSocket) -> talos_app_protocol::relay::RelayMediaOpen {
     loop {
@@ -387,8 +396,11 @@ async fn forwards_existing_http_headers_and_bounded_body_without_business_storag
 async fn slow_file_response_does_not_block_an_independent_interactive_request() {
     let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
-    let first = fixture.request("/v1/files/download", Body::empty());
-    let first_id = next_request(&mut host).await;
+    let first =
+        fixture.request_with_lane("/v1/files/download", Body::empty(), Some(RelayLane::File));
+    let first_head = next_request_head(&mut host).await;
+    assert_eq!(first_head.lane, RelayLane::File);
+    let first_id = first_head.stream_id;
     send(
         &mut host,
         HostToRelay::ResponseHead {
@@ -414,7 +426,9 @@ async fn slow_file_response_does_not_block_an_independent_interactive_request() 
         .await;
     }
     let second = fixture.request("/v1/session/status", Body::empty());
-    let second_id = next_request(&mut host).await;
+    let second_head = next_request_head(&mut host).await;
+    assert_eq!(second_head.lane, RelayLane::Interactive);
+    let second_id = second_head.stream_id;
     assert_ne!(first_id, second_id);
     reply(&mut host, second_id, b"interactive-ready").await;
     let response = tokio::time::timeout(Duration::from_secs(5), second)
@@ -514,7 +528,6 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
 
 #[tokio::test]
 async fn trusted_lane_extension_controls_delivery_without_forwarding_account_credentials() {
-    use talos_app_protocol::relay::RelayLane;
     let fixture = Fixture::new(RuntimePolicy::PersonalDesktop).await;
     let mut host = fixture.host().await;
     for lane in [Some(RelayLane::File), None] {
@@ -534,16 +547,12 @@ async fn trusted_lane_extension_controls_delivery_without_forwarding_account_cre
             }
             relay.forward(&owner, &computer, request).await
         });
-        let head = loop {
-            if let RelayToHost::RequestHead { head } = next(&mut host).await {
-                break head;
-            }
-        };
+        let head = next_request_head(&mut host).await;
         assert_eq!(head.lane, lane.unwrap_or(RelayLane::Interactive));
-        assert!(head.headers.iter().all(|header| !matches!(
-            header.name.as_str(),
-            "authorization" | "cookie" | "x-talos-file-transfer"
-        )));
+        assert!(head
+            .headers
+            .iter()
+            .all(|header| !matches!(header.name.as_str(), "authorization" | "cookie")));
         assert_eq!(head.identity.0.user_id, fixture.owner.user_id);
         assert!(head.identity.0.access_token.is_none());
         assert!(!head.identity.0.auth_disabled);
