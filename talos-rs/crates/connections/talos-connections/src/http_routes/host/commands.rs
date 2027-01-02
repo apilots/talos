@@ -203,6 +203,30 @@ pub(super) async fn sync_tunnel_state_from_host(
                         }
                     }
                 }
+                RouteBindingState::Draining
+                    if !checkpoint.stopped
+                        && binding
+                            .connector_incarnation
+                            .as_deref()
+                            .is_some_and(|old| old != req.host_incarnation)
+                        && !control
+                            .commands
+                            .lock()
+                            .expect("connector commands")
+                            .is_binding_retired(
+                                &authority_epoch,
+                                node_id,
+                                allocation_id,
+                                revision,
+                            )
+                        && server
+                            .directory()
+                            .store()
+                            .restart_idle_drain(&binding, chrono::Utc::now().timestamp())
+                            .await? =>
+                {
+                    // The fresh snapshot below must issue Run before accepting any readiness.
+                }
                 RouteBindingState::Draining => {
                     let decision = control
                         .commands

@@ -284,73 +284,89 @@ impl ConnectionsStore {
         remaining_work: u64,
         now: i64,
     ) -> TalosResult<bool> {
-        let mut conn = self
-            .pool
-            .acquire()
-            .await
-            .map_err(storage_error("acquire connection for drain abort"))?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *conn)
-            .await
-            .map_err(storage_error("begin drain abort transaction"))?;
-
-        let affected = match sqlx::query(
-            "UPDATE computer_route_cleanup_jobs SET \
-                state = 'cancelled', \
-                last_error = 'host reported active work on drain recheck', \
-                updated_at = ? \
-             WHERE node_id = ? AND owner_user_id = ? AND revision = ? AND allocation_id = ? \
-               AND state = 'draining_host'",
+        self.abort_drain(
+            owner_user_id,
+            node_id,
+            revision,
+            allocation_id,
+            Some((activity_generation, remaining_work)),
+            now,
         )
-        .bind(now)
-        .bind(node_id)
-        .bind(owner_user_id)
-        .bind(revision as i64)
-        .bind(allocation_id)
-        .execute(&mut *conn)
         .await
-        {
-            Ok(res) => res.rows_affected(),
-            Err(err) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                return Err(storage_error("cancel draining_host job on live work")(err));
-            }
-        };
-
-        if affected > 0 {
-            if let Err(err) = sqlx::query(
-                "UPDATE computer_route_bindings SET \
-                    state = 'ready', \
-                    activity_generation = MAX(activity_generation, ?), \
-                    active_work_count = ?, \
-                    last_activity_at = ?, \
-                    reopen_requested = 0, \
-                    updated_at = ? \
-                 WHERE node_id = ? AND owner_user_id = ? AND revision = ? AND state = 'draining'",
-            )
-            .bind(activity_generation as i64)
-            .bind(remaining_work as i64)
-            .bind(now)
-            .bind(now)
-            .bind(node_id)
-            .bind(owner_user_id)
-            .bind(revision as i64)
-            .execute(&mut *conn)
-            .await
-            {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
-                return Err(storage_error("restore binding on drain abort")(err));
-            }
-        }
-
-        sqlx::query("COMMIT")
-            .execute(&mut *conn)
-            .await
-            .map_err(storage_error("commit drain abort transaction"))?;
-        Ok(affected > 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// A replacement Host has no listener on which to acknowledge its predecessor's drain.
+    /// Restart the same allocation without claiming readiness or fabricating a zero-work ACK.
+    pub(crate) async fn restart_idle_drain(
+        &self,
+        binding: &StoredRouteBinding,
+        now: i64,
+    ) -> TalosResult<bool> {
+        self.abort_drain(
+            &binding.owner_user_id,
+            &binding.node_id,
+            binding.revision,
+            &binding.allocation_id,
+            None,
+            now,
+        )
+        .await
+    }
+
+    async fn abort_drain(
+        &self,
+        owner: &str,
+        node: &str,
+        revision: u64,
+        allocation: &str,
+        live_work: Option<(u64, u64)>,
+        now: i64,
+    ) -> TalosResult<bool> {
+        let mut tx = self.begin_route_mutation().await?;
+        let cancelled = sqlx::query(
+            "UPDATE computer_route_cleanup_jobs SET state='cancelled', updated_at=?, last_error=?
+             WHERE node_id=? AND owner_user_id=? AND revision=? AND allocation_id=?
+               AND state='draining_host'
+               AND (reason='idle_experiment' OR (reason='planned_shutdown' AND ?))",
+        )
+        .bind(now)
+        .bind(if live_work.is_some() {
+            "host reported live work"
+        } else {
+            "host replaced during idle drain"
+        })
+        .bind(node)
+        .bind(owner)
+        .bind(revision as i64)
+        .bind(allocation)
+        .bind(live_work.is_some())
+        .execute(&mut *tx)
+        .await
+        .map_err(storage_error("cancel planned drain"))?;
+        if cancelled.rows_affected() != 1 {
+            return Ok(false);
+        }
+        let restored = sqlx::query(
+            "UPDATE computer_route_bindings SET state=?,
+                activity_generation=MAX(activity_generation, ?),
+                active_work_count=COALESCE(?, active_work_count),
+                last_activity_at=?, reopen_requested=0, updated_at=?
+             WHERE node_id=? AND owner_user_id=? AND revision=? AND allocation_id=? AND state='draining'",
+        )
+        .bind(if live_work.is_some() { "ready" } else { "starting" })
+        .bind(live_work.map_or(0, |(generation, _)| generation as i64))
+        .bind(live_work.map(|(_, remaining)| remaining as i64))
+        .bind(now).bind(now).bind(node).bind(owner).bind(revision as i64).bind(allocation)
+        .execute(&mut *tx).await.map_err(storage_error("restore binding on drain abort"))?;
+        if restored.rows_affected() != 1 {
+            return Ok(false);
+        }
+        tx.commit()
+            .await
+            .map_err(storage_error("commit drain abort"))?;
+        Ok(true)
+    }
+
     pub async fn update_cleanup_job_progress(
         &self,
         job_id: &str,

@@ -226,6 +226,8 @@ impl ConnectionsStore {
         let rows = match sqlx::query(&format!(
             "UPDATE computer_route_bindings SET \
                 state = 'ready', \
+                activity_generation = CASE WHEN connector_incarnation IS ? THEN activity_generation ELSE 0 END, \
+                last_activity_at = CASE WHEN connector_incarnation IS ? THEN last_activity_at ELSE ? END, \
                 connector_incarnation = ?, \
                 recovery_capable = ?, \
                 last_connected_at = ?, \
@@ -235,6 +237,9 @@ impl ConnectionsStore {
                AND state IN ('starting', 'ready') \
              RETURNING {ROUTE_BINDING_COLUMNS}"
         ))
+        .bind(connector_incarnation)
+        .bind(connector_incarnation)
+        .bind(now)
         .bind(connector_incarnation)
         .bind(i64::from(recovery_capable))
         .bind(now)

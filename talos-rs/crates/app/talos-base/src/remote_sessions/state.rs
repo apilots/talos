@@ -145,7 +145,8 @@ impl RegistryState {
             requires_fresh_authority,
             last_applied_sequence: 0,
             last_snapshot_revision: 0,
-            activity_generation: 0,
+            // Zero is reserved for an absent activity report. A fresh listener is idle.
+            activity_generation: 1,
             wake_generation: 0,
             requires_wake_reconciliation: false,
             needs_immediate_sync: false,
