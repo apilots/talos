@@ -46,7 +46,7 @@ struct AutomaticDeviceKey: Sendable {
 
     func load() throws -> Curve25519.Signing.PrivateKey {
         guard origin.scheme == "https", let host = origin.host?.lowercased(), !accountID.isEmpty else {
-            throw RouteError(.unauthenticated)
+            throw RouteError(.platformVerificationUnavailable)
         }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -64,7 +64,7 @@ struct AutomaticDeviceKey: Sendable {
             if status == errSecItemNotFound { return nil }
             guard status == errSecSuccess, let data = result as? Data,
                   let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: data) else {
-                throw RouteError(.unauthenticated)
+                throw RouteError(.platformVerificationUnavailable)
             }
             return key
         }
@@ -75,7 +75,7 @@ struct AutomaticDeviceKey: Sendable {
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let status = SecItemAdd(item as CFDictionary, nil)
         if status == errSecDuplicateItem, let winner = try read() { return winner }
-        guard status == errSecSuccess else { throw RouteError(.unauthenticated) }
+        guard status == errSecSuccess else { throw RouteError(.platformVerificationUnavailable) }
         return key
     }
 }
