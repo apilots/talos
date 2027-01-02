@@ -111,67 +111,98 @@ export class DesktopLan {
   private generation = new AbortController();
   private snapshot = "";
   private timer?: NodeJS.Timeout;
+  private disposed = false;
   constructor(private readonly changed: () => void) {}
 
   configure(hosts: Hosts) {
-    clearInterval(this.timer);
-    this.timer = undefined;
+    if (this.disposed) return;
     this.invalidate();
     this.pins = directPins(hosts);
     this.hosts = hosts;
   }
 
-  // Called only after the SDK authenticated this exact Computer and origin.
-  approve(computerId: string, origin: string) {
-    validateHttpsOrigin(origin, "direct");
-    directSource(new URL(origin).hostname);
-    this.approved.set(computerId, origin);
-    if (this.timer) return;
-    this.snapshot = this.network();
-    this.timer = setInterval(() => this.checkNetwork(), 1000);
-    this.timer.unref();
+  private captureNetwork(): { interfaces: ReturnType<typeof networkInterfaces>; snapshot: string } {
+    try {
+      const interfaces = networkInterfaces();
+      return { interfaces, snapshot: JSON.stringify([interfaces, getServers()]) };
+    } catch {
+      return { interfaces: {}, snapshot: "" };
+    }
   }
 
-  private network() {
-    try { return JSON.stringify([networkInterfaces(), getServers()]); } catch { return ""; }
+  // Called only after the SDK authenticated this exact Computer and origin.
+  approve(computerId: string, origin: string) {
+    if (this.disposed) throw mismatch();
+    validateHttpsOrigin(origin, "direct");
+    const { interfaces, snapshot } = this.captureNetwork();
+    if (!snapshot) {
+      if (this.snapshot || this.approved.size || this.agents.size) {
+        this.invalidate();
+        this.changed();
+      }
+      throw unavailable();
+    }
+    if (this.snapshot && this.snapshot !== snapshot) {
+      this.invalidate();
+      this.changed();
+      throw new RouteSelectionError("transportLostBeforeDispatch", "Direct route invalidated by network change.", "direct");
+    }
+    directSource(new URL(origin).hostname, interfaces);
+    this.snapshot = snapshot;
+    this.approved.set(computerId, origin);
+    if (!this.timer) {
+      this.timer = setInterval(() => this.checkNetwork(), 1000);
+      this.timer.unref();
+    }
   }
 
   private checkNetwork() {
-    const next = this.network();
-    if (next !== this.snapshot || !next) {
-      this.snapshot = next;
+    if (this.disposed || !this.snapshot) return;
+    const { snapshot } = this.captureNetwork();
+    if (!snapshot || snapshot !== this.snapshot) {
       this.invalidate();
       this.changed();
     }
   }
 
   invalidate() {
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.snapshot = "";
     this.approved.clear();
-    this.generation.abort();
+    const previous = this.generation;
     this.generation = new AbortController();
     for (const { agent } of this.agents.values()) void agent.destroy();
     this.agents.clear();
+    previous.abort();
   }
 
   dispose() {
-    clearInterval(this.timer);
+    this.disposed = true;
     this.pins.clear();
     this.hosts = [];
     this.invalidate();
   }
 
   permitted(computerId: string) {
+    if (this.disposed) return false;
     const fixed = this.hosts.filter(host => host.computerId === computerId);
     return !fixed.length || fixed.some(host => host.certificatePem !== undefined);
   }
 
   private dispatcher(url: URL, probe?: AbortSignal) {
+    if (this.disposed) throw mismatch();
     const signal = this.generation.signal;
-    this.checkNetwork();
+    const { interfaces, snapshot } = this.captureNetwork();
+    if (this.snapshot && (!snapshot || snapshot !== this.snapshot)) {
+      this.invalidate();
+      this.changed();
+      throw new RouteSelectionError("transportLostBeforeDispatch", "Direct route invalidated by network change.", "direct");
+    }
     signal.throwIfAborted();
     const cert = this.pins.get(url.origin);
-    if (!this.snapshot || ![...this.approved.values()].includes(url.origin)) throw mismatch();
-    const source = directSource(url.hostname);
+    if (!this.snapshot || !snapshot || ![...this.approved.values()].includes(url.origin)) throw mismatch();
+    const source = directSource(url.hostname, interfaces);
     // A timed-out probe must also cancel its pending TCP/TLS handshake.
     if (probe) return directAgent(url, cert, source, AbortSignal.any([signal, probe]));
     const current = this.agents.get(url.origin);
