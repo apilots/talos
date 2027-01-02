@@ -200,7 +200,7 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
   ] as const)("rejects invalid relay capabilities %j before product requests", async (computerRoutes, kind) => {
     const request = vi.fn<HttpAdapter["request"]>();
     const capabilities = { relay: true, sessionArtifacts: false, swarm: false, computerRoutes };
-    const client = createClient(request, capabilities as unknown as AppProtocol.ServerCapabilities);
+    const client = createClient(request as HttpAdapter["request"], capabilities as unknown as AppProtocol.ServerCapabilities);
     await expect(client.projects.list({})).rejects.toMatchObject({ kind });
     expect(request).not.toHaveBeenCalled();
   });
