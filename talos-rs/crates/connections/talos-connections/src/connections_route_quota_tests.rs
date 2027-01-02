@@ -464,13 +464,7 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
         input_epoch: None,
     };
     let resp1 = h
-        .native_json_request(
-            Method::POST,
-            "/v1/desktop/open",
-            "alice-token",
-            &node_id,
-            &desktop_req,
-        )
+        .native_post("/v1/desktop/open", &node_id, &desktop_req)
         .await
         .send()
         .await
@@ -483,13 +477,7 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
 
     // 2nd desktop open fails with 409 Conflict BEFORE any 2xx response is visible!
     let resp2 = h
-        .native_json_request(
-            Method::POST,
-            "/v1/desktop/open",
-            "alice-token",
-            &node_id,
-            &desktop_req,
-        )
+        .native_post("/v1/desktop/open", &node_id, &desktop_req)
         .await
         .send()
         .await
@@ -597,17 +585,7 @@ async fn relay_streams_product_body_untouched_before_completion_with_backpressur
     ));
 
     // 1. Streaming before completion + byte-for-byte delivery > 64KB + bounded backpressure.
-    let stream_req = h
-        .native_request(
-            Method::GET,
-            "/v1/files/big-stream/content",
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
-        .await;
+    let stream_req = h.native_get("/v1/files/big-stream/content", &node_id).await;
     let client_task = tokio::spawn(async move { stream_req.send().await.unwrap() });
 
     let stream_id = loop {
@@ -686,15 +664,7 @@ async fn relay_streams_product_body_untouched_before_completion_with_backpressur
 
     // 2. Cancellation: dropping client mid-stream triggers RelayToHost::Cancel on Host.
     let cancel_req = h
-        .native_request(
-            Method::GET,
-            "/v1/files/cancel-stream/content",
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
+        .native_get("/v1/files/cancel-stream/content", &node_id)
         .await;
     let cancel_client = tokio::spawn(async move { cancel_req.send().await.unwrap() });
     let cancel_id = loop {
@@ -857,10 +827,8 @@ fn spawn_route_caller(
     tokio::spawn(async move {
         match kind {
             RouteKind::Desktop => h
-                .native_json_request(
-                    Method::POST,
+                .native_post(
                     "/v1/desktop/open",
-                    "alice-token",
                     &node_id,
                     &DesktopOpenRequest {
                         node_id: node_id.clone(),
@@ -878,10 +846,8 @@ fn spawn_route_caller(
                 .unwrap()
                 .status(),
             RouteKind::OAuth => h
-                .native_json_request(
-                    Method::POST,
+                .native_post(
                     "/v1/mcp/servers/auth/start",
-                    "alice-token",
                     &node_id,
                     &McpAuthenticationStartRequest {
                         node_id: None,

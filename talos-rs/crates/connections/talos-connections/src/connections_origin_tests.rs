@@ -43,15 +43,7 @@ async fn default_empty_allowed_origins_denies_cross_origin_and_strips_upstream_w
 
     // 2. Relayed product response attempting `Access-Control-Allow-Origin: *` has CORS stripped.
     let relayed_cross = h
-        .native_request(
-            Method::GET,
-            "/v1/sessions",
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
+        .native_get("/v1/sessions", &node_id)
         .await
         .header(reqwest::header::ORIGIN, "https://evil.example")
         .send()
@@ -84,15 +76,7 @@ async fn default_empty_allowed_origins_denies_cross_origin_and_strips_upstream_w
 
     // 4. Native client without Origin header continues working untouched (and upstream * stripped).
     let native_resp = h
-        .native_request(
-            Method::GET,
-            "/v1/sessions",
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
+        .native_get("/v1/sessions", &node_id)
         .await
         .send()
         .await
@@ -136,15 +120,7 @@ async fn configured_allowed_origins_normalize_echo_exact_origin_and_enforce_ws_p
 
     // 1. Allowed normalized cross-origin gets exact origin + Vary: Origin, overriding upstream *.
     let allowed = h
-        .native_request(
-            Method::GET,
-            "/v1/sessions",
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
+        .native_get("/v1/sessions", &node_id)
         .await
         .header(reqwest::header::ORIGIN, "https://app.example.test")
         .send()
@@ -288,15 +264,7 @@ async fn configured_allowed_origins_normalize_echo_exact_origin_and_enforce_ws_p
     );
 
     let preview_allowed = h
-        .native_request(
-            Method::GET,
-            &preview_path,
-            "alice-token",
-            &node_id,
-            None,
-            None,
-            None,
-        )
+        .native_get(&preview_path, &node_id)
         .await
         .header(reqwest::header::ORIGIN, "https://app.example.test")
         .send()

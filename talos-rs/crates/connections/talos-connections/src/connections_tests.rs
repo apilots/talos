@@ -189,61 +189,65 @@ impl TestHarness {
         enrolled.insert(token.to_owned());
     }
 
-    async fn native_request(
+    async fn request<B: Serialize>(
         &self,
         method: Method,
-        path_and_query: &str,
-        token: &str,
-        computer_id: &str,
-        body: Option<&[u8]>,
-        content_type: Option<&str>,
-        range: Option<&str>,
+        path: &str,
+        token: Option<&str>,
+        computer: Option<&str>,
+        body: Option<&B>,
     ) -> reqwest::RequestBuilder {
-        let binding = talos_types::computer_request_binding(
-            method.as_str(),
-            path_and_query,
-            body.unwrap_or_default(),
-            content_type.unwrap_or_default(),
-            range.unwrap_or_default(),
-        );
-        let (device_key_id, proof) = sign_native_binding(token, computer_id, &binding).await;
         let mut req = self
             .client
-            .request(method, format!("{}{path_and_query}", self.base_url))
-            .bearer_auth(token)
-            .header("x-talos-computer", computer_id)
-            .header(HEADER_NEGOTIATED_NATIVE_FALLBACK, "native")
-            .header(HEADER_DEVICE_KEY_ID, device_key_id)
-            .header(HEADER_ROUTE_DEVICE_PROOF, proof);
-        if let Some(ct) = content_type {
-            req = req.header(reqwest::header::CONTENT_TYPE, ct);
+            .request(method.clone(), format!("{}{path}", self.base_url));
+        if let Some(token) = token {
+            req = req.bearer_auth(token);
         }
-        if let Some(r) = range {
-            req = req.header(reqwest::header::RANGE, r);
+        if let Some(id) = computer {
+            req = req.header("x-talos-computer", id);
         }
-        if let Some(bytes) = body {
-            req = req.body(bytes.to_vec());
+        let bytes = body.map(|b| serde_json::to_vec(b).unwrap());
+        if let (Some(token), Some(id)) = (token, computer) {
+            let binding = talos_types::computer_request_binding(
+                method.as_str(),
+                path,
+                bytes.as_deref().unwrap_or_default(),
+                if bytes.is_some() {
+                    "application/json"
+                } else {
+                    ""
+                },
+                "",
+            );
+            let (key, proof) = sign_native_binding(token, id, &binding).await;
+            req = req
+                .header(HEADER_NEGOTIATED_NATIVE_FALLBACK, "native")
+                .header(HEADER_DEVICE_KEY_ID, key)
+                .header(HEADER_ROUTE_DEVICE_PROOF, proof);
+        }
+        if let Some(data) = bytes {
+            req = req.header("content-type", "application/json").body(data);
         }
         req
     }
 
-    async fn native_json_request<B: Serialize>(
+    async fn native_get(&self, path: &str, computer: &str) -> reqwest::RequestBuilder {
+        self.request::<()>(Method::GET, path, Some("alice-token"), Some(computer), None)
+            .await
+    }
+
+    async fn native_post<B: Serialize>(
         &self,
-        method: Method,
-        path_and_query: &str,
-        token: &str,
-        computer_id: &str,
+        path: &str,
+        computer: &str,
         body: &B,
     ) -> reqwest::RequestBuilder {
-        let encoded = serde_json::to_vec(body).unwrap();
-        self.native_request(
-            method,
-            path_and_query,
-            token,
-            computer_id,
-            Some(&encoded),
-            Some("application/json"),
-            None,
+        self.request(
+            Method::POST,
+            path,
+            Some("alice-token"),
+            Some(computer),
+            Some(body),
         )
         .await
     }
@@ -256,29 +260,7 @@ impl TestHarness {
         computer: Option<&str>,
         body: Option<&B>,
     ) -> (StatusCode, Vec<u8>) {
-        let req = match (token, computer) {
-            (Some(t), Some(c)) => {
-                let encoded = body.map(|b| serde_json::to_vec(b).unwrap());
-                let content_type = encoded.as_ref().map(|_| "application/json");
-                self.native_request(method, path, t, c, encoded.as_deref(), content_type, None)
-                    .await
-            }
-            _ => {
-                let mut req = self
-                    .client
-                    .request(method, format!("{}{path}", self.base_url));
-                if let Some(t) = token {
-                    req = req.bearer_auth(t);
-                }
-                if let Some(c) = computer {
-                    req = req.header("x-talos-computer", c);
-                }
-                if let Some(b) = body {
-                    req = req.json(b);
-                }
-                req
-            }
-        };
+        let req = self.request(method, path, token, computer, body).await;
         let resp = req.send().await.unwrap();
         (resp.status(), resp.bytes().await.unwrap().to_vec())
     }
@@ -386,7 +368,6 @@ impl TestHarness {
             HostToRelay::hello(format!("host-{label}"), auth.clone()),
         )
         .await;
-        let computer_id = auth.node_id.clone();
         assert!(matches!(
             next_relay_frame(&mut socket).await,
             Some(RelayToHost::Ready {
@@ -429,7 +410,7 @@ impl TestHarness {
                             }
                             RelayToHost::End { stream_id } => {
                                 if let Some(head) = pending_http.remove(&stream_id) {
-                                    handle_mock_http(&mut socket, label, &computer_id, &preview_id_for_task, &oauth_counter, head).await;
+                                    handle_mock_http(&mut socket, label, &preview_id_for_task, &oauth_counter, head).await;
                                 } else { media_seq.remove(&stream_id); }
                             }
                             RelayToHost::MediaOpen { open } => {
@@ -461,12 +442,11 @@ impl TestHarness {
 async fn handle_mock_http(
     socket: &mut WsSocket,
     label: &str,
-    computer_id: &str,
     preview_id: &str,
     oauth_counter: &AtomicUsize,
     head: talos_app_protocol::relay::RelayRequestHead,
 ) {
-    use talos_app_protocol::relay::{build_preview_resource_base_url, RelayRouteRegistration};
+    use talos_app_protocol::relay::RelayRouteRegistration;
     let stream_id = head.stream_id;
     let json_ct = || RelayHeader {
         name: "content-type".into(),
@@ -491,13 +471,11 @@ async fn handle_mock_http(
             )
         }
         "/v1/file-previews" => {
-            let resource_base_url = head.preview_origin.as_deref().map(|origin| {
-                build_preview_resource_base_url(origin, computer_id, preview_id).unwrap()
-            });
+            assert!(head.preview_origin.is_none());
             let desc = FilePreviewDescriptor {
                 preview_id: preview_id.to_owned(),
                 entry_path: "index.html".into(),
-                resource_base_url,
+                resource_base_url: None,
                 metadata: FilePreviewMetadata {
                     name: "index.html".into(),
                     mime_type: "text/html".into(),

@@ -326,15 +326,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
 
         // Open active HTTP stream, SSE stream, and Media stream concurrently.
         let mut http_resp = h_temp
-            .native_request(
-                Method::GET,
-                "/v1/files/stream-1",
-                "alice-token",
-                &node_id,
-                None,
-                None,
-                None,
-            )
+            .native_get("/v1/files/stream-1", &node_id)
             .await
             .send()
             .await
@@ -346,15 +338,7 @@ async fn all_revocation_transitions_cancel_active_http_sse_media_streams_under_1
         );
 
         let mut sse_resp = h_temp
-            .native_request(
-                Method::GET,
-                "/v1/sessions/s1/events",
-                "alice-token",
-                &node_id,
-                None,
-                None,
-                None,
-            )
+            .native_get("/v1/sessions/s1/events", &node_id)
             .await
             .send()
             .await
