@@ -242,8 +242,12 @@ def run(cluster):
             node = cluster.nodes['preview']['node_id']
             info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
             root = workspace_files(info['userWorkspaceDir'])
+            with (root / 'assets/app.js').open('a') as script_file:
+                script_file.write("""document.addEventListener('DOMContentLoaded', () => {
+                    document.querySelector('#ready').innerHTML = '<strong>Report initialized</strong>';
+                });""")
             with (root / 'reports/report.html').open('a') as report_file:
-                report_file.write('<a id="outside" href="https://outside.invalid/">Outside</a>'
+                report_file.write('<div id="ready"></div><a id="outside" href="https://outside.invalid/">Outside</a>'
                                   '<script>document.body.dataset.inline = "ran"</script>')
             (root / 'assets/100%.png').write_bytes(PNG)
             (root / 'assets/100% done.png').write_bytes(PNG)
@@ -255,6 +259,7 @@ def run(cluster):
             report = outer.frame_locator('iframe[title="Preview document"]')
             expect(report.get_by_role('heading', name='Computer file report')).to_have_css('color', 'rgb(17, 102, 51)')
             expect(report.locator('#script')).to_have_text('Computer script loaded')
+            expect(report.locator('#ready strong')).to_have_text('Report initialized')
             require(report.locator('body').evaluate("""body => window.origin === 'null' &&
                     typeof window.talos === 'undefined' && !body.dataset.inline &&
                     !document.querySelector('#outside').hasAttribute('href')"""),
