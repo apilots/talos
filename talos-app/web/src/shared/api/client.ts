@@ -83,34 +83,42 @@ export type TalosClientFactory = () => TalosWebClient;
 
 let clientFactory: TalosClientFactory | undefined;
 
-let webRoutes: { client: BrowserTalosClient; dispose: () => void } | undefined;
+let webRoutes: { client: BrowserTalosClient; matches: () => boolean; dispose: () => void } | undefined;
 
 function installWebComputerRoutes() {
   const connection = getConnectionSettings();
   const baseUrl = resolveServerBaseUrl();
-  if (getDesktopBridge() || connection.authStatus !== "authenticated" || !connection.authToken ||
+  if (getDesktopBridge() || connection.authStatus !== "authenticated" || !connection.authToken.trim() ||
       !connection.userId || new URL(baseUrl).protocol !== "https:") {
     throw new Error("Computer routes require an authenticated Web account over HTTPS.");
   }
   const scope = connectionScope(connection);
   const matches = () => {
     const current = getConnectionSettings();
-    return current.authStatus === "authenticated" && current.authToken === connection.authToken &&
+    return current.authStatus === "authenticated" && Boolean(current.authToken.trim()) &&
       connectionScope(current) === scope && resolveServerBaseUrl() === baseUrl && !getDesktopBridge();
   };
   const deviceScope = JSON.stringify([new URL(baseUrl).origin, connection.userId]);
   const computerRoutes = deferredWebCryptoRoutes(deviceScope, () => routeDevice(deviceScope));
   webRoutes?.dispose();
+  const cleanup = { resources: () => {} };
   const client: BrowserTalosClient = createBrowserTalosClient({
     baseUrl,
-    computerRoutes: { ...computerRoutes, policy: { ...computerRoutes.policy, allowStandalone: true } },
+    computerRoutes: {
+      ...computerRoutes,
+      onInvalidateAuth: () => {
+        computerRoutes.onInvalidateAuth?.();
+        cleanup.resources();
+      },
+      policy: { ...computerRoutes.policy, allowStandalone: true },
+    },
     getUserId: () => webRoutes?.client === client && matches() ? connection.userId : undefined,
     getToken: () => {
       if (webRoutes?.client !== client || !matches()) throw new DOMException("The account changed.", "AbortError");
-      return connection.authToken;
+      return getConnectionSettings().authToken;
     },
   });
-  const releaseResources = installPreviewResources(client);
+  cleanup.resources = installPreviewResources(client);
   const network = new AbortController();
   const changed = () => client.computerRoutes?.notifyNetworkChange();
   const options = { signal: network.signal };
@@ -121,11 +129,11 @@ function installWebComputerRoutes() {
   function dispose() {
     unsubscribe();
     network.abort();
-    releaseResources();
+    cleanup.resources();
     if (webRoutes?.client === client) webRoutes = undefined;
     client.computerRoutes?.invalidateAuth();
   }
-  webRoutes = { client, dispose };
+  webRoutes = { client, matches, dispose };
   return webRoutes;
 }
 
@@ -133,9 +141,12 @@ function installWebComputerRoutes() {
 function getServerTalosClient() {
   const scope = connectionScope(getConnectionSettings());
   const desktop = getDesktopBridge();
-  if (!desktop && webRoutes) return webRoutes.client;
+  if (!desktop && webRoutes) {
+    if (webRoutes.matches()) return webRoutes.client;
+    webRoutes.dispose();
+  }
   const connection = getConnectionSettings();
-  if (!desktop && connection.authStatus === "authenticated" && connection.authToken && connection.userId &&
+  if (!desktop && connection.authStatus === "authenticated" && connection.authToken.trim() && connection.userId &&
       new URL(resolveServerBaseUrl()).protocol === "https:") return installWebComputerRoutes().client;
   const client = createBrowserTalosClient({
     baseUrl: desktop ? DESKTOP_CLOUD_ORIGIN : resolveServerBaseUrl(),
