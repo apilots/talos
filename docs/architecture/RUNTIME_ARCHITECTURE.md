@@ -135,16 +135,34 @@ shutdown waits for all draining probes to exit. Unix uses the SDK process group
 and Windows uses a kill-on-close Job
 Object with the SDK byte-stream transport.
 
-The Computer caches provider model catalogs on disk for
-`agent.acp.model_catalog_ttl_secs` (default 86400). The cache is scoped by
-provider launch, state directory, user and workspace. Attached Sessions retain
-their live options. Model reads and refreshes never query account status.
-`agentProvider/accountStatus` reads authentication, billing and quota separately
-and caches successful observations in memory for `agent.acp.account_status_ttl_secs`
-(default 300). Pi uses model routes to identify its upstream services.
-Each read accepts `refresh: true` to bypass its own cache. Zero disables reuse
-between requests. A configuration reload applies new TTLs on the next request.
-Clients display the returned observations and request a refresh on user action.
+The first authorized Agent Provider list read schedules model discovery for
+available shared ACP providers in the current user and workspace. A `GuardTask`
+coalesces identical selections and prefetches up to two catalogs concurrently.
+Prefetch sends no prompt, reads no accounts and skips disabled model caches.
+
+The Computer checks a five-minute Moka cache before reading a provider's JSON
+model catalog. Both layers use the original `refreshedAt` timestamp and the
+current `agent.acp.model_catalog_ttl_secs` (default 86400) to decide freshness.
+Loading JSON never extends that deadline. The scope includes the provider
+launch, state directory, user and workspace. Attached Sessions keep their live
+options. Model discovery never queries account status.
+
+`agentProvider/accountStatus` reads authentication, billing and quota separately.
+Pi uses model routes to identify its upstream services. Moka expires fresh
+account observations after `agent.acp.account_status_ttl_secs` (default 300).
+A capacity-limited memory cache retains the last successful observation for
+each scope. Account data never enters the JSON catalog. A successful empty
+response replaces old cards. Sign-out clears old quota data, and authentication
+or permission errors invalidate the cached account response.
+
+A cold read waits for discovery. An expired nonempty model catalog or prior
+account observation returns immediately while a provider-owned task refreshes
+that scope. Concurrent requests share a probe even if Moka evicts its value.
+A transient failure retains the prior observation and pauses automatic retries
+for 30 seconds. Explicit `refresh: true` bypasses this delay and awaits a new
+probe or an overlapping forced refresh, returning its result or error.
+Zero disables reuse between requests for the corresponding setting. Reloaded
+TTLs apply on the next request. Provider shutdown cancels outstanding refreshes.
 
 For new Standard user chats without a project binding, clients may send an
 explicit `prewarm: "draft"` or `prewarm: "leave"` intent hint on `model/list`.

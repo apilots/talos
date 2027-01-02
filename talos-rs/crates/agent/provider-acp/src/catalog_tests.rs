@@ -1,30 +1,48 @@
 use super::*;
 
 #[tokio::test]
-async fn account_refresh_retains_last_success_and_obeys_reloaded_ttl() {
+async fn native_options_retain_last_success_and_obey_reloaded_ttl() {
     let entry = Observation::default();
-    let ttl = Duration::from_secs(talos_config::AcpConfig::default().account_status_ttl_secs);
-    assert_eq!(ttl, Duration::from_secs(300));
+    let scope = [1; 32];
+    let ttl = Duration::from_secs(talos_config::AcpConfig::default().model_catalog_ttl_secs);
+    assert_eq!(ttl, Duration::from_secs(86400));
     let read = |value| async move { Ok(value) };
-    assert_eq!(entry.read(ttl, false, read(1)).await.unwrap(), 1);
-    assert_eq!(entry.read(ttl, false, read(2)).await.unwrap(), 1);
-    assert_eq!(entry.read(ttl, true, read(3)).await.unwrap(), 3);
+    assert_eq!(entry.read(scope, ttl, false, read(1)).await.unwrap(), 1);
+    assert_eq!(entry.read(scope, ttl, false, read(2)).await.unwrap(), 1);
+    assert_eq!(entry.read(scope, ttl, true, read(3)).await.unwrap(), 3);
     let failed = async { Err(TalosError::internal("fixture failed")) };
-    assert!(entry.read(ttl, true, failed).await.is_err());
-    assert_eq!(entry.read(ttl, false, read(4)).await.unwrap(), 3);
-    assert_eq!(entry.read(Duration::ZERO, false, read(5)).await.unwrap(), 5);
+    assert!(entry.read(scope, ttl, true, failed).await.is_err());
+    assert_eq!(entry.read(scope, ttl, false, read(4)).await.unwrap(), 3);
+    let short = Duration::from_millis(25);
+    assert_eq!(entry.read(scope, short, false, read(6)).await.unwrap(), 6);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while entry.values.contains_key(&scope) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(entry.read(scope, short, false, read(7)).await.unwrap(), 7);
+    assert_eq!(
+        entry
+            .read(scope, Duration::ZERO, false, read(5))
+            .await
+            .unwrap(),
+        5
+    );
 }
 
 #[tokio::test]
 async fn overlapping_refreshes_share_a_fill_even_without_reuse() {
     let entry = Observation::default();
+    let scope = [1; 32];
     let (first, second) = tokio::join!(
         biased;
-        entry.read(Duration::ZERO, true, async {
+        entry.read(scope, Duration::ZERO, true, async {
             tokio::task::yield_now().await;
             Ok(1)
         }),
-        entry.read(Duration::ZERO, true, async { panic!("duplicate probe") })
+        entry.read(scope, Duration::ZERO, true, async { panic!("duplicate probe") })
     );
     assert_eq!((first.unwrap(), second.unwrap()), (1, 1));
 }
@@ -413,5 +431,410 @@ async fn attached_session_catalog_never_drains_or_closes_live_connection() {
         crate::MAX_BACKGROUND_PROBE_DRAINS
     );
 
+    fixture.shutdown().await;
+}
+
+#[derive(Default)]
+struct GatedInspector {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl crate::AcpProviderInspector for GatedInspector {
+    fn discover_model_thoughts<'a>(
+        &'a self,
+        ctx: &'a AcpInspectContext<'a>,
+    ) -> crate::InspectFuture<
+        'a,
+        AgentResult<std::collections::BTreeMap<String, crate::ObservedThought>>,
+    > {
+        Box::pin(async move {
+            if ctx.refresh {
+                self.entered.notify_one();
+                self.release.notified().await;
+                if self.fail.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(TalosError::internal("fixture catalog refresh failed"));
+                }
+            }
+            Ok(Default::default())
+        })
+    }
+}
+
+async fn stale_fixture(
+    id: &str,
+) -> (
+    ProbeFixture,
+    Workspace,
+    ModelListResponse,
+    Arc<GatedInspector>,
+) {
+    let mut fixture = ProbeFixture::start(id, &[]).await;
+    fixture.release_gate();
+    let ws = fixture.workspace("main");
+    let inspector = Arc::new(GatedInspector::default());
+    fixture.provider = fixture.provider.with_inspector(inspector.clone());
+    let mut stale = fixture.provider.provider_catalog(&ws, false).await.unwrap();
+    stale.refreshed_at = Some(1);
+    let provider = &fixture.provider;
+    snapshot::save(
+        &provider.inner.state_root,
+        id,
+        provider.scope(&ws).unwrap(),
+        &stale,
+    );
+    fixture.provider = fixture.provider.with_idle_limits(Default::default());
+    (fixture, ws, stale, inspector)
+}
+
+#[tokio::test]
+async fn memory_precedes_disk_and_hot_ttl_changes_use_the_original_observation_time() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fixture = ProbeFixture::start("model-memory", &[]).await;
+    fixture.release_gate();
+    let ws = fixture.workspace("main");
+    let ttl = Arc::new(AtomicU64::new(86400));
+    let policy = ttl.clone();
+    let provider = fixture
+        .provider
+        .clone()
+        .with_cache_policy(move || talos_config::AcpConfig {
+            model_catalog_ttl_secs: policy.load(Ordering::Relaxed),
+            ..Default::default()
+        });
+    let read = || provider.provider_catalog(&ws, false);
+    let (a, b) = tokio::join!(read(), read());
+    let first = a.unwrap();
+    assert_eq!(first, b.unwrap());
+    fixture.wait_exited(1).await;
+    let scope = provider.scope(&ws).unwrap();
+    let slots = &provider.inner.catalogs;
+    let mut disk = first.clone();
+    disk.refreshed_at = Some(first.refreshed_at.unwrap() - 60_000);
+    snapshot::save(&provider.inner.state_root, "model-memory", scope, &disk);
+    assert_eq!(read().await.unwrap(), first);
+    assert_eq!(
+        slots.values.policy().time_to_live(),
+        Some(Duration::from_secs(300))
+    );
+    slots.values.invalidate(&scope);
+    assert_eq!(read().await.unwrap(), disk);
+    assert_eq!(line_count(&fixture.exited()), 1);
+
+    ttl.store(1, Ordering::Relaxed);
+    assert_eq!(read().await.unwrap(), disk);
+    fixture.wait_exited(2).await;
+    let updated = provider.cached_catalog(scope).unwrap();
+    assert_ne!(updated.refreshed_at, disk.refreshed_at);
+    assert_eq!(
+        snapshot::load(&provider.inner.state_root, "model-memory", scope).unwrap(),
+        *updated
+    );
+
+    ttl.store(0, Ordering::Relaxed);
+    read().await.unwrap();
+    read().await.unwrap();
+    fixture.wait_exited(4).await;
+    assert_eq!(
+        snapshot::load(&provider.inner.state_root, "model-memory", scope).unwrap(),
+        *updated
+    );
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn expired_reads_do_not_wait_and_manual_refresh_joins_the_single_probe() {
+    let (fixture, ws, stale, gate) = stale_fixture("model-stale").await;
+    let provider = &fixture.provider;
+    let scope = provider.scope(&ws).unwrap();
+    let read = || {
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            provider.provider_catalog(&ws, false),
+        )
+    };
+    assert_eq!(read().await.unwrap().unwrap(), stale);
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    // Even if Moka evicts the value, the active probe must remain exclusive.
+    provider.inner.catalogs.values.invalidate(&scope);
+    for _ in 0..5 {
+        assert_eq!(read().await.unwrap().unwrap(), stale);
+    }
+    let (manual, ()) = tokio::join!(
+        biased;
+        provider.provider_catalog(&ws, true),
+        async { gate.release.notify_one() },
+    );
+    let current = manual.unwrap();
+    assert_ne!(current.refreshed_at, stale.refreshed_at);
+    assert_eq!(read().await.unwrap().unwrap(), current);
+    assert_eq!(
+        snapshot::load(&provider.inner.state_root, "model-stale", scope).unwrap(),
+        current
+    );
+    fixture.wait_exited(2).await;
+    assert_eq!(line_count(&fixture.exited()), 2);
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn failed_refresh_retains_the_snapshot_and_manual_retry_bypasses_backoff() {
+    use std::sync::atomic::Ordering;
+    let (fixture, ws, stale, gate) = stale_fixture("model-retry").await;
+    let provider = &fixture.provider;
+    let scope = provider.scope(&ws).unwrap();
+    gate.fail.store(true, Ordering::Relaxed);
+    gate.release.notify_one();
+    assert_eq!(provider.provider_catalog(&ws, false).await.unwrap(), stale);
+    fixture.wait_exited(2).await;
+    assert!(provider
+        .inner
+        .catalogs
+        .refreshes
+        .backoff
+        .contains_key(&scope));
+    for _ in 0..3 {
+        assert_eq!(provider.provider_catalog(&ws, false).await.unwrap(), stale);
+    }
+    assert!(provider
+        .inner
+        .catalogs
+        .refreshes
+        .flights
+        .for_scope(scope)
+        .try_lock()
+        .is_ok());
+    gate.release.notify_one();
+    let error = provider.provider_catalog(&ws, true).await.unwrap_err();
+    assert!(error.to_string().contains("fixture catalog refresh failed"));
+    assert_eq!(
+        snapshot::load(&provider.inner.state_root, "model-retry", scope).unwrap(),
+        stale
+    );
+    gate.fail.store(false, Ordering::Relaxed);
+    gate.release.notify_one();
+    let recovered = provider.provider_catalog(&ws, true).await.unwrap();
+    assert_ne!(recovered.refreshed_at, stale.refreshed_at);
+    assert!(!provider
+        .inner
+        .catalogs
+        .refreshes
+        .backoff
+        .contains_key(&scope));
+    assert_eq!(
+        provider.provider_catalog(&ws, false).await.unwrap(),
+        recovered
+    );
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_stalled_catalog_refresh_without_overwriting_the_snapshot() {
+    use talos_agent::AgentProvider;
+    let (fixture, ws, stale, gate) = stale_fixture("model-shutdown").await;
+    let provider = &fixture.provider;
+    let scope = provider.scope(&ws).unwrap();
+    assert_eq!(provider.provider_catalog(&ws, false).await.unwrap(), stale);
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        provider.shutdown(fixture.control.clone()),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        snapshot::load(&provider.inner.state_root, "model-shutdown", scope).unwrap(),
+        stale
+    );
+    assert!(provider
+        .inner
+        .catalogs
+        .refreshes
+        .flights
+        .for_scope(scope)
+        .try_lock()
+        .is_ok());
+}
+
+#[derive(Default)]
+struct AccountInspector {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    replies:
+        SyncMutex<std::collections::VecDeque<AgentResult<Vec<talos_types::AgentProviderAccount>>>>,
+}
+
+impl crate::AcpProviderInspector for AccountInspector {
+    fn catalog_accounts<'a>(
+        &'a self,
+        ctx: &'a AcpInspectContext<'a>,
+    ) -> crate::InspectFuture<'a, AgentResult<Vec<talos_types::AgentProviderAccount>>> {
+        Box::pin(async move {
+            let reply = self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("unexpected account probe");
+            if ctx.refresh {
+                self.entered.notify_one();
+                self.release.notified().await;
+            }
+            reply
+        })
+    }
+}
+
+fn subscription(used: f64) -> Vec<talos_types::AgentProviderAccount> {
+    vec![talos_types::AgentProviderAccount {
+        label: None,
+        status: talos_types::AgentAccountStatus {
+            authentication: Some(talos_types::AgentAuthenticationState::Authenticated),
+            billing_mode: Some(talos_types::AgentBillingMode::Subscription),
+            quota: Some(vec![talos_types::AgentQuotaPool {
+                name: None,
+                state: Some(talos_types::AgentQuotaPoolState::Available),
+                meters: vec![talos_types::AgentQuotaMeter {
+                    window: Some("PT5H".into()),
+                    used_percent: Some(used),
+                    used: None,
+                    remaining: None,
+                    limit: None,
+                    unit: None,
+                    resets_at: None,
+                    disabled: None,
+                }],
+            }]),
+        },
+    }]
+}
+
+#[tokio::test]
+async fn stale_account_reads_share_a_refresh_and_keep_their_observation_on_failure() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fixture = ProbeFixture::start("stale-account", &[]).await;
+    fixture.release_gate();
+    let ws = fixture.workspace("main");
+    let gate = Arc::new(AccountInspector::default());
+    gate.replies.lock().unwrap().extend([
+        Ok(subscription(10.0)),
+        Ok(subscription(20.0)),
+        Err(TalosError::internal("temporarily unavailable")),
+        Ok(subscription(30.0)),
+        Ok(subscription(40.0)),
+        Ok(subscription(50.0)),
+    ]);
+    let ttl = Arc::new(AtomicU64::new(300));
+    let policy = ttl.clone();
+    let provider = fixture
+        .provider
+        .clone()
+        .with_inspector(gate.clone())
+        .with_cache_policy(move || talos_config::AcpConfig {
+            account_status_ttl_secs: policy.load(Ordering::Relaxed),
+            ..Default::default()
+        });
+    let scope = provider.scope(&ws).unwrap();
+    let read = |refresh| provider.read_accounts(&ws, AgentProviderKind::Codex, refresh);
+    let first = read(false).await.unwrap();
+    assert_eq!(first.accounts, subscription(10.0));
+    assert_eq!(read(false).await.unwrap(), first);
+    ttl.store(30, Ordering::Relaxed);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), read(false))
+            .await
+            .unwrap()
+            .unwrap(),
+        first
+    );
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(read(false).await.unwrap(), first);
+    let (joined, ()) = tokio::join!(biased; read(true), async { gate.release.notify_one() });
+    let updated = joined.unwrap();
+    assert_eq!(updated.accounts, subscription(20.0));
+
+    FRESH_ACCOUNTS.invalidate(&scope);
+    assert_eq!(read(false).await.unwrap(), updated);
+    tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+        .await
+        .unwrap();
+    gate.release.notify_one();
+    let flight = ACCOUNT_REFRESHES.flights.for_scope(scope);
+    drop(
+        tokio::time::timeout(Duration::from_secs(5), flight.lock())
+            .await
+            .unwrap(),
+    );
+    assert!(ACCOUNT_REFRESHES.backoff.contains_key(&scope));
+    assert_eq!(read(false).await.unwrap(), updated);
+    gate.release.notify_one();
+    assert_eq!(read(true).await.unwrap().accounts, subscription(30.0));
+    assert!(!ACCOUNT_REFRESHES.backoff.contains_key(&scope));
+    ttl.store(0, Ordering::Relaxed);
+    assert_eq!(read(false).await.unwrap().accounts, subscription(40.0));
+    assert_eq!(read(false).await.unwrap().accounts, subscription(50.0));
+    assert!(!LAST_ACCOUNTS.contains_key(&scope));
+    assert!(!FRESH_ACCOUNTS.contains_key(&scope));
+    assert!(provider.cached_catalog(scope).is_none());
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn explicit_sign_out_empty_responses_and_auth_failures_discard_old_quota() {
+    let fixture = ProbeFixture::start("account-signout", &[]).await;
+    fixture.release_gate();
+    let ws = fixture.workspace("main");
+    let gate = Arc::new(AccountInspector::default());
+    let mut signed_out = subscription(10.0);
+    signed_out[0].status.authentication =
+        Some(talos_types::AgentAuthenticationState::Unauthenticated);
+    gate.replies.lock().unwrap().extend([
+        Ok(subscription(10.0)),
+        Ok(signed_out),
+        Ok(subscription(20.0)),
+        Ok(Vec::new()),
+        Ok(subscription(30.0)),
+        Err(TalosError::new(
+            talos_error::ErrorCode::Unauthenticated,
+            "signed out",
+        )),
+        Ok(Vec::new()),
+    ]);
+    let provider = fixture
+        .provider
+        .clone()
+        .with_idle_limits(Default::default())
+        .with_inspector(gate.clone());
+    let scope = provider.scope(&ws).unwrap();
+    let read = |refresh| provider.read_accounts(&ws, AgentProviderKind::Codex, refresh);
+    let force = || async {
+        gate.release.notify_one();
+        read(true).await
+    };
+    assert_eq!(read(false).await.unwrap().accounts, subscription(10.0));
+    assert!(force().await.unwrap().accounts[0].status.quota.is_none());
+    assert!(LAST_ACCOUNTS.get(&scope).unwrap().accounts[0]
+        .status
+        .quota
+        .is_none());
+    assert_eq!(force().await.unwrap().accounts, subscription(20.0));
+    assert!(force().await.unwrap().accounts.is_empty());
+    assert!(LAST_ACCOUNTS.get(&scope).unwrap().accounts.is_empty());
+    assert_eq!(force().await.unwrap().accounts, subscription(30.0));
+    assert!(force()
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Unauthenticated));
+    assert!(!FRESH_ACCOUNTS.contains_key(&scope));
+    assert!(!LAST_ACCOUNTS.contains_key(&scope));
+    assert!(read(false).await.unwrap().accounts.is_empty());
     fixture.shutdown().await;
 }

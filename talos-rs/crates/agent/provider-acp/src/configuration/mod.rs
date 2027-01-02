@@ -10,7 +10,6 @@ use crate::connection::configuration::OptionDiscovery;
 use agent_client_protocol::v2::schema::{
     self, SessionConfigKind, SessionConfigOptionCategory as Category, SessionConfigSelectOptions,
 };
-use moka::sync::Cache;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
@@ -44,13 +43,13 @@ async fn cached_probe(
     refresh: bool,
     probe: impl std::future::Future<Output = AgentResult<Vec<schema::SessionConfigOption>>>,
 ) -> AgentResult<Vec<AgentConfigOption>> {
-    type Options = std::sync::Arc<crate::catalog::Observation<Vec<AgentConfigOption>>>;
-    static PROBES: LazyLock<Cache<[u8; 32], Options>> = LazyLock::new(|| Cache::new(128));
+    type Options = crate::catalog::Observation<Vec<AgentConfigOption>>;
+    static PROBES: LazyLock<Options> = LazyLock::new(Options::default);
     let key = scope_hash(&provider.inner, workspace)
         .ok_or_else(|| TalosError::internal("Invalid ACP probe scope"))?;
-    let entry = PROBES.get_with(key, Default::default);
-    entry
+    PROBES
         .read(
+            key,
             Duration::from_secs(provider.policy().model_catalog_ttl_secs),
             refresh,
             async move { project(&probe.await?) },

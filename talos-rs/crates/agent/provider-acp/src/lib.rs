@@ -109,6 +109,7 @@ struct ProviderInner {
     supports_prewarm: bool,
     probe_drains: Arc<tokio::sync::Semaphore>,
     prewarm: prewarm::PrewarmPool,
+    catalogs: catalog::Catalogs,
     started: Mutex<Option<StartedProvider>>,
 }
 
@@ -367,6 +368,7 @@ impl AcpProvider {
                 supports_prewarm: false,
                 probe_drains: Arc::new(tokio::sync::Semaphore::new(MAX_BACKGROUND_PROBE_DRAINS)),
                 prewarm: prewarm::PrewarmPool::default(),
+                catalogs: catalog::Catalogs::default(),
                 started: Mutex::new(None),
             }),
         })
@@ -425,9 +427,7 @@ impl AgentProvider for AcpProvider {
         };
         let scope = configuration::scope_hash(&self.inner, workspace);
         if let Some(hash) = scope {
-            if let Some(catalog) =
-                snapshot::load(&self.inner.state_root, &self.inner.provider_id, hash)
-            {
+            if let Some(catalog) = self.cached_catalog(hash) {
                 configuration::hydrate_from_catalog(hash, &catalog.models);
             }
         }
