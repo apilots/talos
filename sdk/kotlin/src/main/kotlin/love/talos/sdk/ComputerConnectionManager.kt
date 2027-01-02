@@ -64,6 +64,7 @@ internal class ComputerConnectionManager(
         val deviceKeyId: String,
         val targetSessionId: String,
         val operations: List<RouteOperation>,
+        val lanDirectVersion: Int?,
         val networkGen: Long,
         val scopeGen: Long,
     )
@@ -893,7 +894,7 @@ internal class ComputerConnectionManager(
         deadlineMonoMs: Long,
     ): Pair<DemandLease, ResolveComputerRouteResponse> {
         val canonicalOps = operations.distinct().sortedBy { it.name }
-        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, netGen, gen)
+        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, lanDirectVersion = null, netGen, gen)
         while (true) {
             currentCoroutineContext().ensureActive()
             checkActive(gen, RouteKind.TUNNEL, netGen)
@@ -1008,7 +1009,7 @@ internal class ComputerConnectionManager(
         netGen: Long,
     ): ResolveComputerRouteResponse {
         val canonicalOps = operations.distinct().sortedBy { it.name }
-        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, netGen, gen)
+        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, lanDirectVersion, netGen, gen)
         while (true) {
             currentCoroutineContext().ensureActive()
             checkScope(gen)

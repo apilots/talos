@@ -17,6 +17,7 @@ public actor ComputerConnectionManager {
         let deviceKeyID: String
         let sessionID: String
         let operations: [RouteOperation]
+        let lanDirectVersion: UInt32?
         let networkGeneration: UInt64
     }
 
@@ -1216,7 +1217,11 @@ public actor ComputerConnectionManager {
         startGen: UInt64
     ) async throws -> ResolveComputerRouteResponse {
         let key = ResolveKey(
-            deviceKeyID: deviceKeyID, sessionID: sessionID, operations: operations, networkGeneration: networkGeneration
+            deviceKeyID: deviceKeyID,
+            sessionID: sessionID,
+            operations: operations,
+            lanDirectVersion: lanDirectVersion,
+            networkGeneration: networkGeneration
         )
         let now = clock.nowUnixSeconds
         if !bypassCache, let cached = cachedResolves[key], cached.expiresAt > now {
@@ -1272,9 +1277,11 @@ public actor ComputerConnectionManager {
             }
             return decoded
         }
-        inflightResolves[key] = (id: taskID, task: task)
+        if !bypassCache {
+            inflightResolves[key] = (id: taskID, task: task)
+        }
         defer {
-            if inflightResolves[key]?.id == taskID { inflightResolves[key] = nil }
+            if !bypassCache, inflightResolves[key]?.id == taskID { inflightResolves[key] = nil }
         }
         let response: ResolveComputerRouteResponse
         do {
@@ -1284,7 +1291,9 @@ public actor ComputerConnectionManager {
             throw error
         }
         try ensureSameScope(startGen)
-        cachedResolves[key] = response
+        if !bypassCache {
+            cachedResolves[key] = response
+        }
         return response
     }
 
