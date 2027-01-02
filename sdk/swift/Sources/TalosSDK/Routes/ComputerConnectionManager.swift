@@ -958,6 +958,12 @@ public actor ComputerConnectionManager {
             if (502...504).contains(status) {
                 evictProductSession(product)
             }
+            if status == 410, body.flatMap(HTTPClient.errorCode) != "eventCursorExpired" {
+                evictProductSession(product)
+            }
+            if status == 409, body.flatMap(HTTPClient.errorCode) == "conflict" {
+                evictProductSession(product)
+            }
         }
     }
 
