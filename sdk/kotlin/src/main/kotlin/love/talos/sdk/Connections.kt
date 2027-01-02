@@ -242,6 +242,7 @@ internal class Connections(
 
     @Synchronized
     override fun gateway(credential: Credential, nodeId: String): GatewayClient {
+        if (policy == null && !origin.isLoopbackOrigin()) throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
         val scoped = root.scoped(credential, nodeId)
         val accountTransport = root.scoped(credential)
         val manager = policy?.let {

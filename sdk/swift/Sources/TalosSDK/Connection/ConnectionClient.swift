@@ -78,7 +78,7 @@ public struct ConnectionClient: ConnectionService {
     /// Explicit pins take precedence over automatic same-account device authorization.
     public init(
         http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard,
-        routes: (any ComputerRequestPlatform)? = nil, automaticDevice: Bool = false
+        routes: (any ComputerRequestPlatform)? = nil, automaticDevice: Bool = true
     ) {
         self.routes = routes
         network = automaticDevice && routes == nil ? DeviceNetwork(managers: routeManagers) : nil
