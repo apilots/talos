@@ -249,38 +249,13 @@ async fn verify_saved_credential_uses_verify_endpoint_without_register_or_unregi
 async fn verify_saved_credential_against_real_server_preserves_active_lease_and_wss_relay() {
     use axum::{response::IntoResponse, routing::get, Extension};
     use talos_app_protocol::relay::RelayRequestIdentity;
-    use talos_auth::{Actor, AuthService, RequestIdentity, UserRole, UserType};
+    use talos_auth::Actor;
     use talos_connections::{
-        run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+        run_device_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
     };
     use talos_gateway_http::SelectedComputer;
     use talos_storage::SqliteStorage;
     use talos_types::CreateNodeRequest;
-
-    struct VerifyTestAuth;
-
-    #[async_trait::async_trait]
-    impl AuthService for VerifyTestAuth {
-        async fn logout(&self, _actor: &RequestIdentity) -> TalosResult<()> {
-            Ok(())
-        }
-        async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-            if token != "alice-token" {
-                return Err(TalosError::new(
-                    ErrorCode::Unauthenticated,
-                    "Unknown test token",
-                ));
-            }
-            Ok(RequestIdentity {
-                user_id: "alice".into(),
-                username: Some("alice".into()),
-                role: UserRole::User,
-                user_type: UserType::Free,
-                auth_disabled: false,
-                access_token: Some(token.into()),
-            })
-        }
-    }
 
     async fn ping_handler(
         Extension(selected): Extension<SelectedComputer>,
@@ -295,10 +270,11 @@ async fn verify_saved_credential_against_real_server_preserves_active_lease_and_
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(VerifyTestAuth),
+        cloud.service(),
         ConnectionsConfig::default(),
     );
 
@@ -306,7 +282,7 @@ async fn verify_saved_credential_against_real_server_preserves_active_lease_and_
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}");
-    let router = server.router(shutdown.clone());
+    let router = crate::tests::signed_client(server.router(shutdown.clone()));
     let server_stop = shutdown.clone();
     let server_task = tokio::spawn(async move {
         axum::serve(listener, router)

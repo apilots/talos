@@ -1,13 +1,13 @@
 //! Registered Computer automation with a local model tool; requires the controlled upstream.
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
-use talos_auth::{AuthService, RequestIdentity, UserRole};
 use talos_config::{Config, ConnectionsRegistration, TalosPaths};
-use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_connections::{
+    run_device_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+};
+use talos_error::ErrorCode;
 use talos_sdk::GatewayClient;
 use talos_storage::SqliteStorage;
 use talos_types::{
@@ -16,32 +16,6 @@ use talos_types::{
     SkillsListRequest, StartTurnRequest, UserPermissionMode,
 };
 use tokio_util::sync::CancellationToken;
-
-struct TestAuth;
-
-#[async_trait::async_trait]
-impl AuthService for TestAuth {
-    async fn logout(&self, _: &RequestIdentity) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn verify_access_token(&self, token: &str) -> TalosResult<RequestIdentity> {
-        if token != "user-1" {
-            return Err(TalosError::new(
-                ErrorCode::Unauthenticated,
-                "User token is invalid",
-            ));
-        }
-        Ok(RequestIdentity {
-            user_id: "user-1".into(),
-            username: None,
-            role: UserRole::User,
-            user_type: Default::default(),
-            auth_disabled: false,
-            access_token: Some(token.into()),
-        })
-    }
-}
 
 fn fixture_directory() -> PathBuf {
     std::env::var_os("TALOS_AUTOMATION_FIXTURE_DIR")
@@ -98,16 +72,17 @@ async fn run(finish: Finish) {
     let conn_storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(conn_storage.pool()).await.unwrap();
+    run_device_migrations(conn_storage.pool()).await.unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let connections = ConnectionsServer::new(
         ConnectionsStore::new(conn_storage.pool().clone()),
-        Arc::new(TestAuth),
+        cloud.service(),
         ConnectionsConfig::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let stop = CancellationToken::new();
-    let router = connections.router(stop.clone());
+    let router = crate::tests::signed_client(connections.router(stop.clone()));
     let shutdown = stop.clone();
     let serving = tokio::spawn(async move {
         axum::serve(listener, router)

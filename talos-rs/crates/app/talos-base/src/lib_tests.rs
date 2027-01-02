@@ -842,3 +842,96 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
     assert!(!database.exists());
 }
+
+#[cfg(feature = "relay-client")]
+#[path = "../../../connections/talos-connections/tests/support/native.rs"]
+pub(crate) mod native;
+
+#[cfg(feature = "relay-client")]
+pub(crate) async fn desktop_proof(
+    token: &str,
+    computer: &str,
+    stream: &str,
+    ticket: &str,
+) -> String {
+    let uri = format!("/v1/desktop/stream?streamId={stream}");
+    let binding = talos_types::computer_request_binding("GET", &uri, ticket.as_bytes(), "", "");
+    native::sign_native_binding(token, computer, &binding)
+        .await
+        .1
+}
+
+// Adapt the existing loopback clients at their transport boundary. The unmodified
+// Connections router still enrolls the device and verifies each signed request.
+#[cfg(feature = "relay-client")]
+pub(crate) fn signed_client(router: axum::Router) -> axum::Router {
+    use axum::{
+        body::{to_bytes, Body},
+        extract::Request,
+        http::header,
+        middleware::{self, Next},
+    };
+    use tower::ServiceExt;
+    let control = router.clone();
+    router.layer(middleware::from_fn(move |mut req: Request, next: Next| {
+        let control = control.clone();
+        async move {
+            let Some(computer) = req
+                .headers()
+                .get("x-talos-computer")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+            else {
+                return next.run(req).await;
+            };
+            let Some(token) = req
+                .headers()
+                .get(header::AUTHORIZATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .map(str::to_owned)
+            else {
+                return next.run(req).await;
+            };
+            let (body, proof) = native::enrollment(&token, &computer).await;
+            let enroll = Request::post(format!("/v1/computers/{computer}/resolve"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-talos-device-key", &body.device_key_id)
+                .header("x-talos-device-proof", proof)
+                .body(Body::from(serde_json::to_vec(&body).unwrap()))
+                .unwrap();
+            let result = control.oneshot(enroll).await.unwrap();
+            if !result.status().is_success() {
+                return result;
+            }
+            let bytes = to_bytes(std::mem::take(req.body_mut()), 64 * 1024 * 1024)
+                .await
+                .unwrap();
+            let headers = req.headers();
+            let header = |name| {
+                headers
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default()
+            };
+            let binding = talos_types::computer_request_binding(
+                req.method().as_str(),
+                req.uri().path_and_query().unwrap().as_str(),
+                &bytes,
+                header(header::CONTENT_TYPE),
+                header(header::RANGE),
+            );
+            *req.body_mut() = Body::from(bytes);
+            let (id, proof) = native::sign_native_binding(&token, &computer, &binding).await;
+            for (name, value) in [
+                ("x-talos-device-key", id),
+                ("x-talos-device-proof", proof),
+                ("x-talos-route-fallback", "native".into()),
+            ] {
+                req.headers_mut().insert(name, value.parse().unwrap());
+            }
+            next.run(req).await
+        }
+    }))
+}
