@@ -147,16 +147,23 @@ internal class AlternateRouteTransport(
     private val clientFactory: (origin: String, kind: RouteKind) -> OkHttpClient,
 ) {
     private val clients = ConcurrentHashMap<String, OkHttpClient>()
-    private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
+    private val activeCalls = ConcurrentHashMap<Call, RouteKind>()
 
-    fun cancelAndEvict() {
-        val snapshot = activeCalls.toList()
-        activeCalls.clear()
+    fun cancelAndEvict(kind: RouteKind? = null) {
+        val snapshot = activeCalls.entries.filter { kind == null || it.value == kind }.map { it.key }
         for (call in snapshot) {
+            activeCalls.remove(call)
             runCatching { call.cancel() }
         }
-        clients.values.forEach { it.connectionPool.evictAll() }
-        clients.clear()
+        if (kind == null) {
+            clients.values.forEach { it.connectionPool.evictAll() }
+            clients.clear()
+        } else {
+            val prefix = "$kind|"
+            for (key in clients.keys.filter { it.startsWith(prefix) }) {
+                clients.remove(key)?.connectionPool?.evictAll()
+            }
+        }
     }
 
     internal fun clientFor(origin: String, kind: RouteKind): OkHttpClient =
@@ -249,7 +256,7 @@ internal class AlternateRouteTransport(
             .build()
         val tracker = DispatchTracker()
         val call = clientFor(origin, kind).withDispatchTracker(tracker).newCall(request)
-        activeCalls.add(call)
+        activeCalls[call] = kind
         try {
             checkActive()
         } catch (t: Throwable) {
@@ -319,7 +326,7 @@ internal class AlternateRouteTransport(
             observedStatus?.compareAndSet(null, code)
         }
         val call = client.withDispatchTracker(tracker).newCall(request)
-        activeCalls.add(call)
+        activeCalls[call] = kind
         try {
             checkActive()
         } catch (t: Throwable) {

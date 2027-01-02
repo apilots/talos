@@ -222,7 +222,7 @@ internal class ComputerConnectionManager(
                 if (ticket != null) pinned = true
                 issuer
             }
-            val product = prepareProduct(request, client, job, ticket, currentIssuer, skipDirect) { selected ->
+            val product = prepareProduct(request, client, job, ticket, currentIssuer, skipDirect, isDesktop = true) { selected ->
                 synchronized(this@ComputerConnectionManager) { issuer = selected }
             }
             check()
@@ -235,11 +235,11 @@ internal class ComputerConnectionManager(
         client: OkHttpClient,
         job: Job,
         skipDirect: Boolean = false,
-    ): ProductRequest = prepareProduct(request, client, job, null, null, skipDirect) {}
+    ): ProductRequest = prepareProduct(request, client, job, null, null, skipDirect, isDesktop = false) {}
 
     private suspend fun prepareProduct(
         request: Request, client: OkHttpClient, job: Job, ticket: String?,
-        pinned: SelectedRoute?, skipDirect: Boolean, onSelected: (SelectedRoute) -> Unit,
+        pinned: SelectedRoute?, skipDirect: Boolean, isDesktop: Boolean, onSelected: (SelectedRoute) -> Unit,
     ): ProductRequest {
         val gen = scopeGeneration.get()
         checkScope(gen)
@@ -255,7 +255,7 @@ internal class ComputerConnectionManager(
             }
             onSelected(SelectedRoute.Native(false))
             val product = ProductRequest(request, client, RouteKind.NATIVE, { checkScope(gen) })
-            if (ticket != null) track(job, product)
+            if (ticket != null) track(job, product, networkBound = true)
             return product
         }
         if (mode !is NegotiatedRouteMode.RouteAware) throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
@@ -303,14 +303,14 @@ internal class ComputerConnectionManager(
                 )
             }
         }
-        track(job, result)
+        track(job, result, networkBound = isDesktop || result.routeKind == RouteKind.DIRECT)
         return result
     }
 
-    private fun track(job: Job, product: ProductRequest) {
+    private fun track(job: Job, product: ProductRequest, networkBound: Boolean) {
         synchronized(this) {
             product.check()
-            activeProducts[job] = Lifetime.NETWORK
+            activeProducts[job] = if (networkBound) Lifetime.NETWORK else Lifetime.ACCOUNT
         }
         job.invokeOnCompletion { synchronized(this) { activeProducts.remove(job) } }
     }
@@ -446,7 +446,7 @@ internal class ComputerConnectionManager(
         val failure = if (revoke) {
             TalosRouteException(RouteFailureKind.ACCESS_REVOKED)
         } else {
-            TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+            TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, RouteKind.DIRECT)
         }
         val snapshot = synchronized(this) {
             if (revoke) {
@@ -458,21 +458,33 @@ internal class ComputerConnectionManager(
             val cancelled = activeProducts.filterValues { revoke || it == Lifetime.NETWORK }.keys.toList()
             activeProducts.keys.removeAll(cancelled.toSet())
             val pendingResolves = inflightResolves.values.toList()
-            val pendingDemands = inflightDemands.values.map { it.deferred }
-            val pendingSessions = inflightSessions.values.toList()
             resolveCache.clear()
             inflightResolves.clear()
-            inflightDemands.clear()
-            inflightSessions.clear()
             suppressions.clear()
-            sessions.clear()
+            val pendingDemands: List<CompletableDeferred<Pair<DemandLease, ResolveComputerRouteResponse>>>
+            val pendingSessions: List<CompletableDeferred<ActiveRouteSession?>>
+            if (revoke) {
+                pendingDemands = inflightDemands.values.map { it.deferred }
+                pendingSessions = inflightSessions.values.toList()
+                inflightDemands.clear()
+                inflightSessions.clear()
+                sessions.clear()
+            } else {
+                pendingDemands = emptyList()
+                val directSessionKeys = inflightSessions.keys.filter { it.routeKind == RouteKind.DIRECT }
+                pendingSessions = directSessionKeys.mapNotNull { inflightSessions.remove(it) }
+                val nowSecs = config.clock.nowEpochSecs()
+                sessions.entries.removeIf { (key, entry) ->
+                    key.routeKind == RouteKind.DIRECT || entry.expiresAt <= nowSecs
+                }
+            }
             ResetSnapshot(cancelled, pendingResolves, pendingDemands, pendingSessions)
         }
         snapshot.resolves.forEach { it.completeExceptionally(failure) }
         snapshot.demands.forEach { it.completeExceptionally(failure) }
         snapshot.sessions.forEach { it.completeExceptionally(failure) }
         snapshot.jobs.forEach { it.cancel() }
-        alternate.cancelAndEvict()
+        alternate.cancelAndEvict(if (revoke) null else RouteKind.DIRECT)
     }
 
     private fun shouldEvictSession(kind: RouteFailureKind): Boolean = when (kind.failureClass) {
@@ -501,7 +513,7 @@ internal class ComputerConnectionManager(
 
     private fun checkActive(expectedGen: Long, kind: RouteKind, expectedNetGen: Long) {
         checkScope(expectedGen)
-        if (networkGeneration.get() != expectedNetGen) {
+        if (kind == RouteKind.DIRECT && networkGeneration.get() != expectedNetGen) {
             throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, kind)
         }
     }
@@ -793,7 +805,7 @@ internal class ComputerConnectionManager(
 
                 val sessionKey = SessionKey(
                     config.deviceKeyId, sessionId, operation, descriptor.routeId, RouteKind.TUNNEL, origin,
-                    resolved.deploymentRevision, descriptor.revision, descriptor.hostIncarnation, resolved.authorityEpoch, keyRef, netGen,
+                    resolved.deploymentRevision, descriptor.revision, descriptor.hostIncarnation, resolved.authorityEpoch, keyRef, 0L,
                 )
                 var session: ActiveRouteSession? = null
                 while (session == null) {
@@ -925,7 +937,7 @@ internal class ComputerConnectionManager(
         deadlineMonoMs: Long,
     ): Pair<DemandLease, ResolveComputerRouteResponse> {
         val canonicalOps = operations.distinct().sortedBy { it.name }
-        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, lanDirectVersion = null, netGen, gen)
+        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, lanDirectVersion = null, 0L, gen)
         while (true) {
             currentCoroutineContext().ensureActive()
             checkActive(gen, RouteKind.TUNNEL, netGen)
@@ -999,7 +1011,7 @@ internal class ComputerConnectionManager(
                     when (resolved.publicForwarder.readiness) {
                         RouteReadiness.READY -> {
                             checkActive(gen, RouteKind.TUNNEL, netGen)
-                            cacheResolve(key, resolved)
+                            cacheResolve(key.copy(networkGen = networkGeneration.get()), resolved)
                             val lease = synchronized(this) {
                                 if (inflightDemands[key] === entry) inflightDemands.remove(key)
                                 val created = DemandLease(demandId!!, gen, holders = entry.waiters.coerceAtLeast(1))
@@ -1267,10 +1279,12 @@ internal class ComputerConnectionManager(
 
         val active = ActiveRouteSession(
             sessionResp.routeSessionId, sessionResp.sessionToken, sessionResp.routeId, sessionResp.routeKind,
-            origin, sessionResp.allowedOperations.toSet(), sessionResp.expiresAt, gen, netGen, sessionKey,
+            origin, sessionResp.allowedOperations.toSet(), sessionResp.expiresAt, gen, sessionKey.networkGen, sessionKey,
         )
         synchronized(this) {
-            if (scopeGeneration.get() == gen && networkGeneration.get() == netGen) {
+            if (scopeGeneration.get() == gen &&
+                (descriptor.kind != RouteKind.DIRECT || networkGeneration.get() == netGen)
+            ) {
                 active.lastAccess = ++cacheTick
                 sessions[sessionKey] = active
                 pruneSessionsLocked(postNow)
@@ -1341,7 +1355,10 @@ internal class ComputerConnectionManager(
         synchronized(this) {
             pruneSessionsLocked(nowSecs)
             val found = sessions[key] ?: return null
-            if (found.scopeGen == gen && found.networkGen == key.networkGen && found.expiresAt > nowSecs) {
+            if (found.scopeGen == gen &&
+                (found.routeKind != RouteKind.DIRECT || found.networkGen == key.networkGen) &&
+                found.expiresAt > nowSecs
+            ) {
                 found.lastAccess = ++cacheTick
                 return found
             }
@@ -1401,7 +1418,7 @@ internal class ComputerConnectionManager(
         sessions.entries.removeIf { (_, entry) ->
             entry.expiresAt <= nowSecs ||
                 entry.scopeGen != curScope ||
-                entry.networkGen != curNet
+                (entry.routeKind == RouteKind.DIRECT && entry.networkGen != curNet)
         }
         while (sessions.size > maxCacheEntries) {
             val victim = sessions.entries.minWithOrNull(
