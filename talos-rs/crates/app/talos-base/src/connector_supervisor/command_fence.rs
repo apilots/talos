@@ -451,6 +451,11 @@ pub(crate) fn apply_response_with_fence(
     };
 
     let Some(command) = fence_headers.command else {
+        if state.active_tunnel_binding().is_some() {
+            return state.reject(RejectionReason::InvalidResponseShape(
+                "An active connector requires an explicit command.".to_owned(),
+            ));
+        }
         if !matches!(response.desired_connector, DesiredConnectorState::None) {
             return state.reject(RejectionReason::InvalidResponseShape(
                 "Negotiated Cloudflare response omitted command header for non-None state."
