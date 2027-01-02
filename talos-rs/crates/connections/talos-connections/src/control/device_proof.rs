@@ -31,6 +31,10 @@ const MAX_NONCES: usize = 1_000_000;
 const MAX_BODY: usize = 64 * 1024 * 1024;
 const GLOBAL_BODY_BUDGET: usize = 2 * MAX_BODY;
 const INITIAL_BODY_CHUNK: usize = 4096;
+// Keep one bounded, shared reserve for small signed requests while uploads hold
+// the ordinary 64 MiB per-account and 128 MiB process budgets.
+const SMALL_REQUEST: usize = 64 * 1024;
+const SMALL_REQUEST_RESERVE: usize = 1024 * 1024;
 
 fn denied() -> TalosError {
     TalosError::new(
@@ -73,35 +77,28 @@ struct BodyBudgetState {
     accounts: HashMap<String, usize>,
 }
 
+#[derive(Default)]
 struct BodyBudget {
-    global_limit: usize,
-    account_limit: usize,
     state: Mutex<BodyBudgetState>,
 }
 
 impl BodyBudget {
-    fn new(global_limit: usize, account_limit: usize) -> Self {
-        Self {
-            global_limit,
-            account_limit,
-            state: Mutex::default(),
-        }
-    }
-
-    fn try_reserve(&self, account: &str, amount: usize) -> TalosResult<()> {
-        if amount == 0 {
-            return Ok(());
-        }
+    fn try_reserve(&self, account: &str, amount: usize, capacity: usize) -> TalosResult<()> {
+        let reserve = if capacity <= SMALL_REQUEST {
+            SMALL_REQUEST_RESERVE
+        } else {
+            0
+        };
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let next_global = state
             .global_used
             .checked_add(amount)
-            .filter(|&next| next <= self.global_limit)
+            .filter(|&next| next <= GLOBAL_BODY_BUDGET + reserve)
             .ok_or_else(buffer_full)?;
         let current_account = state.accounts.get(account).copied().unwrap_or(0);
         let next_account = current_account
             .checked_add(amount)
-            .filter(|&next| next <= self.account_limit)
+            .filter(|&next| next <= MAX_BODY + reserve)
             .ok_or_else(buffer_full)?;
         state.global_used = next_global;
         if let Some(used) = state.accounts.get_mut(account) {
@@ -156,7 +153,8 @@ impl BodyPermit {
             return Ok(());
         }
         debug_assert!(self.reserved == 0 || self.account == account);
-        self.budget.try_reserve(account, amount)?;
+        self.budget
+            .try_reserve(account, amount, self.reserved + amount)?;
         if self.reserved == 0 {
             self.account.clear();
             self.account.push_str(account);
@@ -174,6 +172,7 @@ impl Drop for BodyPermit {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct DeviceProofs {
     nonces: Mutex<Nonces>,
     bytes: Arc<BodyBudget>,
@@ -189,15 +188,6 @@ struct ReservedBody {
 impl AsRef<[u8]> for ReservedBody {
     fn as_ref(&self) -> &[u8] {
         &self.data
-    }
-}
-
-impl Default for DeviceProofs {
-    fn default() -> Self {
-        Self {
-            nonces: Mutex::default(),
-            bytes: Arc::new(BodyBudget::new(GLOBAL_BODY_BUDGET, MAX_BODY)),
-        }
     }
 }
 
@@ -514,11 +504,10 @@ impl DeviceProofs {
                 return Err(denied());
             }
             if size > permit.reserved() {
-                let min_chunk = INITIAL_BODY_CHUNK.min(self.bytes.account_limit);
                 let capacity = size
                     .checked_next_power_of_two()
                     .unwrap_or(limit)
-                    .max(min_chunk)
+                    .max(INITIAL_BODY_CHUNK)
                     .min(limit);
                 permit.reserve_more(account, capacity - permit.reserved())?;
             }
