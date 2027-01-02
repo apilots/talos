@@ -9,16 +9,23 @@ import { RouteSelectionError, validateHttpsOrigin, type TrustedComputerRoutes } 
 type Hosts = TrustedComputerRoutes["hosts"];
 const mismatch = () => new RouteSelectionError("originOrPeerMismatch", "Direct peer does not match the approved endpoint.", "direct");
 const unavailable = () => new RouteSelectionError("noLocalRoute", "No eligible local interface.", "direct");
+const unsupported = () => new RouteSelectionError("directUnsupported", "IPv6 direct routes are unsupported on this platform.", "direct");
 const ipv4 = (ip: string) => ip.split(".").reduce((value, part) => (value << 8) | Number(part), 0);
 
 // Require one unambiguous directly attached subnet. Do not resolve DNS,
 // enumerate neighbors or send packets to infer local reachability.
 function directSource(ip: string, interfaces = networkInterfaces()) {
-  if (!isIPv4(ip)) throw mismatch();
+  if (!isIPv4(ip)) {
+    if (ip.startsWith("[") && ip.endsWith("]")) {
+      validateHttpsOrigin("https://" + ip, "direct");
+      throw unsupported();
+    }
+    throw mismatch();
+  }
   validateHttpsOrigin("https://" + ip, "direct");
   const peer = ipv4(ip);
   const addresses = Object.values(interfaces).flat();
-  if (addresses.some(info => info?.address === ip)) throw mismatch();
+  if (addresses.some(info => info?.address === ip)) throw unavailable();
   const matches = addresses.filter(info => {
     if (!info || info.internal || info.family !== "IPv4" || !info.cidr) return false;
     const mask = ipv4(info.netmask);
@@ -26,7 +33,7 @@ function directSource(ip: string, interfaces = networkInterfaces()) {
     const minBits = ip.startsWith("10.") ? 8 : ip.startsWith("172.") ? 12 : 16;
     if (bits < minBits || bits > 30 || mask !== (-1 << (32 - bits))) return false;
     if ((peer & mask) !== (ipv4(info.address) & mask)) return false;
-    if ((peer & ~mask) === 0 || (peer & ~mask) === ~mask) throw mismatch();
+    if ((peer & ~mask) === 0 || (peer & ~mask) === ~mask) throw unavailable();
     return true;
   });
   if (matches.length !== 1 || !matches[0]) throw unavailable();
