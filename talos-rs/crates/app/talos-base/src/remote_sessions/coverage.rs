@@ -172,7 +172,21 @@ impl RegistryState {
         resp_lease_expires_at: i64,
         now_mono: Instant,
     ) {
+        // Evict expired leases, pending admissions, and live sessions before
+        // applying any sync evidence so a fresh sync can never revive an
+        // expired or fenced session.
+        self.evict_expired(now_mono);
         let sync_freshness = send_time + self.config.freshness_window;
+        if sync_freshness <= now_mono || self.requires_wake_reconciliation {
+            return;
+        }
+        let Ok((local_lease_deadline, owner_user_id)) = self
+            .active_lease(now_mono)
+            .map(|lease| (lease.lease_deadline, lease.owner_user_id.clone()))
+        else {
+            return;
+        };
+
         let u = self.config.clock_uncertainty;
         for outcome in valid_decisions {
             if !covered_sent_ids.contains(&outcome.decision_id) {
@@ -187,7 +201,16 @@ impl RegistryState {
             else {
                 continue;
             };
-            let (Ok(proof_dl), Ok(lease_dl), Ok(session_dl)) = (
+            if outcome.covered_sequence == 0
+                || outcome.covered_sequence < self.last_applied_sequence
+                || current_generation == 0
+                || session_expires_at <= 0
+                || session_expires_at > proof_expires_at
+                || session_expires_at > lease_expires_at
+            {
+                continue;
+            }
+            let deadlines = (
                 conservative_server_deadline(send_time, server_time_at, proof_expires_at, u),
                 conservative_server_deadline(
                     send_time,
@@ -196,20 +219,14 @@ impl RegistryState {
                     u,
                 ),
                 conservative_server_deadline(send_time, server_time_at, session_expires_at, u),
-            ) else {
-                self.revoke_decision_id(
-                    &outcome.decision_id,
-                    RouteFailureKind::FreshnessExpired,
-                    now_mono,
-                );
-                continue;
-            };
+            );
 
             let pending_ids: Vec<String> = self
                 .pending
                 .iter()
                 .filter(|(_, p)| {
                     !p.cancel.is_cancelled()
+                        && p.pending_deadline > now_mono
                         && p.decision
                             .as_ref()
                             .is_some_and(|d| d.decision_id == outcome.decision_id)
@@ -220,25 +237,50 @@ impl RegistryState {
                 let valid = self
                     .pending
                     .get(&pid)
+                    .filter(|p| {
+                        !p.cancel.is_cancelled()
+                            && p.pending_deadline > now_mono
+                            && p.coverage
+                                .as_ref()
+                                .is_none_or(|c| sync_freshness >= c.freshness_deadline)
+                    })
                     .and_then(|p| p.decision.as_ref())
                     .filter(|d| {
-                        !self.is_decision_locally_invalidated(
-                            &d.decision_id,
-                            &d.account_id,
-                            &d.device_key_id,
-                            d.authorization_generation,
-                            &d.route_id,
-                            d.route_kind,
-                            d.binding.binding_revision,
-                        ) && outcome.covered_sequence >= d.decision_sequence
-                            && current_generation >= d.authorization_generation
+                        d.decision_id == outcome.decision_id
+                            && d.account_id == owner_user_id
+                            && d.actor_id == owner_user_id
+                            && d.binding.computer_id == self.computer_id
+                            && d.binding.host_incarnation == self.host_incarnation
+                            && d.binding.authority_epoch == self.authority_epoch
+                            && d.binding.deployment_revision == self.deployment_revision
+                            && !self.is_decision_locally_invalidated(
+                                &d.decision_id,
+                                &d.account_id,
+                                &d.device_key_id,
+                                d.authorization_generation,
+                                &d.route_id,
+                                d.route_kind,
+                                d.binding.binding_revision,
+                            )
+                            && outcome.covered_sequence >= d.decision_sequence
+                            && current_generation == d.authorization_generation
                     })
                     .map(|d| d.hard_session_cap);
                 let Some(hard_cap) = valid else { continue };
-                let bounded_session = session_dl.min(hard_cap);
+                let (Ok(proof_dl), Ok(lease_dl), Ok(session_dl)) = &deadlines else {
+                    self.revoke_decision_id(
+                        &outcome.decision_id,
+                        RouteFailureKind::FreshnessExpired,
+                        now_mono,
+                    );
+                    continue;
+                };
+                let bounded_proof = (*proof_dl).min(hard_cap);
+                let bounded_lease = (*lease_dl).min(local_lease_deadline);
+                let bounded_session = (*session_dl).min(hard_cap);
                 if sync_freshness
-                    .min(proof_dl)
-                    .min(lease_dl)
+                    .min(bounded_proof)
+                    .min(bounded_lease)
                     .min(bounded_session)
                     <= now_mono
                 {
@@ -254,8 +296,8 @@ impl RegistryState {
                         covered_sequence: outcome.covered_sequence,
                         current_generation,
                         freshness_deadline: sync_freshness,
-                        proof_deadline: proof_dl,
-                        lease_deadline: lease_dl,
+                        proof_deadline: bounded_proof,
+                        lease_deadline: bounded_lease,
                         session_deadline: bounded_session,
                         session_expires_at,
                     });
@@ -266,35 +308,74 @@ impl RegistryState {
             let live_ids: Vec<String> = self
                 .live
                 .iter()
-                .filter(|(_, s)| !s.cancel.is_cancelled() && s.decision_id == outcome.decision_id)
+                .filter(|(_, s)| {
+                    !s.cancel.is_cancelled()
+                        && s.effective_deadline() > now_mono
+                        && s.decision_id == outcome.decision_id
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             for sid in live_ids {
                 let ok = self.live.get(&sid).is_some_and(|s| {
-                    !self.is_decision_locally_invalidated(
-                        &s.decision_id,
-                        &s.principal.account_id,
-                        &s.principal.device_key_id,
-                        s.principal.authorization_generation,
-                        &s.principal.route_id,
-                        s.principal.route_kind,
-                        s.principal.binding.binding_revision,
-                    ) && outcome.covered_sequence >= s.decision_sequence
-                        && current_generation >= s.principal.authorization_generation
+                    let p = &s.principal;
+                    !s.cancel.is_cancelled()
+                        && s.effective_deadline() > now_mono
+                        && sync_freshness >= s.freshness_deadline
+                        && p.decision_id == outcome.decision_id
+                        && p.account_id == owner_user_id
+                        && p.actor_id == owner_user_id
+                        && p.binding.computer_id == self.computer_id
+                        && p.binding.host_incarnation == self.host_incarnation
+                        && p.binding.authority_epoch == self.authority_epoch
+                        && p.binding.deployment_revision == self.deployment_revision
+                        && !self.is_decision_locally_invalidated(
+                            &s.decision_id,
+                            &p.account_id,
+                            &p.device_key_id,
+                            p.authorization_generation,
+                            &p.route_id,
+                            p.route_kind,
+                            p.binding.binding_revision,
+                        )
+                        && outcome.covered_sequence >= s.decision_sequence
+                        && current_generation == p.authorization_generation
                 });
                 if !ok {
                     continue;
                 }
+                let (Ok(proof_dl), Ok(lease_dl), Ok(session_dl)) = &deadlines else {
+                    self.revoke_decision_id(
+                        &outcome.decision_id,
+                        RouteFailureKind::FreshnessExpired,
+                        now_mono,
+                    );
+                    continue;
+                };
+                let mut expired = false;
                 if let Some(s) = self.live.get_mut(&sid) {
-                    s.proof_deadline = s.proof_deadline.min(proof_dl);
-                    s.lease_deadline = lease_dl;
-                    s.session_deadline = session_dl.min(s.hard_session_cap);
-                    if sync_freshness > s.freshness_deadline {
+                    let bounded_proof = (*proof_dl).min(s.hard_session_cap);
+                    let bounded_lease = (*lease_dl).min(local_lease_deadline);
+                    let bounded_session = (*session_dl).min(s.hard_session_cap);
+                    if sync_freshness
+                        .min(bounded_proof)
+                        .min(bounded_lease)
+                        .min(bounded_session)
+                        <= now_mono
+                    {
+                        expired = true;
+                    } else {
+                        s.proof_deadline = bounded_proof;
+                        s.lease_deadline = bounded_lease;
+                        s.session_deadline = bounded_session;
                         s.freshness_deadline = sync_freshness;
                     }
-                    if s.effective_deadline() <= now_mono {
-                        s.cancel.cancel();
-                    }
+                }
+                if expired {
+                    self.revoke_decision_id(
+                        &outcome.decision_id,
+                        RouteFailureKind::FreshnessExpired,
+                        now_mono,
+                    );
                 }
             }
         }
@@ -311,7 +392,7 @@ impl RegistryState {
         let mut covered_decisions = Vec::new();
         let mut covered_decision_ids = HashSet::new();
         for (pending_id, p) in &self.pending {
-            if p.cancel.is_cancelled() {
+            if p.cancel.is_cancelled() || p.pending_deadline <= send_time {
                 continue;
             }
             // Only include pending entries that have already yielded a redeemed
@@ -330,7 +411,11 @@ impl RegistryState {
                 });
             }
         }
-        for s in self.live.values().filter(|s| !s.cancel.is_cancelled()) {
+        for s in self
+            .live
+            .values()
+            .filter(|s| !s.cancel.is_cancelled() && s.effective_deadline() > send_time)
+        {
             covered_decision_ids.insert(s.decision_id.clone());
             covered_decisions.push(AuthorizationDecisionRef {
                 pending_id: None,
