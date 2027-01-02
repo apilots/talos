@@ -85,7 +85,7 @@ internal class Connections(
 
     internal suspend fun negotiatedMode(): NegotiatedRouteMode {
         pinnedMode?.let { return it }
-        val config = policy ?: return NegotiatedRouteMode.LegacyNative
+        val config = policy ?: ClientNegotiationPolicy(allowStandalone = origin.isLoopbackOrigin())
         val caps = capabilities()
         return negotiateAndPin(caps, config)
     }
@@ -132,12 +132,7 @@ internal class Connections(
         ) fail(UNAVAILABLE)
         health.required("cloud_auth_url").cloudUrl()
         val caps = capabilities()
-        val config = policy
-        if (config == null) {
-            if (caps["relay"] != JsonPrimitive(true)) fail(UNAVAILABLE)
-        } else {
-            negotiateAndPin(caps, config)
-        }
+        negotiateAndPin(caps, policy ?: ClientNegotiationPolicy(allowStandalone = false))
     }
 
     override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt {

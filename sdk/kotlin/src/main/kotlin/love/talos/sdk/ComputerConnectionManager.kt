@@ -121,7 +121,7 @@ internal class ComputerConnectionManager(
     )
 
     private sealed interface SelectedRoute {
-        data class Native(val negotiatedFallback: Boolean) : SelectedRoute
+        data object Native : SelectedRoute
         data class Alternate(val session: ActiveRouteSession) : SelectedRoute
     }
 
@@ -244,33 +244,20 @@ internal class ComputerConnectionManager(
         val gen = scopeGeneration.get()
         checkScope(gen)
         val mode = mode(gen)
-        val signer = if (mode is NegotiatedRouteMode.RouteAware) config.nativeDeviceSigner else null
-        // Older injected adapters support session reads only on restricted ingress.
-        if (mode is NegotiatedRouteMode.LegacyNative || signer == null) {
-            if (ticket != null && mode is NegotiatedRouteMode.RouteAware) {
-                throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
-            }
-            if (mode is NegotiatedRouteMode.RouteAware && mode.publicForwarder == PublicForwarderKind.CLOUDFLARE) {
-                throw TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED)
-            }
-            onSelected(SelectedRoute.Native(false))
-            val product = ProductRequest(request, client, RouteKind.NATIVE, { checkScope(gen) })
-            if (ticket != null) track(job, product, networkBound = true)
-            return product
-        }
         if (mode !is NegotiatedRouteMode.RouteAware) throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
         val operation = RouteOperation.COMPUTER_REQUEST
         val target = "@computer"
-        val selected = pinned ?: if (request.header("x-talos-route-fallback") != null ||
+        val selected = pinned ?: if ((request.header("x-talos-route-fallback") != null &&
+                mode.publicForwarder == PublicForwarderKind.NATIVE) ||
             (mode.publicForwarder == PublicForwarderKind.NATIVE && mode.lanDirectVersion == null && automaticDevice == null)
         ) {
             // Already selected by the session read path.
-            SelectedRoute.Native(true)
+            SelectedRoute.Native
         } else selectRoute(operation, target, gen, skipDirect = skipDirect)
         checkScope(gen)
-        onSelected(selected)
         val result = when (selected) {
             is SelectedRoute.Native -> {
+                val signer = config.nativeDeviceSigner ?: throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
                 val proof = signer.signNative(nodeId, config.deviceKeyId, request.computerBinding(ticket))
                 if (!proof.headerSafe()) throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED)
                 val signed = request.newBuilder()
@@ -303,6 +290,7 @@ internal class ComputerConnectionManager(
                 )
             }
         }
+        onSelected(selected)
         track(job, result, networkBound = isDesktop || result.routeKind == RouteKind.DIRECT)
         return result
     }
@@ -326,7 +314,7 @@ internal class ComputerConnectionManager(
         val selected = selectRoute(operation, sessionId, gen, skipDirect = false)
         checkScope(gen)
         return when (selected) {
-            is SelectedRoute.Native -> nativeRead(selected, operation, sessionId, path, query).also {
+            is SelectedRoute.Native -> nativeRead(operation, sessionId, path, query).also {
                 checkScope(gen)
             }
             is SelectedRoute.Alternate -> executeOnAlternateWithDirectRetry(
@@ -341,13 +329,12 @@ internal class ComputerConnectionManager(
     }
 
     private suspend fun nativeRead(
-        selected: SelectedRoute.Native,
         operation: RouteOperation,
         sessionId: String,
         path: String,
         query: Map<String, String?>,
     ): JsonObject {
-        val headers = nativeHeaders(selected.negotiatedFallback)
+        val headers = nativeHeaders()
         if (operation == RouteOperation.SESSION_QUEUE_READ) {
             return nativeTransport.routed(this).post(
                 GatewayOperation.MESSAGE_QUEUE_LIST.route.path.removePrefix("/"),
@@ -368,7 +355,7 @@ internal class ComputerConnectionManager(
         checkScope(gen)
         when (selected) {
             is SelectedRoute.Native -> {
-                nativeTransport.routed(this@ComputerConnectionManager).nativeEvents(path, query, nativeHeaders(selected.negotiatedFallback)).collect {
+                nativeTransport.routed(this@ComputerConnectionManager).nativeEvents(path, query, nativeHeaders()).collect {
                     checkScope(gen)
                     send(it)
                 }
@@ -395,7 +382,7 @@ internal class ComputerConnectionManager(
                     when (fallback) {
                         is SelectedRoute.Native -> {
                             nativeTransport.routed(this@ComputerConnectionManager)
-                                .nativeEvents(path, query, nativeHeaders(fallback.negotiatedFallback))
+                                .nativeEvents(path, query, nativeHeaders())
                                 .collect {
                                     checkScope(gen)
                                     send(it)
@@ -518,15 +505,10 @@ internal class ComputerConnectionManager(
         }
     }
 
-    private fun nativeHeaders(negotiatedFallback: Boolean): Map<String, String> =
-        if (negotiatedFallback) {
-            mapOf(
-                "x-talos-route-fallback" to "lan-miss",
-                "x-talos-device-key" to config.deviceKeyId,
-            )
-        } else {
-            emptyMap()
-        }
+    private fun nativeHeaders(): Map<String, String> = mapOf(
+        "x-talos-route-fallback" to "lan-miss",
+        "x-talos-device-key" to config.deviceKeyId,
+    )
 
     private suspend fun signRequestProof(
         session: ActiveRouteSession,
@@ -566,7 +548,7 @@ internal class ComputerConnectionManager(
                 val fallback = selectRoute(operation, sessionId, gen, skipDirect = true)
                 checkScope(gen)
                 when (fallback) {
-                    is SelectedRoute.Native -> nativeRead(fallback, operation, sessionId, path, query).also {
+                    is SelectedRoute.Native -> nativeRead(operation, sessionId, path, query).also {
                         checkScope(gen)
                     }
                     is SelectedRoute.Alternate -> alternateJsonGet(fallback.session, operation, sessionId, path, query, gen)
@@ -606,7 +588,6 @@ internal class ComputerConnectionManager(
         skipDirect: Boolean,
     ): SelectedRoute {
         val mode = mode(gen)
-        if (mode is NegotiatedRouteMode.LegacyNative) return SelectedRoute.Native(negotiatedFallback = false)
         if (mode !is NegotiatedRouteMode.RouteAware) {
             throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
         }
@@ -643,7 +624,7 @@ internal class ComputerConnectionManager(
                 if (resolved.publicForwarder.readiness == RouteReadiness.UNAVAILABLE) {
                     throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.NATIVE)
                 }
-                SelectedRoute.Native(negotiatedFallback = true)
+                SelectedRoute.Native
             }
             PublicForwarderKind.CLOUDFLARE -> establishTunnel(resolved, sessionId, operation, gen, netGen)
         }

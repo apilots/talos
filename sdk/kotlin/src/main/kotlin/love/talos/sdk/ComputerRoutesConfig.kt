@@ -97,7 +97,6 @@ data class ComputerRoutesConfig(
     val lanAccessChecker: LanAccessChecker = LanAccessChecker { _, _ ->
         LanAccessDecision.PLATFORM_VERIFICATION_UNAVAILABLE
     },
-    val allowLegacyNative: Boolean = true,
     val coldProbeBudgetMs: Long = 150L,
     val reachabilitySuppressionMs: Long = 30_000L,
     val descriptorCacheMaxSecs: Long = MAX_ROUTE_DESCRIPTOR_CACHE_SECS,
@@ -127,7 +126,6 @@ data class ComputerRoutesConfig(
         supportedVersions = listOf(COMPUTER_ROUTES_PROTOCOL_V1),
         supportedLanDirectVersions = if (lanDirectEnabled) listOf(LAN_DIRECT_PROTOCOL_V1) else emptyList(),
         supportedNativeControlVersions = emptyList(),
-        allowLegacyNative = allowLegacyNative,
         allowStandalone = false,
     )
 }

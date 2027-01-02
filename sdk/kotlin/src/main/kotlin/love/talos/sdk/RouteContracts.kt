@@ -165,7 +165,6 @@ sealed interface NegotiatedRouteMode {
         val nativeControlVersion: Int? = null,
     ) : NegotiatedRouteMode
 
-    data object LegacyNative : NegotiatedRouteMode
     data object Standalone : NegotiatedRouteMode
 }
 
@@ -173,7 +172,6 @@ data class ClientNegotiationPolicy(
     val supportedVersions: List<Int> = listOf(COMPUTER_ROUTES_PROTOCOL_V1),
     val supportedLanDirectVersions: List<Int> = emptyList(),
     val supportedNativeControlVersions: List<Int> = emptyList(),
-    val allowLegacyNative: Boolean = true,
     val allowStandalone: Boolean = false,
 )
 
@@ -205,11 +203,7 @@ fun negotiateComputerRoutes(
             nativeControlVersion = nativeControlVersion,
         )
     }
-    if (relay) {
-        if (policy.allowLegacyNative) return NegotiatedRouteMode.LegacyNative
-        throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
-    }
-    if (policy.allowStandalone) return NegotiatedRouteMode.Standalone
+    if (!relay && policy.allowStandalone) return NegotiatedRouteMode.Standalone
     throw TalosRouteException(RouteFailureKind.UPGRADE_REQUIRED)
 }
 

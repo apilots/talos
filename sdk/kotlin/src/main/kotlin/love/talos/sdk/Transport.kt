@@ -55,8 +55,11 @@ internal fun HttpUrl.route(path: String, query: Map<String, String?>): HttpUrl.B
         query.forEach { (name, value) -> if (value != null) addQueryParameter(name, value) }
     }
 
+internal fun HttpUrl.isLoopbackOrigin(): Boolean =
+    host in setOf("127.0.0.1", "::1", "localhost")
+
 internal fun HttpUrl.requireGatewayOrigin() {
-    if (!isHttps && host !in setOf("127.0.0.1", "::1", "localhost")) fail(INVALID_REQUEST)
+    if (!isHttps && !isLoopbackOrigin()) fail(INVALID_REQUEST)
     if (encodedPath != "/" || username.isNotEmpty() || password.isNotEmpty() ||
         query != null || fragment != null) fail(INVALID_REQUEST)
 }
@@ -292,7 +295,13 @@ internal class Transport(
                     put("ticket", ticket)
                     if (session == null) {
                         put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
-                        signed.header("x-talos-device-proof")?.let { put("deviceProof", it) }
+                        if (desktopRoute != null) {
+                            put(
+                                "deviceProof",
+                                signed.header("x-talos-device-proof")
+                                    ?: throw TalosRouteException(RouteFailureKind.UNAUTHENTICATED),
+                            )
+                        }
                     } else {
                         put("routeSession", session)
                         put("deviceProof", signed.header("x-talos-device-proof") ?: fail(INVALID_REQUEST))
