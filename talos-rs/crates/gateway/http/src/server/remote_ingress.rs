@@ -6,6 +6,7 @@ use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -47,10 +48,16 @@ use super::state::HttpApiState;
 use super::HttpServer;
 use talos_app_protocol::relay::RelayCallbackOrigin;
 
+pub(super) const DESKTOP_ACTIVE_VIEWER_SLOTS: usize = 16;
+pub(super) const DESKTOP_PENDING_HANDSHAKE_SLOTS: usize = 8;
+const DESKTOP_PENDING_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub(super) struct RestrictedIngressState {
     policy: ProductPolicy,
     budget: Option<ConnectorBudget>,
     pub(super) desktop_slots: Arc<tokio::sync::Semaphore>,
+    pub(super) desktop_pending_slots: Arc<tokio::sync::Semaphore>,
+    desktop_handshake_timeout: Duration,
     callbacks: talos_gateway::McpCallbackListener,
     config: Arc<ValidatedIngressConfig>,
     authority: Arc<dyn RemoteIngressAuthority>,
@@ -58,6 +65,47 @@ pub(super) struct RestrictedIngressState {
 }
 
 impl RestrictedIngressState {
+    pub(super) fn is_quiescing_or_later(&self) -> bool {
+        self.lifecycle.is_quiescing_or_later()
+    }
+
+    pub(super) async fn wait_for_shutdown(&self) {
+        let mut rx = self.lifecycle.subscribe();
+        if self.lifecycle.is_quiescing_or_later() || rx.borrow_and_update().is_quiescing_or_later()
+        {
+            return;
+        }
+        while rx.changed().await.is_ok() {
+            if self.lifecycle.is_quiescing_or_later()
+                || rx.borrow_and_update().is_quiescing_or_later()
+            {
+                return;
+            }
+        }
+        if self.lifecycle.is_quiescing_or_later() {
+            return;
+        }
+        std::future::pending::<()>().await;
+    }
+
+    pub(super) fn desktop_handshake_timeout(&self) -> Duration {
+        self.desktop_handshake_timeout
+    }
+
+    pub(super) fn try_acquire_desktop_pending_slot(&self) -> Option<OwnedSemaphorePermit> {
+        if self.lifecycle.is_quiescing_or_later() {
+            return None;
+        }
+        self.desktop_pending_slots.clone().try_acquire_owned().ok()
+    }
+
+    pub(super) fn try_acquire_desktop_slot(&self) -> Option<OwnedSemaphorePermit> {
+        if self.lifecycle.is_quiescing_or_later() {
+            return None;
+        }
+        self.desktop_slots.clone().try_acquire_owned().ok()
+    }
+
     pub(super) async fn precheck_session(
         &self,
         proof: &RemoteRequestProof,
@@ -94,6 +142,12 @@ impl RestrictedIngressState {
         proof: RemoteRequestProof,
         scope: RemoteRequestScope,
     ) -> TalosResult<AuthorizedRemoteRequest> {
+        if self.lifecycle.is_quiescing_or_later() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Restricted ingress is shutting down.",
+            ));
+        }
         let authorized = self
             .authority
             .authorize(binding, proof, scope.clone())
@@ -144,7 +198,11 @@ impl HttpServer {
             policy: ProductPolicy::new(self.gateway.max_upload_bytes())?,
             budget: (validated.route_kind == talos_types::RouteKind::Tunnel)
                 .then(ConnectorBudget::new),
-            desktop_slots: Arc::new(tokio::sync::Semaphore::new(16)),
+            desktop_slots: Arc::new(tokio::sync::Semaphore::new(DESKTOP_ACTIVE_VIEWER_SLOTS)),
+            desktop_pending_slots: Arc::new(tokio::sync::Semaphore::new(
+                DESKTOP_PENDING_HANDSHAKE_SLOTS,
+            )),
+            desktop_handshake_timeout: DESKTOP_PENDING_HANDSHAKE_TIMEOUT,
             callbacks: Default::default(),
             config: validated.clone(),
             authority,
