@@ -221,25 +221,62 @@ export function deferredWebCryptoRoutes(
 ): BrowserComputerRoutesOptions {
   let ready: BrowserComputerRoutesOptions | undefined;
   let loading: Promise<BrowserComputerRoutesOptions> | undefined;
+  let generation = 0;
   function current() {
     if (!ready) throw new RouteSelectionError("unauthenticated", "Device is unavailable.");
     return ready;
   }
   return {
     policy: { supportedLanDirectVersions: [] },
-    async prepareMode(mode) {
+    onInvalidateAuth() {
+      generation += 1;
+      ready = undefined;
+      loading = undefined;
+    },
+    async prepareMode(mode, signal) {
+      if (signal?.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
       if (mode.mode !== "routeAware") {
         if (advertised.has(scope)) throw new RouteSelectionError("upgradeRequired", "Computer routes are required for this account.");
         return;
       }
       advertised.add(scope);
+      if (ready) return;
+      const gen = generation;
+      const pending = (loading ??= load().then(createWebCryptoComputerRoutes));
+      let loaded: BrowserComputerRoutesOptions;
       try {
-        ready = await (loading ??= load().then(createWebCryptoComputerRoutes));
+        loaded = await new Promise<BrowserComputerRoutesOptions>((resolve, reject) => {
+          const onAbort = () => reject(new RouteSelectionError("accessRevoked", "Operation aborted."));
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+          pending.then(
+            (value) => {
+              signal?.removeEventListener("abort", onAbort);
+              resolve(value);
+            },
+            (error) => {
+              signal?.removeEventListener("abort", onAbort);
+              reject(
+                error instanceof Error
+                  ? error
+                  : new RouteSelectionError("platformVerificationUnavailable", "Secure device storage is unavailable."),
+              );
+            },
+          );
+        });
       } catch (error) {
-        loading = undefined;
+        if (loading === pending) loading = undefined;
         if (error instanceof RouteSelectionError) throw error;
         throw new RouteSelectionError("platformVerificationUnavailable", "Secure device storage is unavailable.");
       }
+      if (signal?.aborted || gen !== generation) {
+        if (loading === pending) loading = undefined;
+        throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+      }
+      ready = loaded;
     },
     deviceProof: {
       getDeviceKeyId: () => ready?.deviceProof.getDeviceKeyId() ?? "",

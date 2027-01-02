@@ -1,8 +1,9 @@
 import { prepareDesktopSocket } from "./desktop-route";
 import { readProductResponse } from "./response";
-import { computerRequestBinding, deviceAccessBinding, signedRequest } from "./signed-request";
+import { computerRequestBinding, deviceAccessBinding, raceAbort, signedRequest } from "./signed-request";
 import { EventStreamContentType, fetchEventSource } from "@microsoft/fetch-event-source";
 import {
+  combineAbortSignals,
   ComputerConnectionRegistry,
   HEADER_DEVICE_KEY_ID,
   HEADER_ROUTE_DEVICE_PROOF,
@@ -42,6 +43,7 @@ import {
 
 export interface BrowserComputerRoutesOptions {
   prepareMode?: ComputerConnectionManagerConfig["prepareMode"];
+  onInvalidateAuth?: ComputerConnectionManagerConfig["onInvalidateAuth"];
   issuer?: string;
   policy?: Partial<ClientNegotiationPolicy>;
   platform: LanPlatformAdapter;
@@ -204,34 +206,62 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, options
   ): Promise<T> => {
     const url = `${base}${path}`;
     const token = includeAuth ? source.getToken?.() : null;
+    const userId = includeAuth ? source.getUserId?.() : undefined;
     const headers: Record<string, string> = { ...extraHeaders };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = `Bearer ${token}`;
     const serialized = body !== undefined ? JSON.stringify(body) : undefined;
+    const abortAsRouteError = () =>
+      signal?.reason instanceof RouteSelectionError
+        ? signal.reason
+        : new RouteSelectionError("accessRevoked", "Operation aborted.");
+    const assertProofIdentity = () => {
+      if (!proof) return;
+      if (signal?.aborted) throw abortAsRouteError();
+      if (
+        source.getToken?.() !== token ||
+        source.getUserId?.() !== userId ||
+        device.getDeviceKeyId() !== proof.deviceKeyId
+      ) {
+        throw new RouteSelectionError("accessRevoked", "Device credentials changed.");
+      }
+    };
     if (proof?.resolve) {
       const endpoint = base === "talos-cloud://server" && source.fetch ? options.issuer : base;
       if (!token || !endpoint || new URL(endpoint).protocol !== "https:" || !device.signNativeRequest) {
         throw new RouteSelectionError("unauthenticated", "Automatic device access requires authenticated HTTPS.");
       }
-      headers[HEADER_ROUTE_DEVICE_PROOF] = await device.signNativeRequest(proof.computerId, await deviceAccessBinding(token));
+      try {
+        headers[HEADER_ROUTE_DEVICE_PROOF] = await raceAbort(
+          device.signNativeRequest(proof.computerId, await deviceAccessBinding(token)),
+          signal,
+        );
+      } catch (error) {
+        if (signal?.aborted) throw abortAsRouteError();
+        throw error;
+      }
     } else if (proof && device.signNativeRequest) {
       const target = new URL(url);
       const binding = await computerRequestBinding(method, target.pathname + target.search,
         new TextEncoder().encode(serialized), new Headers(headers));
-      headers[HEADER_ROUTE_DEVICE_PROOF] = await device.signNativeRequest(proof.computerId, binding);
-    }
-    if (proof) {
-      signal?.throwIfAborted();
-      if (source.getToken?.() !== token || device.getDeviceKeyId() !== proof.deviceKeyId) {
-        throw new RouteSelectionError("accessRevoked", "Device credentials changed.");
+      try {
+        headers[HEADER_ROUTE_DEVICE_PROOF] = await raceAbort(
+          device.signNativeRequest(proof.computerId, binding),
+          signal,
+        );
+      } catch (error) {
+        if (signal?.aborted) throw abortAsRouteError();
+        throw error;
       }
     }
+    assertProofIdentity();
     const response = await fetchNoRedirect(fetchImpl, url, {
       method,
       headers,
       body: serialized,
       signal,
     });
+    assertProofIdentity();
     return readEnvelope<T>(response, url, method);
   };
 
@@ -338,9 +368,10 @@ function createBrowserAlternateTransport(
     ): Promise<T> {
       const url = `${origin}${pathWithQuery}`;
       const method = options?.method ?? "GET";
+      const requestSignal = combineAbortSignals([context.scopeSignal, options?.signal]);
       context.assertActive();
       const headers = new Headers({ [HEADER_ROUTE_SESSION_TOKEN]: session.sessionToken });
-      const request: RequestInit = { method, signal: options?.signal, headers, body: options?.body };
+      const request: RequestInit = { method, signal: requestSignal, headers, body: options?.body };
       if (context.operation === "computerRequest") {
         headers.set("x-talos-route-operation", context.operation);
         if (typeof options?.body === "string") headers.set("content-type", "application/json");
@@ -372,7 +403,8 @@ function createBrowserAlternateTransport(
       onMessage: (data: string, event?: string) => void,
       onError?: (error: Error) => void,
     ): Promise<void> {
-      if (options.signal?.aborted) return;
+      const streamSignal = combineAbortSignals([context.scopeSignal, options.signal]);
+      if (streamSignal.aborted) return;
       context.assertActive();
       const url = `${origin}${pathWithQuery}`;
       try {
@@ -397,12 +429,12 @@ function createBrowserAlternateTransport(
           },
           method: options.method ?? "GET",
           body: options.body,
-          signal: options.signal,
+          signal: streamSignal,
           headers: {
             Accept: EventStreamContentType,
           },
           async onopen(response) {
-            if (options.signal?.aborted) return;
+            if (streamSignal.aborted) return;
             context.assertActive();
             const contentType = response.headers.get("content-type");
             if (response.ok && contentType?.startsWith(EventStreamContentType)) {
@@ -413,7 +445,7 @@ function createBrowserAlternateTransport(
             throw httpErrorFromResponse(options.method ?? "GET", url, response.status, response.statusText, body);
           },
           onmessage(event) {
-            if (options.signal?.aborted) return;
+            if (streamSignal.aborted) return;
             context.assertActive();
             if (event.data) onMessage(event.data, event.event);
           },
@@ -443,6 +475,7 @@ export function createBrowserComputerConnectionRegistry(
     getAccountId: () => source.getUserId?.(),
     policy: options.policy,
     prepareMode: options.prepareMode,
+    onInvalidateAuth: options.onInvalidateAuth,
     control,
     alternateTransport,
     platform: options.platform,

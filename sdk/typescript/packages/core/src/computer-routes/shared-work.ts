@@ -45,8 +45,15 @@ export function createSharedWork<T>(
     hasWaiters: () => activeWaiters > 0,
     isAborted: () => workController.signal.aborted,
     join(callerSignal?: AbortSignal): Promise<T> {
-      if (callerSignal?.aborted || workController.signal.aborted) {
-        return Promise.reject(new RouteSelectionError("accessRevoked", "Operation aborted."));
+      const abortError = (signal: AbortSignal): RouteSelectionError =>
+        signal.reason instanceof RouteSelectionError
+          ? signal.reason
+          : new RouteSelectionError("accessRevoked", "Operation aborted.");
+      if (callerSignal?.aborted) {
+        return Promise.reject(abortError(callerSignal));
+      }
+      if (workController.signal.aborted) {
+        return Promise.reject(abortError(workController.signal));
       }
       activeWaiters += 1;
       const activePromise = ensureStarted();
@@ -56,6 +63,7 @@ export function createSharedWork<T>(
           if (finished) return false;
           finished = true;
           callerSignal?.removeEventListener("abort", onCallerAbort);
+          scopeSignal.removeEventListener("abort", onScopeSignalAbort);
           activeWaiters -= 1;
           if (activeWaiters === 0 && !settled) {
             evict();
@@ -64,10 +72,15 @@ export function createSharedWork<T>(
           return true;
         };
         const onCallerAbort = () => {
-          if (leave()) reject(new RouteSelectionError("accessRevoked", "Operation aborted."));
+          if (leave()) reject(abortError(callerSignal!));
+        };
+        const onScopeSignalAbort = () => {
+          if (leave()) reject(abortError(scopeSignal));
         };
         if (callerSignal?.aborted) onCallerAbort();
         else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+        if (scopeSignal.aborted) onScopeSignalAbort();
+        else scopeSignal.addEventListener("abort", onScopeSignalAbort, { once: true });
         activePromise.then(
           (value) => {
             if (!leave()) return;
@@ -95,12 +108,20 @@ export function combineAbortSignals(signals: ReadonlyArray<AbortSignal | undefin
     return AbortSignal.any(active);
   }
   const controller = new AbortController();
+  const cleanups: Array<() => void> = [];
+  const abortAll = (reason: unknown) => {
+    for (const cleanup of cleanups) cleanup();
+    cleanups.length = 0;
+    controller.abort(reason);
+  };
   for (const s of active) {
     if (s.aborted) {
-      controller.abort(s.reason);
+      abortAll(s.reason);
       return controller.signal;
     }
-    s.addEventListener("abort", () => controller.abort(s.reason), { once: true });
+    const listener = () => abortAll(s.reason);
+    s.addEventListener("abort", listener, { once: true });
+    cleanups.push(() => s.removeEventListener("abort", listener));
   }
   return controller.signal;
 }

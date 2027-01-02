@@ -40,7 +40,7 @@ import {
   type ComputerConnectionRegistry,
 } from "./computer-routes";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, HttpMethod, HttpRequestOptions, StreamAdapter } from "./adapters";
-import { parseTalosJson, parseTimelineEvent } from "./adapters";
+import { parseTalosJson, parseTimelineEvent, TalosApiError, TalosHttpError } from "./adapters";
 import type { FileDownloadResponse, FileUploadData } from "./types";
 
 interface RequestControlOptions {
@@ -152,23 +152,37 @@ export class TalosClient {
           return result;
         };
         if (binding.kind === "direct" || binding.kind === "tunnel") {
-          const result = await registry.config.alternateTransport.request<T>(
-            binding.origin!,
-            scope.path,
-            binding.session!,
-            {
-              computerId,
-              routeId: binding.routeId!,
-              routeKind: binding.kind,
-              operation: scope.operation,
-              targetSessionId: scope.sessionId,
-              signRequestProof: binding.signRequestProof!,
-              assertActive: binding.assertActive,
-              scopeSignal: binding.scopeSignal,
-            },
-            read ? { method: "GET", signal: scopedSignal } : scopedOptions,
-          );
-          return deliver(result);
+          try {
+            const result = await registry.config.alternateTransport.request<T>(
+              binding.origin!,
+              scope.path,
+              binding.session!,
+              {
+                computerId,
+                routeId: binding.routeId!,
+                routeKind: binding.kind,
+                operation: scope.operation,
+                targetSessionId: scope.sessionId,
+                signRequestProof: binding.signRequestProof!,
+                assertActive: binding.assertActive,
+                scopeSignal: binding.scopeSignal,
+              },
+              read ? { method: "GET", signal: scopedSignal } : scopedOptions,
+            );
+            if (
+              typeof Response !== "undefined" &&
+              result instanceof Response &&
+              (result.status === 401 || result.status === 403 || result.status === 409 || result.status === 410)
+            ) {
+              manager.evictSession(binding.session!.routeSessionId, scope.sessionId);
+            }
+            return deliver(result);
+          } catch (error) {
+            if (shouldEvictAlternateSession(error)) {
+              manager.evictSession(binding.session!.routeSessionId, scope.sessionId);
+            }
+            throw error;
+          }
         }
         const result = await this.http.request<T>(url, {
           ...scopedOptions,
@@ -195,31 +209,45 @@ export class TalosClient {
           onMessage(data, event);
         };
         if (binding.kind === "direct" || binding.kind === "tunnel") {
-          return registry.config.alternateTransport.stream(
-            binding.origin!,
-            `${parsed.pathname}${parsed.search}`,
-            binding.session!,
-            {
-              computerId,
-              routeId: binding.routeId!,
-              routeKind: binding.kind,
-              operation: pilot.operation,
-              targetSessionId: pilot.sessionId,
-              signRequestProof: binding.signRequestProof!,
-              assertActive: binding.assertActive,
-              scopeSignal: binding.scopeSignal,
-            },
-            { ...options, signal: scopedSignal },
-            fencedOnMessage,
-            onError,
-          );
+          try {
+            await registry.config.alternateTransport.stream(
+              binding.origin!,
+              `${parsed.pathname}${parsed.search}`,
+              binding.session!,
+              {
+                computerId,
+                routeId: binding.routeId!,
+                routeKind: binding.kind,
+                operation: pilot.operation,
+                targetSessionId: pilot.sessionId,
+                signRequestProof: binding.signRequestProof!,
+                assertActive: binding.assertActive,
+                scopeSignal: binding.scopeSignal,
+              },
+              { ...options, signal: scopedSignal },
+              fencedOnMessage,
+              onError,
+            );
+            if (!options.signal?.aborted) {
+              binding.assertActive();
+            }
+            return;
+          } catch (error) {
+            if (shouldEvictAlternateSession(error)) {
+              manager.evictSession(binding.session!.routeSessionId, pilot.sessionId);
+            }
+            throw error;
+          }
         }
-        return this.streamAdapter.stream(
+        await this.streamAdapter.stream(
           url,
           { ...options, signal: scopedSignal, signNativeRequest: binding.signNativeRequest, headers: headers({ ...options.headers, ...binding.nativeHeaders }) },
           fencedOnMessage,
           onError,
         );
+        if (!options.signal?.aborted) {
+          binding.assertActive();
+        }
       },
     };
 
@@ -387,8 +415,11 @@ export class TalosClient {
       const root = this.routeRoot ?? this;
       const url = root.url(`/v1/connections/devices/${encodeURIComponent(deviceKeyId)}`);
       const result = await root.http.request<{ revoked: true }>(url, { method: "DELETE", signal });
-      if (result.revoked && root.computerRoutes?.config.deviceProof.getDeviceKeyId() === deviceKeyId) {
-        root.computerRoutes.invalidateAuth();
+      if (result.revoked && root.computerRoutes) {
+        const currentDeviceKeyId = root.computerRoutes.config.deviceProof.getDeviceKeyId();
+        if (!currentDeviceKeyId || currentDeviceKeyId === deviceKeyId) {
+          root.computerRoutes.invalidateAuth();
+        }
       }
       return result;
     },
@@ -1081,6 +1112,36 @@ function normalizeSubscriptionTerminatedEvent(
     message: candidate.message,
     error: candidate.error,
   };
+}
+
+function shouldEvictAlternateSession(error: unknown): boolean {
+  if (error instanceof TalosHttpError) {
+    return error.status === 401 || error.status === 403 || error.status === 409 || error.status === 410;
+  }
+  if (error instanceof TalosApiError) {
+    return (
+      error.code === "unauthenticated" ||
+      error.code === "permissionDenied" ||
+      error.code === "resourceExpired" ||
+      error.code === "conflict"
+    );
+  }
+  if (error instanceof TalosStreamTerminatedError) {
+    return (
+      error.error?.code === "unauthenticated" ||
+      error.error?.code === "permissionDenied" ||
+      error.error?.code === "resourceExpired"
+    );
+  }
+  if (error instanceof RouteSelectionError) {
+    return (
+      error.failureClass === "authorizationFailure" ||
+      error.failureClass === "trustFailure" ||
+      error.kind === "conflictingRouteMode" ||
+      error.kind === "operationNotAllowed"
+    );
+  }
+  return false;
 }
 
 function isTerminalTimelineEvent(event: AppProtocol.TimelineEvent): boolean {

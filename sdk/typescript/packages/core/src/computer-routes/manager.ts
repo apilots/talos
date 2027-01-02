@@ -38,11 +38,14 @@ import {
 } from "./validation";
 
 interface CachedResolve {
+  targetSessionId: string;
   response: ResolveComputerRouteResponse;
   expiresAtMs: number;
 }
 
 interface CachedSession {
+  routeKind: Exclude<RouteKind, "native">;
+  targetSessionId: string;
   credentials: ActiveRouteSessionCredentials;
   allowedOperations: RouteOperation[];
   expiresAtMs: number;
@@ -136,7 +139,16 @@ export class ComputerConnectionManager {
     private readonly accountId: string,
     private readonly config: ComputerConnectionManagerConfig,
     private readonly getNegotiatedMode: (signal?: AbortSignal) => Promise<NegotiatedRouteMode>,
+    private readonly onAuthInvalidated?: () => void,
   ) {}
+
+  private invalidateScope(): void {
+    if (this.onAuthInvalidated) {
+      this.onAuthInvalidated();
+    } else {
+      this.invalidateAuth();
+    }
+  }
 
   private nowMs(): number {
     return this.config.nowMs?.() ?? Date.now();
@@ -154,11 +166,11 @@ export class ComputerConnectionManager {
   ): void {
     const currentAccount = this.config.getAccountId()?.trim() ?? "";
     if (!currentAccount || currentAccount !== this.accountId) {
-      this.invalidateAuth();
+      this.invalidateScope();
       throw new RouteSelectionError("accessRevoked", "Signed-in account changed.");
     }
     if (expectedDeviceKeyId !== undefined && this.config.deviceProof.getDeviceKeyId() !== expectedDeviceKeyId) {
-      this.invalidateAuth();
+      this.invalidateScope();
       throw new RouteSelectionError("accessRevoked", "Device key identity changed.");
     }
     if (authGen !== this.authGeneration) {
@@ -200,14 +212,33 @@ export class ComputerConnectionManager {
 
   notifyNetworkChange(): void {
     this.networkGeneration += 1;
-    this.directController.abort();
+    this.directController.abort(
+      new RouteSelectionError("transportLostBeforeDispatch", "Direct route invalidated by network change.", "direct"),
+    );
     this.directController = new AbortController();
     this.resolveCache.clear();
     this.resolveInFlight.clear();
     this.directAdmissionInFlight.clear();
     this.suppressedDirect.clear();
-    for (const key of this.sessionCache.keys()) {
-      if (key.includes('"direct"')) this.sessionCache.delete(key);
+    for (const [key, cached] of this.sessionCache.entries()) {
+      if (cached.routeKind === "direct") this.sessionCache.delete(key);
+    }
+  }
+
+  evictSession(routeSessionId: string, targetSessionId?: string): void {
+    let evicted = false;
+    for (const [key, cached] of this.sessionCache.entries()) {
+      if (cached.credentials.routeSessionId === routeSessionId) {
+        this.sessionCache.delete(key);
+        evicted = true;
+      }
+    }
+    if (evicted && targetSessionId !== undefined) {
+      for (const [key, cached] of this.resolveCache.entries()) {
+        if (cached.targetSessionId === targetSessionId) {
+          this.resolveCache.delete(key);
+        }
+      }
     }
   }
 
@@ -235,6 +266,11 @@ export class ComputerConnectionManager {
         authGeneration: authGen,
         networkGeneration: netGen,
       };
+    }
+
+    if (!deviceKeyId) {
+      this.invalidateScope();
+      throw new RouteSelectionError("unauthenticated", "Device identity is unavailable.");
     }
 
     // Avoid requesting private endpoint details without platform permission.
@@ -370,7 +406,7 @@ export class ComputerConnectionManager {
                 response.expiresAt * 1000,
                 this.nowMs() + MAX_ROUTE_DESCRIPTOR_CACHE_SECS * 1000,
               );
-              this.resolveCache.set(key, { response, expiresAtMs: ttlMs });
+              this.resolveCache.set(key, { targetSessionId, response, expiresAtMs: ttlMs });
             }
             return response;
           } catch (error) {
@@ -619,6 +655,9 @@ export class ComputerConnectionManager {
       if (timedOut) {
         throw new RouteSelectionError("reachabilityTimeout", "Direct probe exceeded cold budget.", kind);
       }
+      if (signal.aborted) {
+        this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
+      }
       if (error instanceof RouteSelectionError) throw error;
       throw new RouteSelectionError(
         "ambiguousPlatformError",
@@ -842,9 +881,13 @@ export class ComputerConnectionManager {
       ) {
         reopenAttempted = true;
         this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
-        this.resolveCache.clear();
-        for (const key of this.sessionCache.keys()) {
-          if (key.includes('"tunnel"')) this.sessionCache.delete(key);
+        for (const [key, cached] of this.resolveCache.entries()) {
+          if (cached.targetSessionId === targetSessionId) this.resolveCache.delete(key);
+        }
+        for (const [key, cached] of this.sessionCache.entries()) {
+          if (cached.routeKind === "tunnel" && cached.targetSessionId === targetSessionId) {
+            this.sessionCache.delete(key);
+          }
         }
         const remainingMs = deadlineMs - this.nowMs();
         if (remainingMs <= 0) {
@@ -1038,6 +1081,8 @@ export class ComputerConnectionManager {
     for (const op of operations) {
       const sessKey = this.sessionKey(deviceKeyId, targetSessionId, op, kind, descriptor, resolved, netGen);
       this.sessionCache.set(sessKey, {
+        routeKind: kind,
+        targetSessionId,
         credentials,
         allowedOperations: operations,
         expiresAtMs: created.expiresAt * 1000,
@@ -1051,6 +1096,7 @@ export class ComputerConnectionRegistry {
   private readonly managers = new Map<string, ComputerConnectionManager>();
   private readonly policy: ClientNegotiationPolicy;
   private negotiationScope = new AbortController();
+  private authGeneration = 1;
   private advertised = false;
   private activeAccountId: string | null = null;
   private activeDeviceKeyId: string | null = null;
@@ -1063,20 +1109,56 @@ export class ComputerConnectionRegistry {
 
   async ensureNegotiated(signal?: AbortSignal): Promise<NegotiatedRouteMode> {
     if (signal?.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+    const authGen = this.authGeneration;
+    const startAccount = this.config.getAccountId()?.trim() ?? "";
+    const startDeviceKeyId = this.config.deviceProof.getDeviceKeyId();
+    if (
+      (this.activeAccountId !== null && startAccount !== this.activeAccountId) ||
+      (this.activeDeviceKeyId !== null && startDeviceKeyId !== this.activeDeviceKeyId)
+    ) {
+      this.invalidateAuth();
+      throw new RouteSelectionError("accessRevoked", "Route negotiation fenced by auth change.");
+    }
     if (this.pinnedMode) return this.pinnedMode;
     let work = this.negotiationInFlight;
     if (!work || work.isAborted()) {
+      const workAuthGen = this.authGeneration;
+      const workAccount = startAccount;
+      const workDeviceKeyId = startDeviceKeyId;
       work = createSharedWork(
         this.negotiationScope.signal,
         async (workSignal) => {
+          const assertNegotiationActive = () => {
+            if (workSignal.aborted || workAuthGen !== this.authGeneration) {
+              throw new RouteSelectionError("accessRevoked", "Route negotiation fenced by auth or network change.");
+            }
+            const currentAccount = this.config.getAccountId()?.trim() ?? "";
+            if (workAccount && currentAccount !== workAccount) {
+              this.invalidateAuth();
+              throw new RouteSelectionError("accessRevoked", "Signed-in account changed during route negotiation.");
+            }
+            const currentKey = this.config.deviceProof.getDeviceKeyId();
+            if (workDeviceKeyId && currentKey !== workDeviceKeyId) {
+              this.invalidateAuth();
+              throw new RouteSelectionError("accessRevoked", "Device key identity changed during route negotiation.");
+            }
+          };
           try {
             const caps = await this.config.control.readCapabilities(workSignal);
-            if (workSignal.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+            assertNegotiationActive();
             if (caps.computerRoutes != null) this.advertised = true;
             else if (this.advertised) throw new RouteSelectionError("upgradeRequired", "Computer route advertisement disappeared.");
             const negotiated = negotiateComputerRoutes(caps.relay, caps.computerRoutes, this.policy);
-            await this.config.prepareMode?.(negotiated);
-            if (workSignal.aborted) throw new RouteSelectionError("accessRevoked", "Operation aborted.");
+            await this.config.prepareMode?.(negotiated, workSignal);
+            assertNegotiationActive();
+            const loadedAccount = this.config.getAccountId()?.trim() ?? "";
+            const loadedKey = this.config.deviceProof.getDeviceKeyId();
+            if (this.activeAccountId === null && loadedAccount) {
+              this.activeAccountId = loadedAccount;
+            }
+            if (loadedKey) {
+              this.activeDeviceKeyId = loadedKey;
+            }
             this.pinnedMode = negotiated;
             return negotiated;
           } catch (error) {
@@ -1092,7 +1174,11 @@ export class ComputerConnectionRegistry {
       );
       this.negotiationInFlight = work;
     }
-    return work.join(signal);
+    const mode = await work.join(signal);
+    if (authGen !== this.authGeneration) {
+      throw new RouteSelectionError("accessRevoked", "Route negotiation fenced by auth change.");
+    }
+    return mode;
   }
 
   forComputer(computerId: string): ComputerConnectionManager {
@@ -1113,17 +1199,31 @@ export class ComputerConnectionRegistry {
     const key = keyOf([this.config.issuer, accountId, computerId]);
     let manager = this.managers.get(key);
     if (!manager) {
-      manager = new ComputerConnectionManager(computerId, accountId, this.config, (sig) => this.ensureNegotiated(sig));
+      manager = new ComputerConnectionManager(
+        computerId,
+        accountId,
+        this.config,
+        (sig) => this.ensureNegotiated(sig),
+        () => this.invalidateAuth(),
+      );
       this.managers.set(key, manager);
     }
     return manager;
   }
 
   invalidateAuth(): void {
+    this.authGeneration += 1;
+    this.negotiationScope.abort();
+    this.negotiationScope = new AbortController();
+    this.negotiationInFlight = null;
+    this.pinnedMode = null;
+    this.activeAccountId = null;
+    this.activeDeviceKeyId = null;
     for (const manager of this.managers.values()) {
       manager.invalidateAuth();
     }
     this.managers.clear();
+    this.config.onInvalidateAuth?.();
   }
 
   notifyNetworkChange(): void {

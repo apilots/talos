@@ -5,6 +5,7 @@ import path from "node:path";
 import { app, safeStorage, powerMonitor } from "electron";
 import { DesktopLan } from "./direct-lan";
 import {
+  combineAbortSignals,
   deferredWebCryptoRoutes,
   RouteSelectionError,
   type AppProtocol,
@@ -100,7 +101,7 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
     account.signal.throwIfAborted();
     const issuer = trustedServerUrl(identity.connectionsEndpoint ?? "").origin;
     const scope = JSON.stringify([issuer, account.userId]);
-    const lan = new DesktopLan(() => send.notifyNetworkChange());
+    const lan = new DesktopLan(() => { if (!account.signal.aborted) send.notifyNetworkChange(); });
     const assertAccount = () => {
       if (account.signal.aborted) {
         throw new RouteSelectionError("accessRevoked", "The desktop account changed.");
@@ -119,9 +120,9 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
       getToken: () => account.signal.aborted ? undefined : account.token,
       computerRoutes: {
         ...computerRoutes, issuer, policy: { supportedLanDirectVersions: [1] },
-        async prepareMode(mode) {
+        async prepareMode(mode, signal) {
           assertAccount();
-          await computerRoutes.prepareMode?.(mode);
+          await computerRoutes.prepareMode?.(mode, combineAbortSignals([account.signal, signal]));
           assertAccount();
         },
         deviceProof: {

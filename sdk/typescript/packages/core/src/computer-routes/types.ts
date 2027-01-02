@@ -458,7 +458,9 @@ export interface RouteControlTransport {
 
 export interface ComputerConnectionManagerConfig {
   /** Load platform credentials only when discovery actually requires them. */
-  prepareMode?: (mode: NegotiatedRouteMode) => Promise<void>;
+  prepareMode?: (mode: NegotiatedRouteMode, signal?: AbortSignal) => Promise<void>;
+  /** Invoked by invalidateAuth() after negotiation and managers have been fenced and cleared. */
+  onInvalidateAuth?: () => void;
   issuer: string;
   getAccountId: () => string | null | undefined;
   policy?: Partial<ClientNegotiationPolicy>;
