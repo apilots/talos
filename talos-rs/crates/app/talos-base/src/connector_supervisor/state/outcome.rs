@@ -1,7 +1,6 @@
 //! Observable snapshots and redacted results of connector transitions.
 
 use super::super::command_fence::FencedTransition;
-use std::fmt;
 use talos_types::computer_routes::{PublicForwarderKind, RouteReadiness};
 
 /// Active or draining Tunnel allocation tracked by the supervisor.
@@ -52,12 +51,8 @@ pub enum RejectionReason {
         highest_seen: u64,
         received: u64,
     },
-    DrainedGenerationResurrection {
-        generation: u64,
-    },
     ExpiredLeaseInResponse,
     MissingRequiredCommandFence,
-    CommandFenceDowngrade,
     StaleOwnership,
     CommandIdentityMismatch,
     StaleCommandEpoch {
@@ -70,76 +65,20 @@ pub enum RejectionReason {
     },
 }
 
-/// Action the runner must execute after applying a verified `HostRouteStateResponse`.
-/// Intentionally redacts `connector_token` in `Debug` to prevent secret leakage.
-#[derive(Clone, PartialEq, Eq)]
+/// Action the runner must execute after applying a verified
+/// `HostRouteStateResponse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DesiredStateTransition {
     /// Ensure no managed connector is running (Native mode or `DesiredConnectorState::None`).
-    StopConnector { desired_revision: u64 },
-    /// Start or ensure the managed connector is running for this exact Tunnel target.
-    EnsureTunnel {
+    StopConnector {
         desired_revision: u64,
-        allocation_id: String,
-        allocation_generation: u64,
-        binding_revision: u64,
-        origin: String,
-        connector_token: String,
-        epoch_changed: bool,
     },
-    /// Drain active Tunnel-bound work for this generation, then stop and acknowledge.
-    DrainTunnel {
-        desired_revision: u64,
-        allocation_id: String,
-        allocation_generation: u64,
-        binding_revision: u64,
-    },
-}
-
-impl fmt::Debug for DesiredStateTransition {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::StopConnector { desired_revision } => f
-                .debug_struct("StopConnector")
-                .field("desired_revision", desired_revision)
-                .finish(),
-            Self::EnsureTunnel {
-                desired_revision,
-                allocation_id,
-                allocation_generation,
-                binding_revision,
-                origin,
-                connector_token: _,
-                epoch_changed,
-            } => f
-                .debug_struct("EnsureTunnel")
-                .field("desired_revision", desired_revision)
-                .field("allocation_id", allocation_id)
-                .field("allocation_generation", allocation_generation)
-                .field("binding_revision", binding_revision)
-                .field("origin", origin)
-                .field("connector_token", &"[REDACTED]")
-                .field("epoch_changed", epoch_changed)
-                .finish(),
-            Self::DrainTunnel {
-                desired_revision,
-                allocation_id,
-                allocation_generation,
-                binding_revision,
-            } => f
-                .debug_struct("DrainTunnel")
-                .field("desired_revision", desired_revision)
-                .field("allocation_id", allocation_id)
-                .field("allocation_generation", allocation_generation)
-                .field("binding_revision", binding_revision)
-                .finish(),
-        }
-    }
+    Command(FencedTransition),
 }
 
 /// Result of feeding a `HostRouteStateResponse` into [`super::SupervisorState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppliedResponseOutcome {
     Apply(DesiredStateTransition),
-    ApplyFenced(FencedTransition),
     Rejected(RejectionReason),
 }

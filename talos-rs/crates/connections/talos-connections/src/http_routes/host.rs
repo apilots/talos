@@ -106,6 +106,15 @@ pub(super) async fn route_state_handler(
             .directory()
             .authenticate_live_lease_in_memory(&auth)
             .await?;
+        if control.public_forwarder() == PublicForwarderKind::Cloudflare
+            && fence_req.protocol_version.is_none()
+        {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Command fence protocol version header is required for Cloudflare connector commands.",
+            )
+            .into());
+        }
 
         let mut states = control.host_states.write().expect("host states lock");
         let existing = states.get(&auth.node_id).cloned();

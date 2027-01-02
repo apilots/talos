@@ -266,18 +266,7 @@ impl ServerCommandFenceTable {
             .map_or(0, |s| s.highest_desired_revision)
     }
 
-    pub fn mark_legacy_retired(
-        &mut self,
-        authority_epoch: &str,
-        node_id: &str,
-        allocation_id: &str,
-        binding_revision: u64,
-    ) {
-        self.entry_mut(authority_epoch, node_id)
-            .tombstone(allocation_id, binding_revision);
-    }
-
-    /// Validate a `Run`/`Keep`/`Resume` ACK from a negotiated Host.
+    /// Validate a `Run`/`Keep`/`Resume` ACK from a fenced Host.
     /// Returns `true` when the ACK matches the active command and has `outcome=ready`.
     #[allow(clippy::too_many_arguments)]
     pub fn accept_running_ack(

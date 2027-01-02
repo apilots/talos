@@ -19,13 +19,10 @@ use crate::remote_sessions::HostAuthorityContext;
 use super::command_fence::apply_response_with_fence;
 use super::command_fence_exec::execute_fenced_transition;
 use super::state::{
-    has_blocking_tunnel_activity, remaining_lease_duration, AppliedResponseOutcome,
-    DesiredStateTransition, LeaseSyncResult, RejectionReason, SupervisorSnapshot, SupervisorState,
+    remaining_lease_duration, AppliedResponseOutcome, DesiredStateTransition, LeaseSyncResult,
+    RejectionReason, SupervisorSnapshot, SupervisorState,
 };
-use super::{
-    ConnectorHealth, ConnectorSupervisorConfig, ConnectorSupervisorDeps, ManagedConnectorTarget,
-    TunnelListenerTarget,
-};
+use super::{ConnectorSupervisorConfig, ConnectorSupervisorDeps};
 
 pub(crate) async fn run_supervisor_loop(
     config: ConnectorSupervisorConfig,
@@ -180,22 +177,18 @@ pub(crate) async fn run_supervisor_loop(
             collect_reported_activities(&config, &deps, active_tunnel_binding.as_ref()).await;
 
         let current_lease_tag = compute_lease_tag(&lease.auth.node_id, &lease.auth.token);
-        let fence_enabled = config.command_fence_enabled || config.require_command_fence;
-        let fence_request_headers =
-            if config.public_forwarder == PublicForwarderKind::Cloudflare && fence_enabled {
-                let connector_status = deps.managed_connector.status().await;
-                let mut guard = shared.lock().expect("connector supervisor state lock");
-                if config.require_command_fence {
-                    guard.recheck_ready(connector_status.as_ref());
-                }
-                guard.command_fence.build_request_headers(
-                    &host_incarnation,
-                    &current_lease_tag,
-                    connector_status.as_ref(),
-                )
-            } else {
-                RouteStateRequestFenceHeaders::default()
-            };
+        let fence_request_headers = if config.public_forwarder == PublicForwarderKind::Cloudflare {
+            let connector_status = deps.managed_connector.status().await;
+            let mut guard = shared.lock().expect("connector supervisor state lock");
+            guard.recheck_ready(connector_status.as_ref());
+            guard.command_fence.build_request_headers(
+                &host_incarnation,
+                &current_lease_tag,
+                connector_status.as_ref(),
+            )
+        } else {
+            RouteStateRequestFenceHeaders::default()
+        };
 
         let request = HostRouteStateRequest {
             host_incarnation: host_incarnation.clone(),
@@ -253,8 +246,6 @@ pub(crate) async fn run_supervisor_loop(
                         response_fence,
                         &host_incarnation,
                         &current_lease_tag,
-                        fence_enabled,
-                        config.require_command_fence,
                         apply_now,
                         config.clock_uncertainty,
                     )
@@ -266,7 +257,6 @@ pub(crate) async fn run_supervisor_loop(
                         tracing::warn!(?reason, "Rejected route-state response");
                         match reason {
                             RejectionReason::ConflictingPublicForwarder { .. }
-                            | RejectionReason::CommandFenceDowngrade
                             | RejectionReason::MissingRequiredCommandFence
                             | RejectionReason::ExpiredLeaseInResponse => {
                                 deps.activity_source.on_lease_invalidated();
@@ -282,7 +272,6 @@ pub(crate) async fn run_supervisor_loop(
                             | RejectionReason::StaleDeploymentRevision { .. }
                             | RejectionReason::StaleDesiredRevision { .. }
                             | RejectionReason::StaleAllocationGeneration { .. }
-                            | RejectionReason::DrainedGenerationResurrection { .. }
                             | RejectionReason::StaleOwnership
                             | RejectionReason::CommandIdentityMismatch
                             | RejectionReason::StaleCommandEpoch { .. }
@@ -290,70 +279,6 @@ pub(crate) async fn run_supervisor_loop(
                         }
                     }
                     AppliedResponseOutcome::Apply(transition) => {
-                        consecutive_failures = 0;
-                        let (clipped_expires_at, became_accepted) = match accept_verified_authority(
-                            &deps,
-                            &shared,
-                            &lease,
-                            &host_incarnation,
-                            wake_generation,
-                        ) {
-                            AuthoritySyncOutcome::Stale => continue,
-                            AuthoritySyncOutcome::Accepted {
-                                clipped_expires_at,
-                                became_accepted,
-                            } => (clipped_expires_at, became_accepted),
-                            AuthoritySyncOutcome::NeedsFreshIncarnation => {
-                                tracing::warn!(
-                                    host_incarnation = %host_incarnation,
-                                    "Remote session registry fenced current Host incarnation; forcing fresh incarnation before advertising readiness"
-                                );
-                                deps.activity_source.on_lease_invalidated();
-                                teardown_all(&deps).await;
-                                follow_up_publish_needed = false;
-                                publish_snapshot(&shared, &snapshot_tx);
-                                continue;
-                            }
-                            AuthoritySyncOutcome::LeaseRejected => {
-                                tracing::warn!(
-                                    host_incarnation = %host_incarnation,
-                                    "Remote session registry rejected authority lease; failing closed until fresh lease"
-                                );
-                                deps.activity_source.on_lease_invalidated();
-                                teardown_all(&deps).await;
-                                follow_up_publish_needed = false;
-                                publish_snapshot(&shared, &snapshot_tx);
-                                if !wait_for_lease_change(&mut leases, &stop).await {
-                                    break;
-                                }
-                                continue;
-                            }
-                        };
-                        execute_transition(
-                            &config,
-                            &deps,
-                            &shared,
-                            &host_incarnation,
-                            clipped_expires_at,
-                            transition,
-                        )
-                        .await;
-
-                        let (new_readiness, new_ack) = {
-                            let guard = shared.lock().expect("connector supervisor state lock");
-                            (
-                                guard.reported_public_readiness(),
-                                guard.acknowledged_desired_revision(),
-                            )
-                        };
-                        if (became_accepted && config.keep_restricted_listener_for_direct)
-                            || (!follow_up_publish_needed
-                                && (new_readiness != prev_readiness || new_ack != prev_ack))
-                        {
-                            next_follow_up = true;
-                        }
-                    }
-                    AppliedResponseOutcome::ApplyFenced(fenced_transition) => {
                         let (clipped_expires_at, became_accepted) = match accept_verified_authority(
                             &deps,
                             &shared,
@@ -394,15 +319,23 @@ pub(crate) async fn run_supervisor_loop(
                                 continue;
                             }
                         };
-                        let retry_needed = execute_fenced_transition(
-                            &config,
-                            &deps,
-                            &shared,
-                            &host_incarnation,
-                            clipped_expires_at,
-                            fenced_transition,
-                        )
-                        .await;
+                        let retry_needed = match transition {
+                            DesiredStateTransition::StopConnector { desired_revision } => {
+                                stop_connector(&config, &deps, &shared, desired_revision).await;
+                                false
+                            }
+                            DesiredStateTransition::Command(fenced_transition) => {
+                                execute_fenced_transition(
+                                    &config,
+                                    &deps,
+                                    &shared,
+                                    &host_incarnation,
+                                    clipped_expires_at,
+                                    fenced_transition,
+                                )
+                                .await
+                            }
+                        };
                         if retry_needed {
                             consecutive_failures = consecutive_failures.saturating_add(1);
                         } else {
@@ -555,7 +488,7 @@ pub(crate) async fn run_supervisor_loop(
 }
 
 mod transition;
-use transition::execute_transition;
+use transition::stop_connector;
 
 enum AuthoritySyncOutcome {
     Stale,

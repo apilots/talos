@@ -1,8 +1,8 @@
-//! Opt-in negotiated Cloudflare connector command-fence protocol (v1).
+//! Mandatory Cloudflare connector command-fence protocol (v1).
 //!
 //! Carried via strictly validated, bounded HTTP headers on existing
-//! `POST /v1/connections/route-state` exchanges so mandatory v1 JSON DTO shapes
-//! and legacy pilot compatibility remain unchanged.
+//! `POST /v1/connections/route-state` exchanges so v1 JSON DTO shapes remain
+//! unchanged while every Cloudflare connector command is monotonically fenced.
 
 mod codec;
 mod server;

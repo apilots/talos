@@ -445,11 +445,10 @@ impl ServerCommandFenceTable {
     }
 
     /// Wrap a manager-returned `FencedDesiredTunnel` into route-state response
-    /// parts, issuing a checked monotonic command when `negotiated` is true.
+    /// parts with a checked monotonic v1 command-fence header.
     pub fn wrap_final_desired(
         &mut self,
         ctx: FencedHostContext<'_>,
-        negotiated: bool,
         desired: FencedDesiredTunnel,
     ) -> Result<(u64, DesiredConnectorState, RouteStateResponseFenceHeaders), RouteContractError>
     {
@@ -461,20 +460,15 @@ impl ServerCommandFenceTable {
                 origin,
                 connector_token,
             } => {
-                let fence = if negotiated {
-                    let cmd = self.issue_run_or_resume(
-                        ctx.authority_epoch,
-                        ctx.node_id,
-                        ctx.host_incarnation,
-                        ctx.lease_tag,
-                        &allocation_id,
-                        generation,
-                        revision,
-                    )?;
-                    RouteStateResponseFenceHeaders::v1(Some(cmd))
-                } else {
-                    RouteStateResponseFenceHeaders::default()
-                };
+                let cmd = self.issue_run_or_resume(
+                    ctx.authority_epoch,
+                    ctx.node_id,
+                    ctx.host_incarnation,
+                    ctx.lease_tag,
+                    &allocation_id,
+                    generation,
+                    revision,
+                )?;
                 (
                     revision,
                     DesiredConnectorState::Tunnel {
@@ -484,14 +478,14 @@ impl ServerCommandFenceTable {
                         origin,
                         connector_token,
                     },
-                    fence,
+                    RouteStateResponseFenceHeaders::v1(Some(cmd)),
                 )
             }
             FencedDesiredTunnel::Drain {
                 generation,
                 revision,
                 allocation_id,
-            } if negotiated => self
+            } => self
                 .issue_for_draining(
                     ctx.authority_epoch,
                     ctx.node_id,
@@ -503,28 +497,10 @@ impl ServerCommandFenceTable {
                     0,
                 )?
                 .into_route_state_parts(allocation_id, revision, generation),
-            FencedDesiredTunnel::Drain {
-                generation,
-                revision,
-                allocation_id,
-            } => (
-                revision,
-                DesiredConnectorState::Drain {
-                    allocation_id,
-                    allocation_generation: generation,
-                    binding_revision: revision,
-                },
-                RouteStateResponseFenceHeaders::default(),
-            ),
-            FencedDesiredTunnel::None if negotiated => (
+            FencedDesiredTunnel::None => (
                 self.highest_desired_revision(ctx.authority_epoch, ctx.node_id),
                 DesiredConnectorState::None,
                 RouteStateResponseFenceHeaders::v1(None),
-            ),
-            FencedDesiredTunnel::None => (
-                0,
-                DesiredConnectorState::None,
-                RouteStateResponseFenceHeaders::default(),
             ),
         })
     }

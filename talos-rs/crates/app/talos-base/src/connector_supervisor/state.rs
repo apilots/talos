@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use talos_types::computer_routes::{
     ConnectorCommand, ConnectorCommandAck, ConnectorCommandAckOutcome, DesiredConnectorState,
-    HostRouteStateResponse, PublicForwarderKind, RouteBindingActivity, RouteKind, RouteReadiness,
+    HostRouteStateResponse, PublicForwarderKind, RouteReadiness,
 };
 use uuid::Uuid;
 
@@ -50,7 +50,6 @@ pub(crate) struct SupervisorState {
     desired_revision: Option<u64>,
     acknowledged_desired_revision: Option<u64>,
     highest_allocation_generation: u64,
-    drained_generations_through: u64,
     reported_public_readiness: Option<RouteReadiness>,
     active_allocation: Option<ActiveAllocationSnapshot>,
     tunnel_local_target: Option<String>,
@@ -78,7 +77,6 @@ impl SupervisorState {
             desired_revision: None,
             acknowledged_desired_revision: None,
             highest_allocation_generation: 0,
-            drained_generations_through: 0,
             reported_public_readiness: None,
             active_allocation: None,
             tunnel_local_target: None,
@@ -329,7 +327,6 @@ impl SupervisorState {
         self.desired_revision = None;
         self.acknowledged_desired_revision = None;
         self.highest_allocation_generation = 0;
-        self.drained_generations_through = 0;
         self.reported_public_readiness = None;
         self.active_allocation = None;
         self.tunnel_local_target = None;
@@ -357,7 +354,7 @@ impl SupervisorState {
         AppliedResponseOutcome::Rejected(reason)
     }
 
-    pub(crate) fn prepare_fenced_epoch_and_revisions(
+    pub(crate) fn prepare_epoch_and_revisions(
         &mut self,
         response: &HostRouteStateResponse,
     ) -> Result<bool, RejectionReason> {
@@ -375,7 +372,6 @@ impl SupervisorState {
             self.desired_revision = None;
             self.acknowledged_desired_revision = None;
             self.highest_allocation_generation = 0;
-            self.drained_generations_through = 0;
             self.active_allocation = None;
             self.tunnel_local_target = None;
             self.command_fence.clear_for_epoch_change();
@@ -405,7 +401,6 @@ impl SupervisorState {
     pub(crate) fn commit_fenced_idle(&mut self, deployment_revision: u64, desired_revision: u64) {
         self.deployment_revision = Some(deployment_revision);
         self.desired_revision = Some(desired_revision);
-        self.command_fence.negotiated = true;
         self.command_fence.pending_ack = None;
         self.clear_hint_if_satisfied(desired_revision);
         self.last_rejection = None;
@@ -426,157 +421,43 @@ impl SupervisorState {
         self.last_rejection = None;
     }
 
-    /// Validate and apply a `HostRouteStateResponse` under generation and epoch fencing.
-    pub(crate) fn apply_response(
+    /// Validate and apply a Native `HostRouteStateResponse` (without
+    /// command-fence headers). Only `DesiredConnectorState::None` is accepted.
+    pub(crate) fn apply_idle_response(
         &mut self,
         response: HostRouteStateResponse,
         now_unix_secs: i64,
         clock_uncertainty: Duration,
     ) -> AppliedResponseOutcome {
         if let Err(error) = response.validate() {
-            let reason = RejectionReason::InvalidResponseShape(error.to_string());
-            self.last_rejection = Some(reason.clone());
-            return AppliedResponseOutcome::Rejected(reason);
+            return self.reject(RejectionReason::InvalidResponseShape(error.to_string()));
         }
-
         if response.public_forwarder != self.expected_public_forwarder {
-            let reason = RejectionReason::ConflictingPublicForwarder {
+            self.clear_active_on_conflict();
+            return self.reject(RejectionReason::ConflictingPublicForwarder {
                 expected: self.expected_public_forwarder,
                 actual: response.public_forwarder,
-            };
-            self.active_allocation = None;
-            self.reported_public_readiness = None;
-            self.last_rejection = Some(reason.clone());
-            return AppliedResponseOutcome::Rejected(reason);
+            });
         }
-
         if !lease_is_valid(response.lease_expires_at, now_unix_secs, clock_uncertainty) {
-            let reason = RejectionReason::ExpiredLeaseInResponse;
-            self.last_rejection = Some(reason.clone());
-            return AppliedResponseOutcome::Rejected(reason);
+            return self.reject(RejectionReason::ExpiredLeaseInResponse);
+        }
+        if !matches!(response.desired_connector, DesiredConnectorState::None) {
+            return self.reject(RejectionReason::MissingRequiredCommandFence);
         }
 
-        // Tighten local lease deadline if the server reports an earlier expiry.
-        self.lease_expires_at = Some(match self.lease_expires_at {
-            Some(current) => current.min(response.lease_expires_at),
-            None => response.lease_expires_at,
-        });
-
-        let epoch_changed = self
-            .authority_epoch
-            .as_deref()
-            .is_some_and(|current| current != response.authority_epoch);
-
-        if epoch_changed {
-            // New authority epoch fences all prior revisions and generations.
-            self.authority_epoch = Some(response.authority_epoch.clone());
-            self.deployment_revision = None;
-            self.desired_revision = None;
-            self.acknowledged_desired_revision = None;
-            self.highest_allocation_generation = 0;
-            self.drained_generations_through = 0;
-            self.active_allocation = None;
-            self.tunnel_local_target = None;
-        } else if self.authority_epoch.is_none() {
-            self.authority_epoch = Some(response.authority_epoch.clone());
-        } else {
-            if let Some(current_deploy) = self.deployment_revision {
-                if response.deployment_revision < current_deploy {
-                    let reason = RejectionReason::StaleDeploymentRevision {
-                        current: current_deploy,
-                        received: response.deployment_revision,
-                    };
-                    self.last_rejection = Some(reason.clone());
-                    return AppliedResponseOutcome::Rejected(reason);
-                }
-            }
-            if let Some(current_desired) = self.desired_revision {
-                if response.desired_revision < current_desired {
-                    let reason = RejectionReason::StaleDesiredRevision {
-                        current: current_desired,
-                        received: response.desired_revision,
-                    };
-                    self.last_rejection = Some(reason.clone());
-                    return AppliedResponseOutcome::Rejected(reason);
-                }
-            }
+        let mut candidate = self.clone();
+        if let Err(reason) = candidate.prepare_epoch_and_revisions(&response) {
+            return self.reject(reason);
         }
-
-        match response.desired_connector {
-            DesiredConnectorState::None => {
-                self.deployment_revision = Some(response.deployment_revision);
-                self.desired_revision = Some(response.desired_revision);
-                self.clear_hint_if_satisfied(response.desired_revision);
-                self.last_rejection = None;
-                AppliedResponseOutcome::Apply(DesiredStateTransition::StopConnector {
-                    desired_revision: response.desired_revision,
-                })
-            }
-            DesiredConnectorState::Tunnel {
-                allocation_id,
-                allocation_generation,
-                binding_revision,
-                origin,
-                connector_token,
-            } => {
-                if allocation_generation < self.highest_allocation_generation {
-                    let reason = RejectionReason::StaleAllocationGeneration {
-                        highest_seen: self.highest_allocation_generation,
-                        received: allocation_generation,
-                    };
-                    self.last_rejection = Some(reason.clone());
-                    return AppliedResponseOutcome::Rejected(reason);
-                }
-                if allocation_generation <= self.drained_generations_through {
-                    let reason = RejectionReason::DrainedGenerationResurrection {
-                        generation: allocation_generation,
-                    };
-                    self.last_rejection = Some(reason.clone());
-                    return AppliedResponseOutcome::Rejected(reason);
-                }
-
-                self.deployment_revision = Some(response.deployment_revision);
-                self.desired_revision = Some(response.desired_revision);
-                self.highest_allocation_generation = allocation_generation;
-                self.clear_hint_if_satisfied(response.desired_revision);
-                self.last_rejection = None;
-                AppliedResponseOutcome::Apply(DesiredStateTransition::EnsureTunnel {
-                    desired_revision: response.desired_revision,
-                    allocation_id,
-                    allocation_generation,
-                    binding_revision,
-                    origin,
-                    connector_token,
-                    epoch_changed,
-                })
-            }
-            DesiredConnectorState::Drain {
-                allocation_id,
-                allocation_generation,
-                binding_revision,
-            } => {
-                if allocation_generation < self.highest_allocation_generation {
-                    let reason = RejectionReason::StaleAllocationGeneration {
-                        highest_seen: self.highest_allocation_generation,
-                        received: allocation_generation,
-                    };
-                    self.last_rejection = Some(reason.clone());
-                    return AppliedResponseOutcome::Rejected(reason);
-                }
-
-                self.deployment_revision = Some(response.deployment_revision);
-                self.desired_revision = Some(response.desired_revision);
-                self.highest_allocation_generation = allocation_generation;
-                self.clear_hint_if_satisfied(response.desired_revision);
-                self.last_rejection = None;
-                AppliedResponseOutcome::Apply(DesiredStateTransition::DrainTunnel {
-                    desired_revision: response.desired_revision,
-                    allocation_id,
-                    allocation_generation,
-                    binding_revision,
-                })
-            }
-        }
+        candidate.deployment_revision = Some(response.deployment_revision);
+        candidate.desired_revision = Some(response.desired_revision);
+        candidate.clear_hint_if_satisfied(response.desired_revision);
+        candidate.last_rejection = None;
+        *self = candidate;
+        AppliedResponseOutcome::Apply(DesiredStateTransition::StopConnector {
+            desired_revision: response.desired_revision,
+        })
     }
 
     /// A previously acknowledged command can stay unchanged while the public
@@ -675,19 +556,6 @@ impl SupervisorState {
         self.reported_public_readiness = Some(RouteReadiness::Draining);
     }
 
-    pub(crate) fn record_drain_completed(
-        &mut self,
-        desired_revision: u64,
-        allocation_generation: u64,
-    ) {
-        self.drained_generations_through =
-            self.drained_generations_through.max(allocation_generation);
-        self.active_allocation = None;
-        self.tunnel_local_target = None;
-        self.reported_public_readiness = Some(RouteReadiness::Unavailable);
-        self.acknowledged_desired_revision = Some(desired_revision);
-    }
-
     pub(crate) fn record_keep_status(
         &mut self,
         desired_revision: u64,
@@ -774,20 +642,4 @@ pub(crate) fn remaining_lease_duration(
         .checked_sub(now_unix_secs)?
         .checked_sub(margin)?;
     (remaining > 0).then(|| Duration::from_secs(remaining as u64))
-}
-
-/// Check whether any Tunnel-bound pending or active work blocks draining the
-/// specified allocation/binding.
-///
-/// Direct-bound work (`RouteKind::Direct`) never blocks Tunnel drain.
-pub(crate) fn has_blocking_tunnel_activity(
-    activities: &[RouteBindingActivity],
-    allocation_id: &str,
-    binding_revision: u64,
-) -> bool {
-    activities.iter().any(|activity| {
-        activity.kind == RouteKind::Tunnel
-            && (activity.pending_count > 0 || activity.active_count > 0)
-            && (activity.binding_revision == binding_revision || activity.route_id == allocation_id)
-    })
 }

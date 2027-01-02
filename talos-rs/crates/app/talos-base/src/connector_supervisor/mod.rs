@@ -86,13 +86,6 @@ pub struct ConnectorSupervisorConfig {
     pub clock_uncertainty: Duration,
     /// Maximum number of `RouteBindingActivity` entries sent per `route-state` request.
     pub max_reported_activities: usize,
-    /// Whether the Host advertises and negotiates the v1 Cloudflare connector
-    /// command-fence extension on `route-state`. Defaults to `true`.
-    pub command_fence_enabled: bool,
-    /// When `true` in Cloudflare mode, fail closed if Control omits the negotiated
-    /// command-fence protocol header on a Tunnel or Drain command. Defaults to `false`
-    /// to preserve Stage 6 pilot backwards compatibility.
-    pub require_command_fence: bool,
 }
 
 impl ConnectorSupervisorConfig {
@@ -113,8 +106,6 @@ impl ConnectorSupervisorConfig {
             max_retry_backoff: DEFAULT_MAX_RETRY_BACKOFF,
             clock_uncertainty: DEFAULT_CLOCK_UNCERTAINTY,
             max_reported_activities: DEFAULT_MAX_REPORTED_ACTIVITIES,
-            command_fence_enabled: true,
-            require_command_fence: false,
         }
     }
 }

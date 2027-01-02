@@ -40,15 +40,16 @@ pub(super) async fn sync_tunnel_state_from_host(
     req: &HostRouteStateRequest,
     fence_req: &RouteStateRequestFenceHeaders,
 ) -> TalosResult<(u64, DesiredConnectorState, RouteStateResponseFenceHeaders)> {
-    let Some(mgr) = (control.public_forwarder() == PublicForwarderKind::Cloudflare)
-        .then(|| control.tunnel_lifecycle())
-        .flatten()
-    else {
+    if control.public_forwarder() == PublicForwarderKind::Native {
         return Ok((0, DesiredConnectorState::None, Default::default()));
-    };
-
+    }
+    let mgr = control.tunnel_lifecycle().ok_or_else(|| {
+        TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "Cloudflare connector manager unavailable.",
+        )
+    })?;
     let node_id = auth.node_id.as_str();
-    let negotiated = fence_req.protocol_version.is_some();
     let lease_tag = compute_lease_tag(node_id, &auth.token);
     let authority_epoch = control.authority_epoch();
     let mut generation = 0;
@@ -110,20 +111,13 @@ pub(super) async fn sync_tunnel_state_from_host(
                 .await?;
             generation = checkpoint.generation;
             last_epoch = checkpoint.epoch;
-            if negotiated {
-                restore_node_checkpoint(
-                    control,
-                    &authority_epoch,
-                    node_id,
-                    Some(allocation_id),
-                    &checkpoint,
-                );
-            } else if checkpoint.epoch > 0 {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Negotiated connector commands are required for this Computer.",
-                ));
-            }
+            restore_node_checkpoint(
+                control,
+                &authority_epoch,
+                node_id,
+                Some(allocation_id),
+                &checkpoint,
+            );
             if checkpoint.stopped && binding.state == RouteBindingState::Starting {
                 return Ok((
                     revision,
@@ -134,24 +128,20 @@ pub(super) async fn sync_tunnel_state_from_host(
             match binding.state {
                 RouteBindingState::Starting | RouteBindingState::Ready => {
                     let ready_acked = req.reported_public_readiness == Some(RouteReadiness::Ready)
-                        && if negotiated {
-                            control
-                                .commands
-                                .lock()
-                                .expect("connector commands")
-                                .accept_running_ack(
-                                    &authority_epoch,
-                                    node_id,
-                                    &req.host_incarnation,
-                                    &lease_tag,
-                                    allocation_id,
-                                    generation,
-                                    revision,
-                                    fence_req.command_ack.as_ref(),
-                                )
-                        } else {
-                            req.acknowledged_desired_revision == Some(revision)
-                        };
+                        && control
+                            .commands
+                            .lock()
+                            .expect("connector commands")
+                            .accept_running_ack(
+                                &authority_epoch,
+                                node_id,
+                                &req.host_incarnation,
+                                &lease_tag,
+                                allocation_id,
+                                generation,
+                                revision,
+                                fence_req.command_ack.as_ref(),
+                            );
                     if ready_acked {
                         let outcome = mgr
                             .publish_host_readiness(HostReadinessReport {
@@ -176,18 +166,17 @@ pub(super) async fn sync_tunnel_state_from_host(
                     } else if req
                         .reported_public_readiness
                         .is_some_and(|readiness| readiness != RouteReadiness::Ready)
-                        && (!negotiated
-                            || control
-                                .commands
-                                .lock()
-                                .expect("connector commands")
-                                .matches_running_failure(
-                                    &authority_epoch,
-                                    node_id,
-                                    &lease_tag,
-                                    &req.host_incarnation,
-                                    fence_req.command_ack.as_ref(),
-                                ))
+                        && control
+                            .commands
+                            .lock()
+                            .expect("connector commands")
+                            .matches_running_failure(
+                                &authority_epoch,
+                                node_id,
+                                &lease_tag,
+                                &req.host_incarnation,
+                                fence_req.command_ack.as_ref(),
+                            )
                         && req
                             .acknowledged_desired_revision
                             .is_none_or(|ack| ack == revision)
@@ -214,7 +203,7 @@ pub(super) async fn sync_tunnel_state_from_host(
                         }
                     }
                 }
-                RouteBindingState::Draining if negotiated => {
+                RouteBindingState::Draining => {
                     let decision = control
                         .commands
                         .lock()
@@ -269,24 +258,6 @@ pub(super) async fn sync_tunnel_state_from_host(
                         ServerDrainAckDecision::NoAction => {}
                     }
                 }
-                RouteBindingState::Draining => {
-                    control
-                        .commands
-                        .lock()
-                        .expect("connector commands")
-                        .mark_legacy_retired(&authority_epoch, node_id, allocation_id, revision);
-                    control.authority().retire_binding_revision(
-                        node_id,
-                        &req.host_incarnation,
-                        allocation_id,
-                        RouteKind::Tunnel,
-                        revision,
-                    );
-                    if req.acknowledged_desired_revision == Some(revision) {
-                        let (act_gen, remaining) = tunnel_drain_work(&req.activities, revision);
-                        ack_host_drain(mgr, &binding, act_gen, remaining).await?;
-                    }
-                }
                 RouteBindingState::Provisioning | RouteBindingState::Retired => {}
             }
         } else {
@@ -296,17 +267,10 @@ pub(super) async fn sync_tunnel_state_from_host(
                 .orphan_command_checkpoint(node_id)
                 .await?;
             last_epoch = checkpoint.epoch;
-            if negotiated {
-                restore_node_checkpoint(control, &authority_epoch, node_id, None, &checkpoint);
-            } else if checkpoint.epoch > 0 {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Negotiated connector commands are required for this Computer.",
-                ));
-            }
+            restore_node_checkpoint(control, &authority_epoch, node_id, None, &checkpoint);
         }
 
-        if negotiated && short_circuit.is_none() {
+        if short_circuit.is_none() {
             let raw_current = server
                 .directory()
                 .store()
@@ -457,7 +421,6 @@ pub(super) async fn sync_tunnel_state_from_host(
                 host_incarnation: &req.host_incarnation,
                 lease_tag: &lease_tag,
             },
-            negotiated,
             desired,
         )
         .map_err(TalosError::from)?;
@@ -557,17 +520,4 @@ pub(super) async fn report_tunnel_activities(
             .await?;
     }
     Ok(())
-}
-
-fn tunnel_drain_work(activities: &[RouteBindingActivity], revision: u64) -> (u64, u64) {
-    activities
-        .iter()
-        .filter(|a| a.kind == RouteKind::Tunnel && a.binding_revision == revision)
-        .fold((0u64, 0u64), |(max_gen, rem), a| {
-            (
-                max_gen.max(a.activity_generation),
-                rem.saturating_add(u64::from(a.pending_count))
-                    .saturating_add(u64::from(a.active_count)),
-            )
-        })
 }

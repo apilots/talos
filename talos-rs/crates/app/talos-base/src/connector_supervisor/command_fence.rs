@@ -120,7 +120,6 @@ impl std::fmt::Debug for FencedTransition {
 /// Host-local command-fence state stored inside [`SupervisorState`].
 #[derive(Debug, Default, Clone)]
 pub(crate) struct HostCommandFenceState {
-    pub(crate) negotiated: bool,
     pub(crate) last_command_epoch: u64,
     pub(crate) active_command: Option<ConnectorCommand>,
     pub(crate) pending_ack: Option<ConnectorCommandAck>,
@@ -130,7 +129,6 @@ pub(crate) struct HostCommandFenceState {
 
 impl HostCommandFenceState {
     pub(crate) fn clear_all(&mut self) {
-        self.negotiated = false;
         self.last_command_epoch = 0;
         self.active_command = None;
         self.pending_ack = None;
@@ -326,7 +324,6 @@ impl HostCommandFenceState {
             }
         };
 
-        self.negotiated = true;
         self.last_command_epoch = command.command_epoch;
         self.active_command = Some(command);
         Ok(transition)
@@ -395,18 +392,16 @@ impl HostCommandFenceState {
     }
 }
 
-/// Validate and apply a `HostRouteStateResponse` alongside optional negotiated
-/// command-fence headers. Falls back to legacy pilot behavior when fence headers
-/// are absent and `require_command_fence` is `false`.
-#[allow(clippy::too_many_arguments)]
+/// Validate and apply a `HostRouteStateResponse` alongside command-fence headers.
+///
+/// Native carries no command fence. Cloudflare must always send a v1 fence,
+/// including when the connector is idle.
 pub(crate) fn apply_response_with_fence(
     state: &mut SupervisorState,
     response: HostRouteStateResponse,
     fence_headers: RouteStateResponseFenceHeaders,
     expected_incarnation: &str,
     expected_lease_tag: &str,
-    command_fence_enabled: bool,
-    require_command_fence: bool,
     now_unix_secs: i64,
     clock_uncertainty: Duration,
 ) -> AppliedResponseOutcome {
@@ -416,25 +411,12 @@ pub(crate) fn apply_response_with_fence(
 
     let has_fence = fence_headers.protocol_version.is_some() || fence_headers.command.is_some();
     if !has_fence {
-        if state.command_fence.negotiated
-            && state.expected_public_forwarder() == PublicForwarderKind::Cloudflare
-        {
-            return state.reject(RejectionReason::CommandFenceDowngrade);
-        }
-        if require_command_fence
-            && state.expected_public_forwarder() == PublicForwarderKind::Cloudflare
-            && !matches!(response.desired_connector, DesiredConnectorState::None)
-        {
+        if state.expected_public_forwarder() == PublicForwarderKind::Cloudflare {
             return state.reject(RejectionReason::MissingRequiredCommandFence);
         }
-        return state.apply_response(response, now_unix_secs, clock_uncertainty);
+        return state.apply_idle_response(response, now_unix_secs, clock_uncertainty);
     }
 
-    if !command_fence_enabled && !require_command_fence {
-        return state.reject(RejectionReason::InvalidResponseShape(
-            "Received command-fence headers while command-fence capability is disabled.".to_owned(),
-        ));
-    }
     if fence_headers.protocol_version != Some(CONNECTOR_COMMAND_FENCE_PROTOCOL_V1) {
         return state.reject(RejectionReason::InvalidResponseShape(
             "Unsupported or missing command-fence protocol version header.".to_owned(),
@@ -463,7 +445,7 @@ pub(crate) fn apply_response_with_fence(
     // Stage epoch rollover and lease changes until the body AND the
     // out-of-band command have passed identity and replay checks.
     let mut candidate = state.clone();
-    let epoch_changed = match candidate.prepare_fenced_epoch_and_revisions(&response) {
+    let epoch_changed = match candidate.prepare_epoch_and_revisions(&response) {
         Ok(changed) => changed,
         Err(reason) => return state.reject(reason),
     };
@@ -532,7 +514,7 @@ pub(crate) fn apply_response_with_fence(
                 gen,
             );
             *state = candidate;
-            AppliedResponseOutcome::ApplyFenced(transition)
+            AppliedResponseOutcome::Apply(DesiredStateTransition::Command(transition))
         }
         Err(reason) => state.reject(reason),
     }

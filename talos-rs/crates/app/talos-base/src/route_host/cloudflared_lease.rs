@@ -57,7 +57,6 @@ impl RouteHostHandle {
             self.host_verification_key(),
             self.host_key_ref(),
         );
-        config.require_command_fence = true;
         config.keep_restricted_listener_for_direct = listeners.has_direct_listener();
         Ok(self.start_supervisor_with_deps(
             config,
