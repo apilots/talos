@@ -43,8 +43,7 @@ struct PendingDesktop {
 }
 
 impl AppServerClient {
-    /// Explicitly pinned devices require route support. Automatic devices
-    /// can also negotiate older Native deployments over HTTPS.
+    /// Connect to a remote Computer using negotiated routes and device proofs.
     pub fn connect_computer_routes(
         mut config: ComputerRouteConfig,
         device: Arc<EnrolledDevice>,
@@ -53,7 +52,6 @@ impl AppServerClient {
         device
             .verify_scope(&config.computer_id, &config.device_key_id)
             .map_err(|_| TalosError::authorization_denied())?;
-        config.negotiation_policy.allow_legacy_native &= device.is_automatic();
         config.negotiation_policy.allow_standalone = false;
         let origin = validate_control_origin(&config.control_origin)?;
         let token = config.access_token.clone();
@@ -96,35 +94,7 @@ impl AppServerClient {
         {
             return Err(TalosError::authorization_denied());
         }
-        let result = http.send_params(params).await;
-        // Older Servers may need to cache the signed-in identity. Restore
-        // that cache for a subsequent call without ever replaying a mutation.
-        if let Some(routes) = &http.routes {
-            if routes.legacy_native()
-                && result
-                    .as_ref()
-                    .is_err_and(|e| e.is_code(ErrorCode::Unauthenticated))
-            {
-                let token = routes
-                    .manager
-                    .ensure_active(routes.manager.lifecycle_generation())?;
-                match super::product::bootstrap_account(
-                    &http.client,
-                    &http.origin,
-                    &token,
-                    APP_SERVER_REQUEST_TIMEOUT,
-                )
-                .await
-                {
-                    Ok(identity) if identity.user.user_id != routes.manager.scope().account_id => {
-                        return Err(TalosError::authorization_denied());
-                    }
-                    Ok(_) => {}
-                    Err(error) => talos_logging::report_error(&error),
-                }
-            }
-        }
-        result
+        http.send_params(params).await
     }
 
     /// Cancel this selection's route manager and timeline readers even while a
@@ -413,13 +383,6 @@ impl RoutedComputer {
         Ok(response)
     }
 
-    fn legacy_native(&self) -> bool {
-        matches!(
-            self.manager.negotiated_mode(),
-            Some(talos_types::NegotiatedRouteMode::LegacyNative)
-        )
-    }
-
     async fn dispatch(
         &self,
         route: &SelectedRoute,
@@ -430,7 +393,7 @@ impl RoutedComputer {
         fence: &mut StreamFence,
     ) -> Result<Response, RouteError> {
         self.manager.ensure_active(generation)?;
-        if !request.headers.contains_key(HEADER_ROUTE_DEVICE_PROOF) && !self.legacy_native() {
+        if !request.headers.contains_key(HEADER_ROUTE_DEVICE_PROOF) {
             return Err(RouteError::new(
                 RouteFailureKind::AccessDenied,
                 "Missing device proof.",
@@ -585,17 +548,14 @@ impl RoutedComputer {
                 "Missing desktop credentials.",
             )
         };
-        let proof = request.headers.get(HEADER_ROUTE_DEVICE_PROOF);
+        let proof = request
+            .headers
+            .get(HEADER_ROUTE_DEVICE_PROOF)
+            .ok_or_else(denied)?;
         let admission = if kind == RouteKind::Native {
             let token = self.manager.ensure_active(generation)?;
-            if self.legacy_native() {
-                serde_json::json!({"ticket":ticket, "accessToken":token})
-            } else {
-                let proof = proof.ok_or_else(denied)?;
-                serde_json::json!({"ticket":ticket, "accessToken":token, "deviceProof":proof})
-            }
+            serde_json::json!({"ticket":ticket, "accessToken":token, "deviceProof":proof})
         } else {
-            let proof = proof.ok_or_else(denied)?;
             let session = request
                 .headers
                 .get(HEADER_ROUTE_SESSION_TOKEN)

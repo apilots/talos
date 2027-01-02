@@ -184,7 +184,6 @@ pub struct ClientNegotiationPolicy {
     pub supported_lan_direct_versions: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_native_control_versions: Vec<u32>,
-    pub allow_legacy_native: bool,
     pub allow_standalone: bool,
 }
 
@@ -200,7 +199,6 @@ impl ClientNegotiationPolicy {
                 .then_some(NATIVE_CONTROL_PROTOCOL_V1)
                 .into_iter()
                 .collect(),
-            allow_legacy_native: true,
             allow_standalone: false,
         }
     }
@@ -222,7 +220,6 @@ pub enum NegotiatedRouteMode {
         #[ts(optional = nullable)]
         native_control_version: Option<u32>,
     },
-    LegacyNative,
     Standalone,
 }
 
@@ -256,13 +253,7 @@ pub fn negotiate_computer_routes(
                 native_control_version,
             })
         }
-        None if relay => {
-            if policy.allow_legacy_native {
-                Ok(NegotiatedRouteMode::LegacyNative)
-            } else {
-                Err(RouteContractError::LegacyClientRejected)
-            }
-        }
+        None if relay => Err(RouteContractError::MissingRouteCapabilities),
         None => {
             if policy.allow_standalone {
                 Ok(NegotiatedRouteMode::Standalone)

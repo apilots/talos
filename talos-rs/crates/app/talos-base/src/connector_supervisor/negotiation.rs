@@ -1,6 +1,4 @@
-//! Same-origin `/v1/capabilities` negotiation, pinned capability enforcement
-//! and `TALOS_CONNECTIONS_ROUTES_PILOT` opt-in gating for Host startup and
-//! reconnects.
+//! Same-origin discovery and pinned capability enforcement for Host startup and reconnects.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,25 +13,12 @@ use talos_types::ApiResponse;
 
 use crate::connections_session::RelayTlsTrust;
 
-/// Environment flag enabling opt-in Computer routes capability negotiation on the Host.
-/// Matches the service-side pilot flag. When unset or not `"1"`, P9 default behavior is preserved.
-pub const TALOS_CONNECTIONS_ROUTES_PILOT_ENV: &str = "TALOS_CONNECTIONS_ROUTES_PILOT";
-
 const CAPABILITIES_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Returns `true` when `TALOS_CONNECTIONS_ROUTES_PILOT=1` is set in the environment.
-pub fn routes_pilot_enabled() -> bool {
-    std::env::var(TALOS_CONNECTIONS_ROUTES_PILOT_ENV)
-        .ok()
-        .as_deref()
-        .map(str::trim)
-        == Some("1")
-}
 
 /// Shared pinned negotiation slot scoped to a single live Host registration.
 pub type PinnedRouteModeSlot = Arc<Mutex<Option<NegotiatedRouteMode>>>;
 
-/// Startup and reconnect capability guard injected into `relay_host` when pilot mode is active.
+/// Startup and reconnect capability guard for a single Host registration.
 #[derive(Clone)]
 pub struct PinnedCapabilityGuard {
     pub policy: ClientNegotiationPolicy,
@@ -60,25 +45,17 @@ pub fn is_transient_discovery_error(error: &TalosError) -> bool {
 }
 
 /// Whether the negotiated deployment mode permits opening a Native product WSS.
-///
-/// Preserves P9 (`LegacyNative`) and route-aware `Native`, while disabling all
-/// native WSS attempts in `Cloudflare` and `Standalone` modes.
 pub fn native_wss_allowed(mode: &NegotiatedRouteMode) -> bool {
-    match mode {
-        NegotiatedRouteMode::LegacyNative => true,
+    matches!(
+        mode,
         NegotiatedRouteMode::RouteAware {
             public_forwarder: PublicForwarderKind::Native,
             ..
-        } => true,
-        NegotiatedRouteMode::RouteAware {
-            public_forwarder: PublicForwarderKind::Cloudflare,
-            ..
         }
-        | NegotiatedRouteMode::Standalone => false,
-    }
+    )
 }
 
-/// Validate a validated HTTPS (or explicit loopback HTTP) Connections origin.
+/// Validate an HTTPS (or explicit loopback HTTP) Connections origin.
 pub(crate) fn validated_origin(endpoint: &str) -> TalosResult<String> {
     let endpoint = reqwest::Url::parse(endpoint).map_err(|error| {
         TalosError::from_source(
@@ -250,30 +227,12 @@ pub fn enforce_pinned_mode(
                     "Pinned deployment forwarder changed from {pinned_forwarder:?} to {public_forwarder:?}."
                 ),
             )),
-            NegotiatedRouteMode::LegacyNative | NegotiatedRouteMode::Standalone => {
+            NegotiatedRouteMode::Standalone => {
                 Err(TalosError::new(
                     ErrorCode::Conflict,
                     "Pinned computerRoutes capability was lost after successful negotiation.",
                 ))
             }
-        },
-        Some(NegotiatedRouteMode::LegacyNative) => match &negotiated {
-            NegotiatedRouteMode::LegacyNative => Ok(negotiated),
-            NegotiatedRouteMode::RouteAware {
-                public_forwarder: PublicForwarderKind::Native,
-                ..
-            } => {
-                *guard = Some(negotiated.clone());
-                Ok(negotiated)
-            }
-            NegotiatedRouteMode::RouteAware {
-                public_forwarder: PublicForwarderKind::Cloudflare,
-                ..
-            }
-            | NegotiatedRouteMode::Standalone => Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Pinned LegacyNative deployment switched to a non-Native mode.",
-            )),
         },
         Some(NegotiatedRouteMode::Standalone) => Err(TalosError::new(
             ErrorCode::Conflict,

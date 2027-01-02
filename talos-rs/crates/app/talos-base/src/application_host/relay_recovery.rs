@@ -88,7 +88,7 @@ impl ApplicationHost {
         tls: RelayTlsTrust,
         node_id: String,
         mode: NegotiatedRouteMode,
-        pilot_guard: Option<PinnedCapabilityGuard>,
+        capability_guard: PinnedCapabilityGuard,
         leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
         hints: watch::Receiver<Option<u64>>,
         #[cfg(unix)] permission: Option<HostPermission>,
@@ -98,7 +98,7 @@ impl ApplicationHost {
         let native_allowed = native_wss_allowed(&mode);
         let relay_stop = stop.child_token();
         let native = native_allowed.then(|| {
-            crate::relay_host::spawn_with_failures_and_pilot_guard(
+            crate::relay_host::spawn_supervised(
                 endpoint.clone(),
                 tls.clone(),
                 leases.clone(),
@@ -107,7 +107,7 @@ impl ApplicationHost {
                     self.gateway.clone(),
                 )),
                 Some(self.registration_failures.clone()),
-                pilot_guard,
+                Some(capability_guard),
                 relay_stop.clone(),
             )
         });
@@ -281,13 +281,12 @@ impl ApplicationHost {
                     return;
                 }
                 host.clear_transient_discovery_failure();
-                let pilot_guard = Some(PinnedCapabilityGuard { policy, pinned });
                 let handle = host.spawn_supervised_transport(
                     endpoint,
                     tls,
                     node_id,
                     mode,
-                    pilot_guard,
+                    PinnedCapabilityGuard { policy, pinned },
                     leases,
                     hints,
                     #[cfg(unix)]

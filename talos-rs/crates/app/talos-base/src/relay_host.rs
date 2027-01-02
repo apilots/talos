@@ -38,6 +38,7 @@ pub(crate) fn spawn(
 
 /// Reconnect delivery independently of the local execution runtime and its admitted turns.
 /// Lease changes invalidate only this transport and its open HTTP and media streams.
+#[cfg(test)]
 pub fn spawn_with_media(
     endpoint: String,
     trust: RelayTlsTrust,
@@ -50,6 +51,7 @@ pub fn spawn_with_media(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn spawn_with_failures(
     endpoint: String,
     trust: RelayTlsTrust,
@@ -59,20 +61,20 @@ pub(crate) fn spawn_with_failures(
     failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
-    spawn_with_failures_and_pilot_guard(
+    spawn_supervised(
         endpoint, trust, leases, router, media, failure_tx, None, stop,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_with_failures_and_pilot_guard(
+pub(crate) fn spawn_supervised(
     endpoint: String,
     trust: RelayTlsTrust,
     mut leases: watch::Receiver<Option<ConnectionLeaseUpdate>>,
     router: Router,
     media: Option<RelayMediaHandler>,
     failure_tx: Option<watch::Sender<Option<talos_error::ApiError>>>,
-    pilot_guard: Option<PinnedCapabilityGuard>,
+    capability_guard: Option<PinnedCapabilityGuard>,
     stop: tokio_util::sync::CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -129,7 +131,7 @@ pub(crate) fn spawn_with_failures_and_pilot_guard(
                 }
                 continue;
             };
-            if let Some(guard) = &pilot_guard {
+            if let Some(guard) = &capability_guard {
                 let check = tokio::select! {
                     biased;
                     _ = stop.cancelled() => break,

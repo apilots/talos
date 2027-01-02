@@ -228,13 +228,12 @@ impl ComputerConnectionManager {
                 }
                 headers.insert("authorization".into(), format!("Bearer {cloud_token}"));
                 headers.insert(HEADER_COMPUTER_TARGET.into(), computer_id.clone());
-                if let Some(marker) = fallback_marker {
-                    headers.insert(HEADER_NEGOTIATED_NATIVE_FALLBACK.into(), (*marker).into());
-                    if let Some(key_id) = device_key_id {
-                        headers.insert(HEADER_DEVICE_KEY_ID.into(), key_id.clone());
-                    }
-                }
-                // Legacy Native models this read as a JSON POST. On the restricted
+                headers.insert(
+                    HEADER_NEGOTIATED_NATIVE_FALLBACK.into(),
+                    (*fallback_marker).into(),
+                );
+                headers.insert(HEADER_DEVICE_KEY_ID.into(), device_key_id.clone());
+                // Native forwarding models this read as a JSON POST. On the restricted
                 // ingress the session must instead be part of the signed path.
                 let (method, url, body) = if operation == RouteOperation::SessionQueueRead {
                     headers.insert("content-type".into(), "application/json".into());
@@ -253,43 +252,41 @@ impl ComputerConnectionManager {
                         payload.body.map(<[u8]>::to_vec),
                     )
                 };
-                if let Some(key) = device_key_id {
-                    let path = url.strip_prefix(base).ok_or_else(|| {
-                        RouteError::new(
-                            RouteFailureKind::OriginOrPeerMismatch,
-                            "Invalid Native origin.",
-                        )
-                    })?;
-                    let request_path = talos_types::computer_request_binding(
-                        method.as_str(),
-                        path,
-                        body.as_deref().unwrap_or_default(),
-                        headers
-                            .get("content-type")
-                            .map(String::as_str)
-                            .unwrap_or_default(),
-                        payload.range.unwrap_or_default(),
-                    );
-                    let proof = self
-                        .platform
-                        .sign_request_proof(&RequestProofInput {
-                            method: method.to_string(),
-                            origin: base.to_owned(),
-                            request_path,
-                            url: url.clone(),
-                            route_session_id: String::new(),
-                            device_key_id: key.clone(),
-                            computer_id: computer_id.clone(),
-                            route_id: String::new(),
-                            route_kind: RouteKind::Native,
-                            operation,
-                            target_session_id: target_session_id.into(),
-                        })
-                        .await
-                        .map_err(|kind| RouteError::new(kind, "Failed to sign Native request."))?;
-                    self.ensure_active(*lifecycle_generation)?;
-                    headers.insert(HEADER_ROUTE_DEVICE_PROOF.into(), proof);
-                }
+                let path = url.strip_prefix(base).ok_or_else(|| {
+                    RouteError::new(
+                        RouteFailureKind::OriginOrPeerMismatch,
+                        "Invalid Native origin.",
+                    )
+                })?;
+                let request_path = talos_types::computer_request_binding(
+                    method.as_str(),
+                    path,
+                    body.as_deref().unwrap_or_default(),
+                    headers
+                        .get("content-type")
+                        .map(String::as_str)
+                        .unwrap_or_default(),
+                    payload.range.unwrap_or_default(),
+                );
+                let proof = self
+                    .platform
+                    .sign_request_proof(&RequestProofInput {
+                        method: method.to_string(),
+                        origin: base.to_owned(),
+                        request_path,
+                        url: url.clone(),
+                        route_session_id: String::new(),
+                        device_key_id: device_key_id.clone(),
+                        computer_id: computer_id.clone(),
+                        route_id: String::new(),
+                        route_kind: RouteKind::Native,
+                        operation,
+                        target_session_id: target_session_id.into(),
+                    })
+                    .await
+                    .map_err(|kind| RouteError::new(kind, "Failed to sign Native request."))?;
+                self.ensure_active(*lifecycle_generation)?;
+                headers.insert(HEADER_ROUTE_DEVICE_PROOF.into(), proof);
                 let req = RemoteHttpRequest {
                     role: RemoteTransportRole::NativeProduct,
                     method,

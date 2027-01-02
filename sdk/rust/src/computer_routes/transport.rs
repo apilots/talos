@@ -333,13 +333,7 @@ pub fn validate_request_credentials(
                 }
             }
             RemoteTransportRole::NativeProduct => {
-                if lower == HEADER_ROUTE_SESSION_TOKEN
-                    || (lower == HEADER_ROUTE_DEVICE_PROOF
-                        && (!request.headers.contains_key(HEADER_DEVICE_KEY_ID)
-                            || !request
-                                .headers
-                                .contains_key(HEADER_NEGOTIATED_NATIVE_FALLBACK)))
-                {
+                if lower == HEADER_ROUTE_SESSION_TOKEN {
                     return Err(RouteError::new(
                         RouteFailureKind::AccessDenied,
                         "Native product requests must not carry restricted route session headers.",
@@ -398,6 +392,25 @@ pub fn validate_request_credentials(
                     }
                 }
             }
+        }
+    }
+    if request.role == RemoteTransportRole::NativeProduct {
+        let required = [
+            HEADER_DEVICE_KEY_ID,
+            HEADER_NEGOTIATED_NATIVE_FALLBACK,
+            HEADER_ROUTE_DEVICE_PROOF,
+        ];
+        if required.iter().any(|name| {
+            request
+                .headers
+                .get(*name)
+                .is_none_or(|value| value.trim().is_empty())
+        }) {
+            return Err(RouteError::new(
+                RouteFailureKind::AccessDenied,
+                "Native product requests require x-talos-device-key, x-talos-route-fallback, and x-talos-device-proof.",
+            )
+            .with_route_kind(RouteKind::Native));
         }
     }
     if let RemoteTransportRole::AlternateProduct { route_kind } = request.role {

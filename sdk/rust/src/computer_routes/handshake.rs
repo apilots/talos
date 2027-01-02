@@ -478,16 +478,16 @@ impl ComputerConnectionManager {
                     }
                 }
                 let fallback_marker = if lan_direct_negotiated {
-                    Some("lan-miss")
+                    "lan-miss"
                 } else {
-                    Some("native")
+                    "native"
                 };
                 Ok(SelectedRoute::Native {
                     control_origin: self.control.control_origin().clone(),
                     computer_id: self.scope.computer_id.clone(),
                     cloud_token,
                     fallback_marker,
-                    device_key_id: Some(self.device_key_id.clone()),
+                    device_key_id: self.device_key_id.clone(),
                     lifecycle_generation: lifecycle_gen,
                 })
             }

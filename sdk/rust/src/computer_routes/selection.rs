@@ -45,8 +45,8 @@ pub(crate) enum SelectedRoute {
         control_origin: reqwest::Url,
         computer_id: String,
         cloud_token: String,
-        fallback_marker: Option<&'static str>,
-        device_key_id: Option<String>,
+        fallback_marker: &'static str,
+        device_key_id: String,
         lifecycle_generation: u64,
     },
     Alternate(ActiveAlternateSession),
@@ -620,18 +620,10 @@ impl ComputerConnectionManager {
         self.refresh_network_state();
         let lifecycle_gen = self.lifecycle_generation();
         let network_gen = self.network_generation();
-        let cloud_token = self.ensure_active(lifecycle_gen)?;
+        let _ = self.ensure_active(lifecycle_gen)?;
         let mode = self.ensure_discovered(lifecycle_gen).await?;
 
         match mode {
-            NegotiatedRouteMode::LegacyNative => Ok(SelectedRoute::Native {
-                control_origin: self.control.control_origin().clone(),
-                computer_id: self.scope.computer_id.clone(),
-                cloud_token,
-                fallback_marker: None,
-                device_key_id: None,
-                lifecycle_generation: lifecycle_gen,
-            }),
             NegotiatedRouteMode::Standalone => Err(RouteError::new(
                 RouteFailureKind::UpgradeRequired,
                 "Standalone gateway mode cannot serve a remote Computer target.",

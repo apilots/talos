@@ -124,7 +124,7 @@ pub enum RouteContractError {
     UntrustedOrAmbiguousConfig(&'static str),
     InvalidV1Shape(&'static str),
     IncompatibleVersion,
-    LegacyClientRejected,
+    MissingRouteCapabilities,
     StandaloneNotAllowed,
 }
 
@@ -135,7 +135,7 @@ impl RouteContractError {
             Self::UntrustedOrAmbiguousConfig(_) => RouteFailureKind::OriginOrPeerMismatch,
             Self::InvalidV1Shape(_) => RouteFailureKind::MalformedDiscovery,
             Self::IncompatibleVersion => RouteFailureKind::IncompatibleProtocolVersion,
-            Self::LegacyClientRejected | Self::StandaloneNotAllowed => {
+            Self::MissingRouteCapabilities | Self::StandaloneNotAllowed => {
                 RouteFailureKind::UpgradeRequired
             }
         }
@@ -151,8 +151,8 @@ impl fmt::Display for RouteContractError {
             Self::IncompatibleVersion => {
                 f.write_str("No compatible computerRoutes protocol version was advertised.")
             }
-            Self::LegacyClientRejected => {
-                f.write_str("Legacy relay-only mode is disallowed by client policy.")
+            Self::MissingRouteCapabilities => {
+                f.write_str("Relay deployments must advertise computerRoutes.")
             }
             Self::StandaloneNotAllowed => {
                 f.write_str("Standalone gateway mode is not permitted for a remote Computer.")
@@ -167,9 +167,8 @@ impl From<RouteContractError> for TalosError {
     fn from(error: RouteContractError) -> Self {
         let code = match error {
             RouteContractError::ConflictingMode(_) => ErrorCode::Conflict,
-            RouteContractError::LegacyClientRejected | RouteContractError::StandaloneNotAllowed => {
-                ErrorCode::PermissionDenied
-            }
+            RouteContractError::MissingRouteCapabilities
+            | RouteContractError::StandaloneNotAllowed => ErrorCode::PermissionDenied,
             RouteContractError::UntrustedOrAmbiguousConfig(_)
             | RouteContractError::InvalidV1Shape(_)
             | RouteContractError::IncompatibleVersion => ErrorCode::InvalidRequest,

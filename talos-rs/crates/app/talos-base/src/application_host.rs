@@ -88,10 +88,9 @@ impl ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
         use crate::connector_supervisor::{
-            is_transient_discovery_error, negotiate_and_pin_capabilities, routes_pilot_enabled,
-            PinnedCapabilityGuard,
+            is_transient_discovery_error, negotiate_and_pin_capabilities, PinnedCapabilityGuard,
         };
-        use talos_types::computer_routes::{ClientNegotiationPolicy, NegotiatedRouteMode};
+        use talos_types::computer_routes::ClientNegotiationPolicy;
 
         let mut task = self.product_relay.lock().await;
         let Some((leases, hints, pinned, stop, node_id)) = self
@@ -115,10 +114,6 @@ impl ApplicationHost {
         let task_running = task
             .as_ref()
             .is_some_and(|relay| !relay.stop.is_cancelled() && !relay.handle.is_finished());
-        let pilot = routes_pilot_enabled();
-        if task_running && !pilot {
-            return Ok(());
-        }
         let (endpoint, tls) = match self.reload_relay_trust(&node_id) {
             Ok(Some((endpoint, tls))) => (endpoint, tls),
             Ok(None) => {
@@ -130,9 +125,8 @@ impl ApplicationHost {
                 return Err(error);
             }
         };
-        let route_file = std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE")
-            .filter(|_| pilot)
-            .map(std::path::PathBuf::from);
+        let route_file =
+            std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE").map(std::path::PathBuf::from);
         #[cfg(unix)]
         let permission = match relay_recovery::load_host_permission(route_file.as_deref()) {
             Ok(value) => value,
@@ -148,50 +142,47 @@ impl ApplicationHost {
                 .is_some_and(|relay| relay.permission == permission);
         #[cfg(not(unix))]
         let active = task_running;
-        let (mode, pilot_guard) = if pilot {
-            let policy = ClientNegotiationPolicy::v1_remote(true, true);
-            let previous = pinned.lock().expect("pinned route mode lock").clone();
-            match negotiate_and_pin_capabilities(&endpoint, &tls, &policy, &pinned).await {
-                Ok(mode) => {
-                    if active && previous.as_ref() == Some(&mode) {
-                        return Ok(());
-                    }
-                    self.clear_transient_discovery_failure();
-                    (mode, Some(PinnedCapabilityGuard { policy, pinned }))
+
+        let policy = ClientNegotiationPolicy::v1_remote(true, true);
+        let previous = pinned.lock().expect("pinned route mode lock").clone();
+        let mode = match negotiate_and_pin_capabilities(&endpoint, &tls, &policy, &pinned).await {
+            Ok(mode) => {
+                if active && previous.as_ref() == Some(&mode) {
+                    return Ok(());
                 }
-                Err(error) => {
-                    self.report_registration_failure(&error);
-                    if is_transient_discovery_error(&error) {
-                        // Preserve an already-running transport or recovery task on
-                        // transient discovery failures; otherwise supervise recovery.
-                        if !task_running && !stop.is_cancelled() {
-                            let recovery_stop = stop.child_token();
-                            let handle = self.spawn_product_relay_recovery(
-                                node_id,
-                                policy,
-                                pinned,
-                                leases,
-                                hints,
-                                route_file,
-                                recovery_stop.clone(),
-                            );
-                            *task = Some(ProductRelayTask {
-                                handle,
-                                stop: recovery_stop,
-                                #[cfg(unix)]
-                                permission,
-                            });
-                        }
-                    } else {
-                        // Invalid trust settings, TLS verification failures or
-                        // pinned mode conflicts must always fail closed.
-                        Self::retire_transport(&mut task).await;
-                    }
-                    return Err(error);
-                }
+                self.clear_transient_discovery_failure();
+                mode
             }
-        } else {
-            (NegotiatedRouteMode::LegacyNative, None)
+            Err(error) => {
+                self.report_registration_failure(&error);
+                if is_transient_discovery_error(&error) {
+                    // Preserve an already-running transport or recovery task on
+                    // transient discovery failures; otherwise supervise recovery.
+                    if !task_running && !stop.is_cancelled() {
+                        let recovery_stop = stop.child_token();
+                        let handle = self.spawn_product_relay_recovery(
+                            node_id,
+                            policy,
+                            pinned,
+                            leases,
+                            hints,
+                            route_file,
+                            recovery_stop.clone(),
+                        );
+                        *task = Some(ProductRelayTask {
+                            handle,
+                            stop: recovery_stop,
+                            #[cfg(unix)]
+                            permission,
+                        });
+                    }
+                } else {
+                    // Invalid trust settings, TLS verification failures or
+                    // pinned mode conflicts must always fail closed.
+                    Self::retire_transport(&mut task).await;
+                }
+                return Err(error);
+            }
         };
         Self::retire_transport(&mut task).await;
         if stop.is_cancelled() {
@@ -215,7 +206,7 @@ impl ApplicationHost {
             tls,
             node_id,
             mode,
-            pilot_guard,
+            PinnedCapabilityGuard { policy, pinned },
             leases,
             hints,
             #[cfg(unix)]
