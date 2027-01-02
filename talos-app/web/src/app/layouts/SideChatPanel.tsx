@@ -13,6 +13,7 @@ import { workspaceOwnerKey } from "@/shared/store/workspace-state";
 import type { WorkspaceWindow } from "@/shared/store/workspace-window";
 import { Button } from "@/shared/ui/Button";
 import { ChildTranscript } from "./SubagentsPanel";
+import { SideMainStatus } from "./SideMainStatus";
 
 type SideTab = Extract<WorkspaceWindow, { kind: "sideChat" }>;
 interface Props { window: SideTab; visible: boolean; projectId?: string }
@@ -156,6 +157,7 @@ function Discussion({ window: tab, visible, children, turnId, loading, initialMo
       <p className="text-sm text-muted">{t("sideChat.hint")}</p>
     </div>}
     <div ref={composer} className="shrink-0 p-3">
+      {visible && <SideMainStatus key={sessionId} sessionId={sessionId} />}
       {error && <p className="mb-2 text-sm text-danger" role="alert">{t("sideChat.error")}</p>}
       <ChatComposer inputLabel={t("sideChat.placeholder")} compact inputHistory={inputHistory} nodeId={nodeId} placeholder={t("sideChat.placeholder")}
         draft={text} onDraftChange={setText} onSend={send} onCancel={() => void stop()}

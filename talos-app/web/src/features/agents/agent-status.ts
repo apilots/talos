@@ -27,7 +27,7 @@ export function avatarStatus(
 // Terminal reactions are transient. Loading history must never replay them.
 function avatarActivity(phase: SessionExecutionState["phase"] | "collaborating", outcome?: StreamSessionState["lastOutcome"]): AgentActivityStatus {
   if (phase === "cancelling") return "paused";
-  return phase === "idle" && outcome ? outcome.status : phase;
+  return phase === "idle" && outcome ? outcome.status === "stopped" ? "idle" : outcome.status : phase;
 }
 
 const celebrationMs = 2600;
@@ -39,7 +39,7 @@ function useLiveOutcome(sessionId: string | null | undefined, outcome: StreamSes
   useEffect(() => {
     const previous = last.current;
     last.current = { sessionId, outcome };
-    if (!outcome || previous.sessionId !== sessionId) {
+    if (!outcome || outcome.status === "stopped" || previous.sessionId !== sessionId) {
       setShown(undefined);
       return;
     }

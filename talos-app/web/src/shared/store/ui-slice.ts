@@ -17,6 +17,8 @@ export interface UiSlice {
   syncDesktopBrowser: (state: DesktopBrowserState | null, presentation?: "split" | "hint") => void;
   workspaceAgentTabId: string | null;
   workspaceFocusRevision: number;
+  mainConversationRequest: { sessionId: string } | null;
+  requestMainConversation: (sessionId: string | null) => void;
   sidebarWidth: number;
   workspaceWidth: number | null;
   resizingPane: ResizingPane;
@@ -186,6 +188,10 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
         workspaceAgentTabId: browser?.revealTabId ? null : agentTab?.id ?? retained,
         workspaceFocusRevision: state.workspaceFocusRevision + (reveal ? 1 : 0), workspaceExpanded: next.workspaceWindows.length > 0 && state.workspaceExpanded };
     }),
+    mainConversationRequest: null,
+    requestMainConversation: sessionId => sessionId
+      ? updateWorkspace(() => ({ mainConversationRequest: { sessionId }, workspaceOpen: false, workspaceExpanded: false }))
+      : set(() => ({ mainConversationRequest: null })),
     sidebarWidth: SIDEBAR_WIDTH.initial,
     workspaceWidth: null,
     resizingPane: null,

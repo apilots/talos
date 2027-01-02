@@ -83,3 +83,11 @@ it("does not reopen a covered narrow sidebar after the workspace closes",()=>{
  expect(screen.getByRole("button",{name:"Collapse sidebar"})).toBeInTheDocument();
  expect(screen.getByRole("button",{name:/^Show workspace/})).toHaveFocus();
 });
+
+it("returns from a retained settings workspace to its parent session", () => {
+  show();
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  act(() => useAppStore.getState().requestMainConversation("second"));
+  expect(useAppStore.getState().workspaceOwner?.context).toMatchObject({ kind: "session", sessionId: "second" });
+  expect(useAppStore.getState().mainConversationRequest).toBeNull();
+});
