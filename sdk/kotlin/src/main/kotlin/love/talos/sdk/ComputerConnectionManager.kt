@@ -19,6 +19,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal const val DEFAULT_MAX_ROUTE_CACHE_ENTRIES: Int = 64
 
@@ -683,9 +684,15 @@ internal class ComputerConnectionManager(
             }
             val deferredSession = ownedSession!!
             try {
+                val observedStatus = AtomicReference<Int?>(null)
+                val observedErrorBody = BoundedErrorBody()
                 val challenge = try {
                     withTimeoutOrNull(config.coldProbeBudgetMs) {
-                        sendChallenge(resolved, direct, origin, keyRef, gen, netGen)
+                        sendChallenge(
+                            resolved, direct, origin, keyRef, gen, netGen,
+                            observedStatus = observedStatus,
+                            observedErrorBody = observedErrorBody,
+                        )
                     }
                 } catch (e: TalosRouteException) {
                     if (!e.failureKind.permitsPublicFallback || networkGeneration.get() != netGen) throw e
@@ -699,6 +706,14 @@ internal class ComputerConnectionManager(
                     return null
                 }
                 if (challenge == null) {
+                    checkActive(gen, RouteKind.DIRECT, netGen)
+                    val status = observedStatus.get()
+                    if (status != null) {
+                        if (status in 200..299) {
+                            throw TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, RouteKind.DIRECT)
+                        }
+                        throw mapAlternateHttpStatus(status, observedErrorBody.extractErrorCode(), RouteKind.DIRECT)
+                    }
                     recordSuppression(direct.routeId, direct.revision, netGen)
                     synchronized(this) {
                         if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
@@ -1125,6 +1140,8 @@ internal class ComputerConnectionManager(
         hostKeyRef: String,
         gen: Long,
         netGen: Long,
+        observedStatus: AtomicReference<Int?>? = null,
+        observedErrorBody: BoundedErrorBody? = null,
     ): RouteSessionChallengeResponse {
         val verifier = automaticSigner?.resolveVerifier(resolved.hostVerificationKey, hostKeyRef, origin, descriptor.kind)
         if (verifier == null && config.trustedOrigin?.invoke(nodeId, origin, hostKeyRef, descriptor.kind) == false) {
@@ -1137,6 +1154,8 @@ internal class ComputerConnectionManager(
         val raw = alternate.postUnauthenticated(
             origin, descriptor.kind, "v1/route-sessions/challenge", wire.encodeToString(req),
             checkActive = { checkActive(gen, descriptor.kind, netGen) },
+            observedStatus = observedStatus,
+            observedErrorBody = observedErrorBody,
         )
         val challenge = try {
             raw.read<RouteSessionChallengeResponse>()

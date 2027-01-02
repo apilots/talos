@@ -20,6 +20,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -27,11 +29,14 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal class DispatchTracker : EventListener() {
+internal class DispatchTracker(
+    private val onResponseCode: ((Int) -> Unit)? = null,
+) : EventListener() {
     @Volatile
     var dispatched: Boolean = false
         private set
@@ -47,6 +52,52 @@ internal class DispatchTracker : EventListener() {
     override fun responseHeadersStart(call: Call) {
         dispatched = true
     }
+
+    override fun responseHeadersEnd(call: Call, response: Response) {
+        if (response.code >= 200) {
+            onResponseCode?.invoke(response.code)
+        }
+    }
+}
+
+internal class BoundedErrorBody(private val maxBytes: Int = 65536) {
+    private val data = ByteArrayOutputStream()
+
+    @Synchronized
+    fun append(bytes: ByteArray, length: Int) {
+        val remaining = maxBytes - data.size()
+        if (remaining <= 0 || length <= 0) return
+        data.write(bytes, 0, minOf(length, remaining))
+    }
+
+    @Synchronized
+    fun remaining(): Int = (maxBytes - data.size()).coerceAtLeast(0)
+
+    @Synchronized
+    fun extractErrorCode(): String? {
+        if (data.size() == 0) return null
+        return runCatching {
+            decode<JsonObject>(data.toByteArray().decodeToString()).obj("error").string("code")
+        }.getOrNull()
+    }
+}
+
+private fun readErrorCode(body: ResponseBody?, sink: BoundedErrorBody? = null): String? {
+    val target = sink ?: BoundedErrorBody()
+    val source = body?.source() ?: return target.extractErrorCode()
+    val chunk = ByteArray(8192)
+    try {
+        while (true) {
+            val limit = target.remaining()
+            if (limit <= 0) break
+            val read = source.read(chunk, 0, minOf(chunk.size, limit))
+            if (read == -1) break
+            if (read > 0) target.append(chunk, read)
+        }
+    } catch (_: IOException) {
+        // Parse whatever complete error body was buffered before interruption or cancellation.
+    }
+    return target.extractErrorCode()
 }
 
 internal fun OkHttpClient.withDispatchTracker(tracker: DispatchTracker): OkHttpClient =
@@ -125,6 +176,8 @@ internal class AlternateRouteTransport(
         path: String,
         bodyJson: String,
         checkActive: () -> Unit,
+        observedStatus: AtomicReference<Int?>? = null,
+        observedErrorBody: BoundedErrorBody? = null,
     ): JsonObject = withContext(Dispatchers.IO) {
         checkActive()
         val url = origin.toHttpUrl().newBuilder().addEncodedPathSegments(path).build()
@@ -133,7 +186,7 @@ internal class AlternateRouteTransport(
             .header("Accept", "application/json")
             .post(bodyJson.toByteArray().toRequestBody("application/json".toMediaType()))
             .build()
-        executeJsonCall(clientFor(origin, kind), request, kind, checkActive)
+        executeJsonCall(clientFor(origin, kind), request, kind, checkActive, observedStatus, observedErrorBody)
     }
 
     suspend fun getSessionJson(
@@ -256,8 +309,12 @@ internal class AlternateRouteTransport(
         request: Request,
         kind: RouteKind,
         checkActive: () -> Unit,
+        observedStatus: AtomicReference<Int?>? = null,
+        observedErrorBody: BoundedErrorBody? = null,
     ): JsonObject = suspendCancellableCoroutine { cont ->
-        val tracker = DispatchTracker()
+        val tracker = DispatchTracker { code ->
+            observedStatus?.compareAndSet(null, code)
+        }
         val call = client.withDispatchTracker(tracker).newCall(request)
         activeCalls.add(call)
         try {
@@ -288,16 +345,18 @@ internal class AlternateRouteTransport(
             override fun onResponse(call: Call, response: Response) {
                 try {
                     response.use { res ->
+                        if (res.code >= 200) observedStatus?.compareAndSet(null, res.code)
                         checkActive()
                         if (res.code in 300..399) {
                             throw TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, kind)
                         }
-                        val bodyText = res.body?.string() ?: ""
-                        checkActive()
                         if (!res.isSuccessful) {
-                            val code = runCatching { decode<JsonObject>(bodyText).obj("error").string("code") }.getOrNull()
+                            val code = readErrorCode(res.body, observedErrorBody)
+                            checkActive()
                             throw mapAlternateHttpStatus(res.code, code, kind)
                         }
+                        val bodyText = res.body?.string() ?: ""
+                        checkActive()
                         val json = try {
                             decode<JsonObject>(bodyText)
                         } catch (_: TalosException) {
