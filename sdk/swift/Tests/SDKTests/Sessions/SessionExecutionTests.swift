@@ -332,6 +332,8 @@ extension SessionExecutionTests {
         #expect(snapshot.processTimings["b"] == TurnProcessTiming(startedAt: Date(timeIntervalSince1970: 5), durationMS: 2500))
         #expect(snapshot.processTimings["c"]?.outcome == .interrupted)
         let wire: WireMessage = try GatewayClient.decode(Data(message.utf8))
+        let limited = TurnProcessTiming.project([wire], metrics: nil, status: "completed", stopReason: .outputLimit)
+        #expect(!limited.endedNormally)
         let fallback = TurnProcessTiming.project([wire], metrics: nil, status: "failed")
         #expect(fallback.durationMS == 5000 && fallback.outcome == .failed)
         #expect(TurnProcessTiming.project([wire], metrics: nil, status: "cancelled").outcome == .stopped)

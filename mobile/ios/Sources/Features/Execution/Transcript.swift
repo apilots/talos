@@ -178,6 +178,7 @@ package struct Transcript<UserContent: View>: View {
                     transcriptItem(item, startsReply: starts.contains(item.id))
                 }
             }
+            .id(row.id)
         }
     }
 

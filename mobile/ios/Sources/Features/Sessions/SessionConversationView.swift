@@ -40,11 +40,16 @@ struct SessionConversationView: View {
         _store = State(initialValue: ConversationStore(scope: scope, session: session, project: project, initialMode: initialMode))
     }
 
-    init(store: ConversationStore, lastActivity: Date) {
+    init(store: ConversationStore, lastActivity: Date? = nil) {
         _store = State(initialValue: store)
         self.lastActivity = lastActivity
         _dock = State(initialValue: ActivityDock())
         _navigation = State(initialValue: ChildNavigation())
+    }
+
+    private struct SideObservation: Equatable {
+        let root: SideRoot?
+        let revision: Int
     }
 
     private struct ObservationKey: Equatable {
@@ -52,15 +57,22 @@ struct SessionConversationView: View {
         let revision: Int
         let provider: String
         let project: String?
+        let sideOpen: Bool
     }
 
     var body: some View {
         @Bindable var navigation = navigation
+        @Bindable var sides = store.sides
         let key = ObservationKey(background: !ready || phase == .background, revision: store.refreshID,
-                                 provider: store.provider, project: store.projectID)
+                                 provider: store.provider, project: store.projectID, sideOpen: sides.destination != nil)
         VStack(spacing: 0) {
             header
-            if store.creating && !store.sending && store.draft.pendingTurnID == nil {
+            if store.isSide && store.sessionID == nil && store.outgoingText == nil {
+                Text("在这里提问，侧聊内容不会自动发送到主会话。")
+                    .font(.subheadline).foregroundStyle(TalosPalette.muted)
+                    .multilineTextAlignment(.center).padding(.horizontal, 28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.creating && !store.sending && store.draft.pendingTurnID == nil {
                 welcome
             } else {
                 transcript
@@ -76,6 +88,23 @@ struct SessionConversationView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
         .activitySurface()
         .onChange(of: store.sessionID) { dock.selected = nil; navigation.child = nil }
+        .onChange(of: store.sideRoot) { _, root in sides.reset(for: root) }
+        .onChange(of: store.snapshot.map(MainStatusCursor.init), initial: true) { _, cursor in
+            if !store.isSide, let cursor { sides.observeMain(cursor) }
+        }
+        .task(id: SideObservation(root: key.background ? nil : store.sideRoot, revision: sides.revision)) {
+            if !key.background { await sides.watch(store) }
+        }
+        .sheet(item: $sides.destination, onDismiss: { sides.revision += 1 }) { destination in
+            NavigationStack {
+                SessionConversationView(store: destination.store)
+                    .padding(.top, 12)
+                    .task { await destination.submitInitialQuestion() }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(TalosPalette.base)
+        }
         .sheet(item: $navigation.child) { child in
             NavigationStack {
                 ChildSessionDestination(scope: store.scope, project: store.project, child: child, navigation: navigation)
@@ -87,7 +116,7 @@ struct SessionConversationView: View {
         .foregroundStyle(TalosPalette.ink)
         .background(TalosPalette.base.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .background { if store.child == nil { SessionBackGesture().allowsHitTesting(false) } }
+        .background { if store.child == nil && !store.isSide { SessionBackGesture().allowsHitTesting(false) } }
         .sheet(isPresented: $showingArtifacts) {
             if let id = store.sessionID, let service = store.scope.management as? any SessionArtifactsServing {
                 SessionArtifactsSheet(scope: store.scope, sessionID: id, projectID: store.projectID, service: service)
@@ -116,7 +145,7 @@ struct SessionConversationView: View {
             if !key.background { await store.observeQueue() }
         }
         .sheet(isPresented: $choosingModel) {
-            if let id = store.sessionID {
+            if !store.isSide, let id = store.sessionID {
                 SessionPreferencesView(scope: store.scope, sessionID: id, provider: store.provider,
                                        locked: store.snapshot == nil || store.snapshot?.activeTurnID != nil,
                                        reader: store.preferenceReader, initial: preferences,
@@ -129,8 +158,12 @@ struct SessionConversationView: View {
                 SessionModelSheet(store: store)
             }
         }
+        .task(id: SideObservation(root: key.background ? nil : store.root, revision: store.refreshID)) {
+            guard store.isSide, !key.background, let service = store.scope.service as? any SessionPreferencesServing else { return }
+            await store.loadSidePreferences(service)
+        }
         .task(id: key.background ? nil : store.sessionID) {
-            guard store.child == nil, !key.background, let id = store.sessionID,
+            guard store.child == nil, !store.isSide, !key.background, let id = store.sessionID,
                   let service = store.scope.service as? any SessionPreferencesServing else { return }
             let current = try? await store.preferenceReader.read(service, sessionID: id, provider: store.provider)
             if !Task.isCancelled, store.sessionID == id, let current {
@@ -141,7 +174,7 @@ struct SessionConversationView: View {
         .task(id: key) {
             guard !key.background else { store.flush(); return }
             if store.creating { await store.loadCatalog() }
-            if !Task.isCancelled { await store.observe() }
+            if !Task.isCancelled { await store.observe(keepListening: key.sideOpen) }
         }
         .onChange(of: key.background) { _, background in
             if background { submission?.cancel(); readingHistory?.cancel() }
@@ -163,17 +196,20 @@ struct SessionConversationView: View {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
                         SessionQueueTray(store: store, ready: visible, dock: dock)
-                        SubagentTray(service: store.scope.service, sessionID: id,
-                                     running: running, ready: visible,
-                                     showingHistory: $showingHistory, dock: dock, detail: $navigation.child)
-                        if let automation = store.automation {
-                            AutomationTray(store: automation, running: running, ready: visible,
-                                           readOnly: store.project?.available == false, revision: store.refreshID,
-                                           computer: store.scope.computerName, dock: dock)
+                        if !store.isSide {
+                            if store.sideRoot != nil, store.sides.available { SideChatTray(store: store, dock: dock) }
+                            SubagentTray(service: store.scope.service, sessionID: id,
+                                         running: running, ready: visible,
+                                         showingHistory: $showingHistory, dock: dock, detail: $navigation.child)
+                            if let automation = store.automation {
+                                AutomationTray(store: automation, running: running, ready: visible,
+                                               readOnly: store.project?.available == false, revision: store.refreshID,
+                                               computer: store.scope.computerName, dock: dock)
+                            }
+                            SwarmTray(service: store.scope.service, sessionID: id, ready: visible,
+                                      running: running, readOnly: store.project?.available == false, dock: dock,
+                                      showingHistory: $showingSwarm)
                         }
-                        SwarmTray(service: store.scope.service, sessionID: id, ready: visible,
-                                  running: running, readOnly: store.project?.available == false, dock: dock,
-                                  showingHistory: $showingSwarm)
                     }
                     .scrollTargetLayout()
                 }
@@ -184,13 +220,16 @@ struct SessionConversationView: View {
                 .id(id)
             }
             if store.child == nil {
-                if store.sessionID != nil {
+                if store.sessionID != nil && !store.isSide {
                     SessionWorktreePanel(store: store, ready: visible)
                 }
                 if store.project?.available == false {
                     Text("项目暂不可用，仅可查看会话。").font(.footnote).foregroundStyle(.secondary)
                 } else {
                     pendingRequest
+                    if store.isSide, let parent = store.parent, let status = parent.sides.mainStatus.status {
+                        MainSideStatusPill(status: status) { parent.sides.returnToMain() }
+                    }
                     SessionComposer(store: store, preferences: preferences, choosingModel: $choosingModel)
                 }
             }
@@ -218,6 +257,9 @@ struct SessionConversationView: View {
     }
 
     private var displayTitle: String {
+        if store.isSide {
+            return store.sessionID == nil || store.title.isEmpty ? talosLocalized("侧聊", locale: locale) : store.title
+        }
         if let child = store.child { return child.name }
         if store.creating { return talosLocalized("新会话", locale: locale) }
         guard store.title == "Untitled Session" || store.title.isEmpty else { return store.title }
@@ -230,11 +272,11 @@ struct SessionConversationView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Button { dismiss() } label: {
-                Image(systemName: store.child == nil ? "chevron.left" : "xmark").font(.title3)
+                Image(systemName: store.child == nil && !store.isSide ? "chevron.left" : "xmark").font(.title3)
                     .frame(width: 44, height: 44)
                     .background(TalosPalette.light, in: Circle())
             }
-            .accessibilityLabel(store.child == nil ? "返回" : "关闭")
+            .accessibilityLabel(store.child == nil && !store.isSide ? "返回" : "关闭")
             VStack(spacing: 2) {
                 Text(verbatim: displayTitle).font(.headline)
                 HStack(spacing: 5) {
@@ -243,7 +285,9 @@ struct SessionConversationView: View {
                     } else if ready {
                         Circle().fill(TalosPalette.green).frame(width: 6, height: 6)
                     }
-                    if store.child != nil {
+                    if store.isSide && store.sessionID != nil {
+                        Text("侧聊") + Text(verbatim: " · " + store.scope.computerName)
+                    } else if store.child != nil {
                         Text("子代理") + Text(verbatim: " · " + store.scope.computerName)
                     } else {
                         Text(verbatim: store.projectID == nil ? store.scope.computerName : store.context)
@@ -255,7 +299,7 @@ struct SessionConversationView: View {
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            if store.child == nil, let id = store.sessionID {
+            if store.child == nil && !store.isSide, let id = store.sessionID {
                 SessionActionsMenu(store: store, id: id, title: displayTitle,
                                    newChat: { newConversation = true }, deleted: { dismiss() }) {
                     commands
@@ -280,7 +324,7 @@ struct SessionConversationView: View {
     }
 
     @ViewBuilder private var commands: some View {
-        if store.child == nil {
+        if store.child == nil && !store.isSide {
             if store.creating {
                 Button("选择会话范围", systemImage: "folder") { pickingScope = true }
                     .disabled(!ready || !store.canSwitchScope)
@@ -363,6 +407,11 @@ struct SessionConversationView: View {
                         UserMessageView(message: message, store: store, preview: $previewID)
                     }
                 }
+                if store.answerForMain != nil {
+                    Button("添加到主会话草稿", systemImage: "text.append") { store.appendToMain() }
+                        .font(.footnote.weight(.medium)).frame(minHeight: 44)
+                        .accessibilityIdentifier("session.side.append")
+                }
                 if let text = store.outgoingText {
                     UserBubble(text: text, mode: store.submittedMode)
                 }
@@ -372,13 +421,16 @@ struct SessionConversationView: View {
                 }
                 Color.clear.frame(height: 1).id(TranscriptViewport.end)
             }
-            .transcriptTargets()
+            .transcriptTargets(side: store.isSide)
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
         }
         .modifier(TranscriptViewport(loaded: store.snapshot != nil || store.replyProgress != nil,
                                      outgoing: store.outgoingText,
-                                     failed: store.timelineFailure != nil))
+                                     failed: store.timelineFailure != nil, followSide: store.isSide,
+                                     sidePosition: store.isSide ? Binding(
+                                         get: { store.sideReadingPosition },
+                                         set: { store.sideReadingPosition = $0 }) : nil))
         .accessibilityIdentifier("session.transcript")
     }
 

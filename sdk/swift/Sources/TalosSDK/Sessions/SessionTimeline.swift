@@ -4,6 +4,10 @@ import Foundation
 
 extension GatewayClient {
     public func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error> {
+        updates(sessionID: sessionID, after: after, keepListening: false)
+    }
+
+    public func updates(sessionID: String, after: String?, keepListening: Bool) -> AsyncThrowingStream<SessionSnapshot, Error> {
         // Snapshots replace each other. Never discard individual wire deltas.
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { output in
             let task = Task {
@@ -20,14 +24,14 @@ extension GatewayClient {
                     }
                     try Task.checkCancellation()
                     do {
-                        try await stream(path, after: state.cursor, state: &state, output: output)
+                        try await stream(path, after: state.cursor, state: &state, keepListening: keepListening, output: output)
                     } catch ServiceError.server(code: "eventCursorExpired") where state.cursor != nil {
                         // Rebuild once, without reusing the rejected cursor.
                         try Task.checkCancellation()
                         state = try await projection(sessionID: sessionID)
                         output.yield(try state.snapshot)
-                        guard state.activeID != nil else { output.finish(); return }
-                        try await stream(path, after: nil, state: &state, output: output)
+                        guard keepListening || state.activeID != nil else { output.finish(); return }
+                        try await stream(path, after: nil, state: &state, keepListening: keepListening, output: output)
                     }
                     // EOF does not establish completion. The observer retries while active.
                     try Task.checkCancellation()
@@ -41,10 +45,11 @@ extension GatewayClient {
         }
     }
 
-    private func stream(_ path: String, after cursor: String?, state: inout SessionProjection,
+    private func stream(_ path: String, after cursor: String?, state: inout SessionProjection, keepListening: Bool,
                         output: AsyncThrowingStream<SessionSnapshot, Error>.Continuation) async throws {
         let sessionID = state.sessionID
-        let query = cursor.map { [URLQueryItem(name: "after_event_id", value: $0)] } ?? []
+        var query = cursor.map { [URLQueryItem(name: "after_event_id", value: $0)] } ?? []
+        if keepListening { query.append(URLQueryItem(name: "close_when_idle", value: "false")) }
         for try await event in http.events(path, query: query) {
             try Task.checkCancellation()
             if event.event == "subscription/terminated" { break }

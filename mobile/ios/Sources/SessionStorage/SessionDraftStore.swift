@@ -39,6 +39,11 @@ public final class SessionDraftStore {
     private let account: URL
     private let computer: URL
     private let projectID: String?
+    private struct SideRoot {
+        let id: String
+        let generation: UInt64?
+    }
+    private let sideRoot: SideRoot?
     private var directory: URL {
         guard let projectID else { return computer }
         return computer.appending(path: "projects", directoryHint: .isDirectory)
@@ -61,10 +66,12 @@ public final class SessionDraftStore {
         self.account = account
         self.epoch = epoch
         self.projectID = projectID
+        self.sideRoot = nil
         self.computer = account.appending(path: Self.key(computerID), directoryHint: .isDirectory)
     }
 
-    private init(source: SessionDraftStore, projectID: String?) {
+    private init(source: SessionDraftStore, projectID: String?, sideRoot: SideRoot? = nil) {
+        self.sideRoot = sideRoot
         // Keep the original epoch even if logout raced with navigation.
         account = source.account
         computer = source.computer
@@ -74,6 +81,11 @@ public final class SessionDraftStore {
 
     package func scoped(projectID: String?) -> SessionDraftStore {
         self.projectID == projectID ? self : SessionDraftStore(source: self, projectID: projectID)
+    }
+
+    package func sideDrafts(rootID: String, generation: UInt64?) -> SessionDraftStore {
+        SessionDraftStore(source: self, projectID: projectID,
+                          sideRoot: SideRoot(id: rootID, generation: generation))
     }
 
     package var isCurrent: Bool { Self.epochs[account] == epoch }
@@ -102,13 +114,14 @@ public final class SessionDraftStore {
         guard isCurrent else { throw CancellationError() }
         do {
             let draft = try JSONDecoder().decode(SessionDraft.self, from: Data(contentsOf: file(sessionID)))
-            guard draft.version == 1, sessionID == nil || draft.permissionMode == nil,
+            guard draft.version == 1, sideRoot != nil || sessionID == nil || draft.permissionMode == nil,
+                  sideRoot == nil || (draft.mode == nil && draft.gitPlacement == nil),
                   draft.gitPlacement == nil || (projectID != nil && sessionID == nil),
                   draft.attachments.allSatisfy(owns) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             if let request = draft.pending {
-                let validOwner = sessionID.map { $0 == request.sessionID && request.providerKind == nil }
+                let validOwner = (sessionID ?? sideRoot?.id).map { $0 == request.sessionID && request.providerKind == nil }
                     ?? (request.providerKind == draft.provider)
                 guard validOwner, request.projectID == projectID, !request.requestID.isEmpty, !request.sessionID.isEmpty,
                       draft.mode == nil || request.activation?.mode == draft.mode,
@@ -137,7 +150,7 @@ public final class SessionDraftStore {
             }
             return
         }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: file(sessionID).deletingLastPathComponent(), withIntermediateDirectories: true)
         var privateDirectory = account
         var attributes = URLResourceValues()
         attributes.isExcludedFromBackup = true
@@ -157,8 +170,25 @@ public final class SessionDraftStore {
         return true
     }
 
+    package func removeSession(_ id: String) throws {
+        guard sideRoot == nil else { throw ServiceError.invalidRequest }
+        try save(SessionDraft(), for: id)
+        do {
+            try FileManager.default.removeItem(at: sideDirectory(id))
+        } catch CocoaError.fileNoSuchFile {
+            return
+        }
+    }
+
+    private func sideDirectory(_ id: String) -> URL {
+        directory.appending(path: "sides/" + Self.key(id), directoryHint: .isDirectory)
+    }
+
     private func file(_ sessionID: String?) -> URL {
-        directory.appending(path: (sessionID.map(Self.key) ?? "new") + ".json")
+        let folder = sideRoot.map {
+            sideDirectory($0.id).appending(path: $0.generation.map(String.init) ?? "initial", directoryHint: .isDirectory)
+        } ?? directory
+        return folder.appending(path: (sessionID.map(Self.key) ?? "new") + ".json")
     }
 
     private static func key(_ value: String) -> String {
