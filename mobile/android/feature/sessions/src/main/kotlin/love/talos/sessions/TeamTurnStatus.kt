@@ -16,6 +16,7 @@ internal val TurnFailureReason.teamExplanation get() = when (this) {
     TurnFailureReason.DECISION_TOO_LONG -> R.string.team_turn_no_reply
     TurnFailureReason.STALE_DECISION -> R.string.team_turn_stale_decision
     TurnFailureReason.ATTACHMENT -> R.string.team_turn_attachment
+    TurnFailureReason.CODEX_THREAD_ACTIVE_WRITER -> R.string.team_turn_codex_thread_active_writer
     TurnFailureReason.ACP_OPERATION -> R.string.team_turn_acp_operation
     TurnFailureReason.AUTHENTICATION -> R.string.team_turn_authentication
     TurnFailureReason.UNAVAILABLE -> R.string.team_turn_unavailable

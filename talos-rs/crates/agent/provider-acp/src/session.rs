@@ -376,7 +376,10 @@ impl AcpSession {
                 self.work(),
                 instructions,
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                crate::output::resume_error(self.context.provider_kind, &binding.session_id, error)
+            })?;
         self.validate_resumed_mode(binding, &native).await?;
         Ok(LiveSession::new(
             connection,

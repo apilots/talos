@@ -28,6 +28,7 @@ struct TurnError: Decodable {
     }
 
     var reason: TurnFailureReason {
+        if code == "conflict", localization?.type == "codexThreadActiveWriter" { return .codexThreadActiveWriter }
         if message == "ACP Agent operation failed" { return .acpOperation }
         if message == "ACP Agent authentication required" { return .authentication }
         if message == "ACP Agent operation was cancelled" { return .cancelled }

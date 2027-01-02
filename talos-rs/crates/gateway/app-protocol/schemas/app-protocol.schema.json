@@ -9715,6 +9715,20 @@
           "properties": {
             "type": {
               "enum": [
+                "codexThreadActiveWriter"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
                 "computerDeletionActive"
               ],
               "type": "string"

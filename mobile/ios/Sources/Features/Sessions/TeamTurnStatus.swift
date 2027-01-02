@@ -15,6 +15,7 @@ enum TeamTurnStatus: Equatable {
             "这次没能回复，请稍后再试。"
         case .failed(.staleDecision): "对话已更新，请刷新后再试。"
         case .failed(.attachment): "附件不可用。请检查文件后重新发送。"
+        case .failed(.codexThreadActiveWriter): "此对话正在另一个 Codex 客户端中使用。请先在那里关闭该对话，再手动重试。"
         case .failed(.acpOperation): "本次未收到回复。电脑上的助手未能完成请求，请稍后重试。"
         case .failed(.authentication): "模型服务需要登录。请先在电脑上登录，再重新发送。"
         case .failed(.unavailable): "服务暂时不可用。请检查电脑上的模型服务，稍后重试。"

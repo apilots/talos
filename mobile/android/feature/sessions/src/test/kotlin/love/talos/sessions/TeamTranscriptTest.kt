@@ -132,6 +132,7 @@ class TeamTranscriptTest {
         assertTrue(page.copy(completedTurnIds = emptySet(), activeTurnId = "t").teamLinks("me").isEmpty())
         val handoff = receipt.copy(kind = "handoff", agentIds = listOf("peer"))
         assertNull(page.copy(messages = emptyList(), teamReceipts = listOf(handoff)).teamLinks("me").single().failure)
+        assertEquals(R.string.team_turn_codex_thread_active_writer, TurnFailureReason.CODEX_THREAD_ACTIVE_WRITER.teamExplanation)
         assertEquals(R.string.team_turn_acp_operation, TurnFailureReason.ACP_OPERATION.teamExplanation)
         listOf(TurnFailureReason.INVALID_DECISION, TurnFailureReason.MISSING_DECISION,
             TurnFailureReason.DECISION_TOO_LONG).forEach { reason ->

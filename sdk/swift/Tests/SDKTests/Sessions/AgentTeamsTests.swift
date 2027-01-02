@@ -320,6 +320,11 @@ struct AgentTeamsTests {
         }
         let missing = #"{"code":"invalidRequest","message":"The Agent ended without a decision."}"#
         let invalid = #"{"code":"invalidRequest","message":"The Agent could not complete this request due to an invalid decision."}"#
+        let writer = #"{"code":"conflict","message":"ignored","localization":{"type":"codexThreadActiveWriter"}}"#
+        #expect(try snapshot(writer, direct: true).turnFailures["t"] == .codexThreadActiveWriter)
+        #expect(try snapshot(writer).turnFailures["t"] == .codexThreadActiveWriter)
+        let mismatchedCode = writer.replacingOccurrences(of: "conflict", with: "invalidRequest")
+        #expect(try snapshot(mismatchedCode).turnFailures["t"] == .invalidRequest)
         let acp = #""ACP Agent operation failed""#
         #expect(try snapshot(acp, additionalNotice: missing).turnFailures["t"] == .acpOperation)
         #expect(try snapshot(acp, direct: true).turnFailures["t"] == .acpOperation)
