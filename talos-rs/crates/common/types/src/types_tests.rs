@@ -744,3 +744,38 @@ fn worktree_schema_matches_wire_field_names() {
         }
     }
 }
+
+#[test]
+fn standalone_opt_in_never_allows_a_relay_without_route_capabilities() {
+    use crate::computer_routes::*;
+    let mut policy = ClientNegotiationPolicy::v1_remote(true, true);
+    policy.allow_standalone = true;
+    assert_eq!(
+        negotiate_computer_routes(true, None, &policy),
+        Err(RouteContractError::MissingRouteCapabilities)
+    );
+    assert_eq!(
+        negotiate_computer_routes(false, None, &policy),
+        Ok(NegotiatedRouteMode::Standalone)
+    );
+}
+
+#[test]
+fn direct_addresses_require_private_unicast() {
+    use crate::computer_routes::is_approved_private_unicast;
+    for (ip, allowed) in [
+        ("192.168.1.1", true),
+        ("fd00::1", true),
+        ("::ffff:10.0.0.1", false),
+        ("127.0.0.1", false),
+        ("fe80::1", false),
+        ("169.254.0.1", false),
+        ("8.8.8.8", false),
+    ] {
+        assert_eq!(
+            is_approved_private_unicast(ip.parse().unwrap()),
+            allowed,
+            "{ip}"
+        );
+    }
+}

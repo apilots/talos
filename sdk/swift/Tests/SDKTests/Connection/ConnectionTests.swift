@@ -241,6 +241,11 @@ struct ConnectionTests {
     }
 
     @Test func routeNegotiationRejectsLegacyRelayAndPreservesNativeCloudflareAndStandalone() async throws {
+        for json in [#"{"versions":[1],"extra":true}"#, #"{"versions":[1],"lanDirectVersions":null}"#] {
+            #expect(throws: (any Error).self) {
+                try JSONDecoder().decode(ComputerRouteCapabilities.self, from: Data(json.utf8))
+            }
+        }
         let standalonePolicy = ClientNegotiationPolicy(
             supportedVersions: [ComputerRoutesConstants.protocolV1], allowStandalone: true
         )

@@ -193,10 +193,15 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
     ]);
   });
 
-  it("rejects an incomplete relay advertisement before sending product requests", async () => {
+  it.each([
+    [undefined, "upgradeRequired"],
+    [{ versions: [1], extra: true }, "malformedDiscovery"],
+    [{ versions: [1], lanDirectVersions: null }, "malformedDiscovery"],
+  ] as const)("rejects invalid relay capabilities %j before product requests", async (computerRoutes, kind) => {
     const request = vi.fn<HttpAdapter["request"]>();
-    const client = createClient(request as HttpAdapter["request"], { relay: true, sessionArtifacts: false, swarm: false });
-    await expect(client.projects.list({})).rejects.toMatchObject({ kind: "upgradeRequired" });
+    const capabilities = { relay: true, sessionArtifacts: false, swarm: false, computerRoutes };
+    const client = createClient(request, capabilities as unknown as AppProtocol.ServerCapabilities);
+    await expect(client.projects.list({})).rejects.toMatchObject({ kind });
     expect(request).not.toHaveBeenCalled();
   });
 
