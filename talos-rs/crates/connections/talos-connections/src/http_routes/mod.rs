@@ -51,6 +51,7 @@ pub(crate) struct PublishedHostState {
     pub(crate) direct_endpoint: Option<DirectEndpointPublication>,
     pub(crate) tunnel_disconnected_rev: Option<u64>,
     pub(crate) lease_cancel: CancellationToken,
+    pub(crate) incarnation_cancel: CancellationToken,
 }
 
 /// Control-plane route authority, host route-state registry, pilot device enrollment,
@@ -179,10 +180,14 @@ impl RouteControl {
 
     /// Fence a Computer's published route state and active incarnations on lease/status change.
     pub(crate) fn invalidate_computer(&self, computer_id: &str) {
-        self.host_states
+        if let Some(prev) = self
+            .host_states
             .write()
             .expect("host states lock")
-            .remove(computer_id);
+            .remove(computer_id)
+        {
+            prev.incarnation_cancel.cancel();
+        }
         self.authority
             .invalidate_computer_incarnation(computer_id, None);
     }
@@ -337,7 +342,9 @@ impl RouteControl {
             .read()
             .expect("host states lock")
             .get(computer_id)
-            .filter(|state| !state.lease_cancel.is_cancelled())
+            .filter(|state| {
+                !state.lease_cancel.is_cancelled() && !state.incarnation_cancel.is_cancelled()
+            })
             .cloned()
     }
 

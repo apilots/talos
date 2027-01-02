@@ -12,8 +12,10 @@ use futures_util::StreamExt;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_relay_server::RelayAuthority;
 use talos_types::{computer_request_binding, native_request_transcript};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::control::CurrentProofRef;
@@ -92,6 +94,10 @@ pub(crate) struct Admission {
     generation: u64,
     epoch: String,
     deployment: u64,
+    computer: String,
+    incarnation: String,
+    lease_cancel: CancellationToken,
+    incarnation_cancel: CancellationToken,
     proof: CurrentProofRef,
 }
 
@@ -134,7 +140,13 @@ pub(super) fn access_scope(
 impl Admission {
     pub(crate) fn valid(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
-        self.deployment == self.control.deployment_revision()
+        !self.lease_cancel.is_cancelled()
+            && !self.incarnation_cancel.is_cancelled()
+            && self
+                .control
+                .host_state_snapshot(&self.computer)
+                .is_some_and(|host| host.host_incarnation == self.incarnation)
+            && self.deployment == self.control.deployment_revision()
             && self.epoch == self.control.authority_epoch()
             && self.proof.verify_current(now, &self.account).is_ok()
             && !self.control.is_proof_revoked(self.proof.fingerprint())
@@ -156,9 +168,11 @@ impl Admission {
         };
         while self.valid() {
             tokio::select! {
-                changed=changes.changed() => if changed.is_err() {return;},
+                () = self.lease_cancel.cancelled() => return,
+                () = self.incarnation_cancel.cancelled() => return,
+                changed = changes.changed() => if changed.is_err() { return; },
                 // The account token can expire without a control-plane event.
-                ()=tokio::time::sleep(Duration::from_secs(1)) => {}
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
             }
         }
     }
@@ -206,19 +220,12 @@ impl RouteControl {
             .authority()
             .verify_device_approved(control.issuer(), &identity.user_id, &key)
             .map_err(|_| denied())?;
-        let (proof, _) = control.verify_live_proof(server, headers, &identity)?;
+        let (proof_ref, _) = control.verify_live_proof(server, headers, &identity)?;
         control
-            .verify_device_binding(server, &identity.user_id, &key, &proof)
+            .verify_device_binding(server, &identity.user_id, &key, &proof_ref)
             .await?;
-        let admission = Admission {
-            epoch: control.authority_epoch(),
-            deployment: control.deployment_revision(),
-            control,
-            account: identity.user_id.clone(),
-            key,
-            generation,
-            proof,
-        };
+        let epoch = control.authority_epoch();
+        let deployment = control.deployment_revision();
         let actor = actor_from_identity(identity);
         // ConnectionsRelayAuthority checks the target against the attached lease before dispatch.
         let proof = single_header_value(headers, PROOF)?
@@ -254,7 +261,45 @@ impl RouteControl {
             single_header_value(request.headers(), "range")?.unwrap_or_default(),
         );
         self.device_proofs
-            .verify(computer, &admission.key, &proof, &binding)?;
+            .verify(computer, &key, &proof, &binding)?;
+        let now = chrono::Utc::now().timestamp();
+        let principal_valid = deployment == control.deployment_revision()
+            && epoch == control.authority_epoch()
+            && proof_ref.verify_current(now, &actor.user_id).is_ok()
+            && !control.is_proof_revoked(proof_ref.fingerprint())
+            && control
+                .authority()
+                .verify_device_approved(control.issuer(), &actor.user_id, &key)
+                .is_ok_and(|current| current == generation);
+        if !principal_valid {
+            return Err(denied());
+        }
+        let Some(host) = self
+            .host_state_snapshot(computer)
+            .filter(|host| !host.host_incarnation.trim().is_empty())
+        else {
+            server
+                .directory()
+                .authorize_target(&actor, computer)
+                .await?;
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Host route-state has not been published for this Computer.",
+            ));
+        };
+        let admission = Admission {
+            control,
+            account: actor.user_id.clone(),
+            key,
+            generation,
+            epoch,
+            deployment,
+            computer: computer.to_owned(),
+            incarnation: host.host_incarnation,
+            lease_cancel: host.lease_cancel,
+            incarnation_cancel: host.incarnation_cancel,
+            proof: proof_ref,
+        };
         if !admission.valid() {
             return Err(denied());
         }
@@ -274,12 +319,11 @@ impl RouteControl {
                 _permit: permit,
             }))
         };
-        let host = self.host_state_snapshot(computer);
         let target = ResourceAuthority {
             epoch: &admission.epoch,
             deployment: admission.deployment,
-            computer,
-            incarnation: host.as_ref().map_or("", |h| h.host_incarnation.as_str()),
+            computer: &admission.computer,
+            incarnation: &admission.incarnation,
         };
         let scope = access_scope(
             self.issuer(),
@@ -413,6 +457,9 @@ impl Admission {
         ticket: &str,
         proof: &str,
     ) -> TalosResult<()> {
+        if computer != self.computer {
+            return Err(denied());
+        }
         let binding = computer_request_binding("GET", uri, ticket.as_bytes(), "", "");
         self.control
             .device_proofs

@@ -29,6 +29,7 @@ use crate::provisioning::{
     PublishReadinessOutcome, TunnelReadiness,
 };
 use crate::store::RouteBindingState;
+use tokio_util::sync::CancellationToken;
 
 fn require_published_incarnation(
     control: &RouteControl,
@@ -116,12 +117,25 @@ pub(super) async fn route_state_handler(
             .await?;
 
         let mut states = control.host_states.write().expect("host states lock");
-        let prev = states
-            .get(&auth.node_id)
+        let existing = states.get(&auth.node_id).cloned();
+        let prev = existing
+            .as_ref()
             .filter(|state| !state.lease_cancel.is_cancelled())
             .cloned();
         let mut fenced_inc = None;
         let mut retired = None;
+
+        let incarnation_cancel = match &prev {
+            Some(prev) if prev.host_incarnation == req.host_incarnation => {
+                prev.incarnation_cancel.clone()
+            }
+            _ => {
+                if let Some(old) = &existing {
+                    old.incarnation_cancel.cancel();
+                }
+                CancellationToken::new()
+            }
+        };
 
         if let Some(prev) = prev {
             if prev.host_incarnation != req.host_incarnation {
@@ -177,6 +191,7 @@ pub(super) async fn route_state_handler(
                 direct_endpoint: req.direct_endpoint.clone(),
                 tunnel_disconnected_rev: prev_tunnel_disconnected,
                 lease_cancel,
+                incarnation_cancel,
             },
         );
         (owner_user_id, lease_expires_at, fenced_inc, retired)

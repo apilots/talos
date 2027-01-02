@@ -96,7 +96,11 @@ pub(super) async fn route_readiness_handler(
 
         let public_readiness = match control.public_forwarder() {
             PublicForwarderKind::Native => {
-                if live_lease.is_some() && server.directory().presence().is_connected(&computer_id)
+                if live_lease.is_some()
+                    && server.directory().presence().is_connected(&computer_id)
+                    && host_state
+                        .as_ref()
+                        .is_some_and(|s| !s.host_incarnation.trim().is_empty())
                 {
                     RouteReadiness::Ready
                 } else {
@@ -216,13 +220,14 @@ pub(super) async fn resolve_route_handler(
 
     let public_forwarder = match control.public_forwarder() {
         PublicForwarderKind::Native => {
-            if let Some(lease_exp) =
-                live_lease_expires.filter(|_| server.directory().presence().is_connected(&node_id))
+            if let Some((lease_exp, state)) = live_lease_expires
+                .filter(|_| server.directory().presence().is_connected(&node_id))
+                .zip(
+                    host_state
+                        .as_ref()
+                        .filter(|s| !s.host_incarnation.trim().is_empty()),
+                )
             {
-                let inc = host_state
-                    .as_ref()
-                    .map(|s| s.host_incarnation.clone())
-                    .unwrap_or_else(|| format!("native-lease:{node_id}"));
                 let descriptor_exp = max_resolve_expiry.min(lease_exp);
                 if descriptor_exp > now {
                     PublicRouteState {
@@ -232,7 +237,7 @@ pub(super) async fn resolve_route_handler(
                             route_id: format!("native:{node_id}"),
                             kind: RouteKind::Native,
                             revision: 1,
-                            host_incarnation: inc,
+                            host_incarnation: state.host_incarnation.clone(),
                             capabilities: req.operations.clone(),
                             expires_at: descriptor_exp,
                             origin: None,
