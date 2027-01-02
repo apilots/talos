@@ -5,11 +5,11 @@
     "minor": 6
   },
   "fixtureVersion": "1",
-  "digest": "sha256:918f8075a13a1ac27888f9fcaf24376e175d24a8c4a5059b61ea77822ef7852c",
+  "digest": "sha256:9309ed36fb5bea6b4300f07f5ca9dbf01cfa2d12b0267ff399287857367484d7",
   "counts": {
-    "totalOperations": 150,
-    "rpcOperations": 141,
-    "generatedHttpRoutes": 106,
+    "totalOperations": 151,
+    "rpcOperations": 142,
+    "generatedHttpRoutes": 107,
     "manualHttpRoutes": 25,
     "explicitNonRpcOperations": 9
   },
@@ -324,6 +324,38 @@
         "path": "/v1/agents/{agentRef.agentId}",
         "mode": "json",
         "scope": "none",
+        "source": "generated",
+        "supportsRange": false
+      }
+    },
+    {
+      "id": "agentProvider/accountStatus",
+      "kind": "rpc",
+      "transports": [
+        "in_process",
+        "json_rpc_stdio",
+        "http_rest"
+      ],
+      "profiles": {
+        "remote_client": "required",
+        "local_ipc": "required",
+        "embedded": "required"
+      },
+      "rpc": {
+        "variant": "AgentProviderAccountStatus",
+        "rustMethod": "agent_provider_account_status",
+        "requestType": "AgentProviderAccountStatusRequest",
+        "responseType": "AgentProviderAccountStatusResponse",
+        "paramDefault": "obj",
+        "transferLane": "normal",
+        "targetBinding": "req_node_id",
+        "transportOnly": false
+      },
+      "http": {
+        "verb": "GET",
+        "path": "/v1/agent-providers/account-status",
+        "mode": "query",
+        "scope": "computer",
         "source": "generated",
         "supportsRange": false
       }

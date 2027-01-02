@@ -35,6 +35,7 @@ macro_rules! for_each_environment_method {
             (complete_mcp_authentication, ($crate::McpAuthenticationCallbackParams), talos_types::McpAuthenticationResponse, (|_: &$crate::McpAuthenticationCallbackParams| false))
             // Environment
             (workspace_info, (), talos_types::WorkspaceInfoResponse, (|_: &()| false))
+            (agent_provider_account_status, ($crate::ModelListParams), talos_types::AgentProviderAccountStatusResponse, (|_: &$crate::ModelListParams| false))
             (list_models, ($crate::ModelListParams), talos_types::ModelListResponse, (|_: &$crate::ModelListParams| false))
             (read_directory, (talos_types::FsDirectoryReadRequest), talos_types::FsDirectorySnapshot, (|_: &talos_types::FsDirectoryReadRequest| false))
             (create_directory, (talos_types::FsDirectoryCreateRequest), talos_types::FsDirectoryCreateResponse, (|_: &talos_types::FsDirectoryCreateRequest| false))

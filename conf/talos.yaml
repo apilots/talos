@@ -183,6 +183,10 @@ agent:
   acp:
     idle_timeout_secs: 1800
     max_idle_processes: 3
+    model_catalog_ttl_secs: 86400
+    account_status_ttl_secs: 300
+    prewarm_debounce_ms: 300
+    prewarm_ttl_secs: 30
   message_queue:
     max_messages_per_session: 10
     default_send_policy: queue

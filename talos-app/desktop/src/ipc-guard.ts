@@ -247,6 +247,8 @@ const messageQueueMessageParams = (params: unknown) =>
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
   "agentProvider/list": (params) => hasString(params, "nodeId"),
+  "agentProvider/accountStatus": (params) => isRecord(params) && onlyKeys(params, "nodeId", "providerKind", "refresh") &&
+    nonBlank(params.nodeId) && nonBlank(params.providerKind) && (params.refresh === undefined || typeof params.refresh === "boolean"),
   "agentTeam/list": (params) => isRecord(params) && onlyKeys(params, "nodeId") && (params.nodeId == null || nonBlank(params.nodeId)),
   "agentTeam/create": (params) => isRecord(params) && onlyKeys(params, "nodeId", "teamId", "name") &&
     (params.nodeId == null || nonBlank(params.nodeId)) && (params.teamId == null || nonBlank(params.teamId)) && nonBlank(params.name),

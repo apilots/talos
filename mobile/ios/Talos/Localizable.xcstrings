@@ -4013,6 +4013,23 @@
         }
       }
     },
+    "刷新模型列表": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh models"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新模型列表"
+          }
+        }
+      }
+    },
     "刷新电脑列表": {
       "extractionState": "manual",
       "localizations": {

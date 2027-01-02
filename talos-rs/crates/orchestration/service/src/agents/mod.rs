@@ -1,5 +1,6 @@
 //! User-defined Agents: registration, catalog, availability, and ACP bindings.
 pub(crate) mod catalog;
+mod catalog_prefetch;
 mod conversation;
 pub(crate) mod definitions;
 mod facade;

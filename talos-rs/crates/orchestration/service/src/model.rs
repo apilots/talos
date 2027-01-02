@@ -21,6 +21,7 @@ impl TalosService {
                     provider_kind: request.provider_kind,
                     agent_id: request.agent_id,
                     refresh: request.refresh,
+                    prewarm: request.prewarm,
                 },
             )
             .await

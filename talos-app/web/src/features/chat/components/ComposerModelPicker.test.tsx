@@ -42,9 +42,13 @@ afterEach(async () => {
 describe("ComposerModelPicker", () => {
   it("browses Providers without committing and selects the complete model identity", () => {
     const onModelChange = vi.fn();
-    renderComposer({ models, selectedModel: "llm-gateway:model", reasoningLevel: "high", onModelChange });
+    const run = vi.fn();
+    renderComposer({ models, selectedModel: "llm-gateway:model", reasoningLevel: "high", onModelChange,
+      modelRefresh: { run, pending: false, error: null } });
     fireEvent.click(screen.getByRole("button", { name: "Qwen3 32B · High" }));
     fireEvent.click(screen.getByRole("button", { name: "Select model: Qwen3 32B, Provider: LLM Gateway" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+    expect(run).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Change Provider: LLM Gateway" }));
     fireEvent.click(screen.getByRole("button", { name: "Local Inference" }));
     expect(onModelChange).not.toHaveBeenCalled();

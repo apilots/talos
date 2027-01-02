@@ -2,19 +2,34 @@ import TalosModels
 import TalosWire
 
 extension GatewayClient: AgentPrimaryServing, SessionCatalogServing {
-    public func sessionCatalog(provider: String) async throws -> SessionCatalog {
+    public func sessionCatalog(provider: String, refresh: Bool) async throws -> SessionCatalog {
+        try await sessionCatalog(provider: provider, refresh: refresh, prewarm: nil)
+    }
+
+    public func sessionCatalog(provider: String, refresh: Bool, prewarm: String?) async throws -> SessionCatalog {
         guard !nodeID.isEmpty, let kind = Wire.AgentProviderKind(rawValue: provider) else {
             throw ServiceError.invalidRequest
         }
+        let hint: GatewayField<Wire.ModelPrewarmIntent> = prewarm
+            .flatMap(Wire.ModelPrewarmIntent.init(rawValue:))
+            .map(GatewayField.value) ?? .absent
         do {
             let client = HTTPGateway(http: catalogHTTP(provider), access: .computer)
             let catalog = try await GatewayAPI(transport: client).modelList(.init(
-                nodeId: .value(nodeID), providerKind: .value(kind)
+                nodeId: .value(nodeID), prewarm: hint, providerKind: .value(kind), refresh: refresh ? true : nil
             ))
             return try projectCatalog(catalog)
         } catch let error as GatewayAPIError {
             throw error.serviceError
         }
+    }
+
+    public func leaveDraftPrewarm() async {
+        guard !nodeID.isEmpty else { return }
+        let client = HTTPGateway(http: http, access: .computer)
+        _ = try? await GatewayAPI(transport: client).modelList(.init(
+            nodeId: .value(nodeID), prewarm: .value(.leave)
+        ))
     }
 
     func catalogHTTP(_ provider: String) -> HTTPClient {
@@ -23,17 +38,17 @@ extension GatewayClient: AgentPrimaryServing, SessionCatalogServing {
         return client
     }
 
-    public func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
-        try await preferences(sessionID: sessionID, provider: provider, agentID: nil)
+    public func sessionPreferences(sessionID: String, provider: String, refresh: Bool) async throws -> SessionPreferences {
+        try await preferences(sessionID: sessionID, provider: provider, agentID: nil, refresh: refresh)
     }
 
-    public func agentPreferences(sessionID: String, provider: String, agentID: String) async throws -> SessionPreferences {
+    public func agentPreferences(sessionID: String, provider: String, agentID: String, refresh: Bool) async throws -> SessionPreferences {
         guard !agentID.isEmpty else { throw ServiceError.invalidRequest }
-        return try await preferences(sessionID: sessionID, provider: provider, agentID: agentID, allowReservation: true)
+        return try await preferences(sessionID: sessionID, provider: provider, agentID: agentID, allowReservation: true, refresh: refresh)
     }
 
     private func preferences(sessionID: String, provider: String, agentID: String?,
-                             allowReservation: Bool = false) async throws -> SessionPreferences {
+                             allowReservation: Bool = false, refresh: Bool = false) async throws -> SessionPreferences {
         guard !sessionID.isEmpty, !nodeID.isEmpty, !userID.isEmpty else { throw ServiceError.invalidRequest }
         let row: Wire.SessionInfo
         do {
@@ -42,26 +57,26 @@ extension GatewayClient: AgentPrimaryServing, SessionCatalogServing {
             guard allowReservation, let agentID,
                   error == .server(code: "sessionNotFound") || error == .server(code: "resourceNotFound")
             else { throw error }
-            return try await reservedPreferences(sessionID: sessionID, provider: provider, agentID: agentID)
+            return try await reservedPreferences(sessionID: sessionID, provider: provider, agentID: agentID, refresh: refresh)
         }
         try checkSession(row, sessionID: sessionID, provider: provider, agentID: agentID)
         let catalog: SessionCatalog
         if let agentID {
-            catalog = try await agentCatalog(agentID: agentID)
+            catalog = try projectCatalog(await agentModelList(agentID: agentID, refresh: refresh))
         } else {
-            catalog = try await sessionCatalog(provider: provider)
+            catalog = try await sessionCatalog(provider: provider, refresh: refresh)
         }
         return projectPreferences(row, models: catalog.choices, modes: catalog.permissionModes,
                                   defaultMode: catalog.defaultMode, fallbackKinds: catalog.fallbackKinds(for: row.modelSelection.modelRef.id))
     }
 
     /// First contact inherits the member's model, then the Agent catalog default. No overrides are sent.
-    private func reservedPreferences(sessionID: String, provider: String, agentID: String) async throws -> SessionPreferences {
+    private func reservedPreferences(sessionID: String, provider: String, agentID: String, refresh: Bool) async throws -> SessionPreferences {
         let info = try await agentInfo(agentID)
         let member = try projectInfo(info, id: agentID)
         guard member.enabled, member.available, member.providerKind == provider,
               member.conversationSessionID == sessionID else { throw ServiceError.forbidden }
-        let list = try await agentModelList(agentID: agentID)
+        let list = try await agentModelList(agentID: agentID, refresh: refresh)
         let catalog = try projectCatalog(list)
         let selection = info.summary.metadata.value?.modelSelection.value ?? list.defaultModelSelection
         let ref = selection.modelRef

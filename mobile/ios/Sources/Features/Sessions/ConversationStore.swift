@@ -55,7 +55,7 @@ final class ConversationStore {
     private(set) var models: [SessionModel] = []
     private(set) var permissionModes: [SessionPermissionMode] = []
     private(set) var defaultPermissionMode: SessionPermissionMode?
-    private var catalogReady = false
+    private(set) var catalogReady = false
     private var confirmedMode: SessionPermissionMode?
     private(set) var defaultAttachmentKinds: [String] = []
     private(set) var existingAttachmentKinds: [String] = []
@@ -321,6 +321,7 @@ final class ConversationStore {
 
     var context: String { [project?.name, scope.computerName].compactMap { $0 }.joined(separator: " · ") }
     var creating: Bool { sessionID == nil }
+    private var draftSubmitted = false
     var provider: String { boundProvider ?? draft.provider }
     var providerName: String {
         providers.first { $0.id == provider }?.name ??
@@ -490,6 +491,7 @@ final class ConversationStore {
     func selectProvider(_ id: String) {
         guard creating, !sending, provider != id, providers.contains(where: { $0.id == id }) else { return }
         catalogRevision += 1
+        catalogFailure = nil
         models = []
         catalogLoading = true
         catalogReady = false
@@ -558,7 +560,7 @@ final class ConversationStore {
         }
     }
 
-    func loadCatalog() async {
+    func loadCatalog(refresh: Bool = false) async {
         guard creating, scope.drafts.isCurrent else { return }
         catalogRevision += 1
         let revision = catalogRevision
@@ -566,14 +568,15 @@ final class ConversationStore {
         catalogReady = false
         catalogLoading = true
         catalogFailure = nil
-        models = []
+        if !refresh { models = [] }
         defer { if revision == catalogRevision { catalogLoading = false } }
         do {
             // On a known provider, overlap the two remote reads. Always revalidate
             // availability and permissions before accepting a selection or sending.
             let catalogService = scope.service as? any SessionCatalogServing
+            let prewarmHint = project == nil && primaryAgentID == nil ? "draft" : nil
             let known = providers.contains { $0.id == selected }
-            async let prefetched = known ? catalogService?.sessionCatalog(provider: selected) : nil
+            async let prefetched = known ? catalogService?.sessionCatalog(provider: selected, refresh: refresh, prewarm: prewarmHint) : nil
             let choices = try await scope.service.providers()
             guard revision == catalogRevision, creating, !Task.isCancelled, scope.drafts.isCurrent else { return }
             providers = choices
@@ -590,7 +593,7 @@ final class ConversationStore {
                 if let early = try await prefetched {
                     result = early
                 } else {
-                    result = try await service.sessionCatalog(provider: selected)
+                    result = try await service.sessionCatalog(provider: selected, refresh: refresh, prewarm: prewarmHint)
                 }
                 catalog = result.choices.map(\.model)
                 permissions = result.permissionModes
@@ -623,7 +626,6 @@ final class ConversationStore {
             }
         } catch {
             guard revision == catalogRevision, creating, !Task.isCancelled, scope.drafts.isCurrent else { return }
-            models = []
             catalogFailure = scope.explain(error, fallback: "暂时无法读取模型列表。")
         }
     }
@@ -665,6 +667,12 @@ final class ConversationStore {
         reconnecting = false
         refreshID += 1
         syncing = sessionID != nil
+    }
+
+    func leaveDraftIfUnsent() {
+        guard creating, !draftSubmitted, project == nil, primaryAgentID == nil, provider != "kernel",
+              let service = scope.service as? any SessionCatalogServing else { return }
+        Task { await service.leaveDraftPrewarm() }
     }
 
     func send() async {
@@ -793,6 +801,7 @@ final class ConversationStore {
                     response = try await primary.sendAgentFiles(request, provider: provider, agentID: primaryAgentID)
                 }
             } else {
+                draftSubmitted = creating
                 response = try await scope.service.start(request)
             }
             guard scope.drafts.isCurrent else { return }
@@ -807,6 +816,7 @@ final class ConversationStore {
                 flush()
                 refresh()
             case .failed, .failedNoFirstEvent:
+                draftSubmitted = false
                 guard (try scope.drafts.load(destination)).pending?.requestID == request.requestID else { return }
                 draft.failed = true
                 draft.pendingTurnID = nil
@@ -816,6 +826,7 @@ final class ConversationStore {
                 actionFailure = "本次执行未能启动。请在电脑端重试，或修改消息后重新发送。"
             }
         } catch {
+            draftSubmitted = false
             if request.followUpTurnID != nil {
                 _ = scope.explain(error, fallback: "")
                 refresh()

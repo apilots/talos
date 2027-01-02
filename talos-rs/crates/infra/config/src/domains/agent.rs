@@ -47,12 +47,16 @@ pub enum SessionMessageSendPolicy {
     Steer,
 }
 
-/// Retention of safely resumable ACP subprocesses within one Provider instance.
+/// Shared ACP process retention and discovery cache policy. Zero TTL disables reuse.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AcpConfig {
     pub idle_timeout_secs: u64,
     pub max_idle_processes: usize,
+    pub model_catalog_ttl_secs: u64,
+    pub account_status_ttl_secs: u64,
+    pub prewarm_debounce_ms: u64,
+    pub prewarm_ttl_secs: u64,
 }
 
 impl Default for AcpConfig {
@@ -60,6 +64,10 @@ impl Default for AcpConfig {
         Self {
             idle_timeout_secs: 30 * 60,
             max_idle_processes: 3,
+            model_catalog_ttl_secs: 24 * 60 * 60,
+            account_status_ttl_secs: 5 * 60,
+            prewarm_debounce_ms: 300,
+            prewarm_ttl_secs: 30,
         }
     }
 }

@@ -49,6 +49,7 @@ enum class GatewayOperation(val route: GatewayHttpRoute) {
     AGENT_READ(GatewayHttpRoute("agent/read", "agentRead", GatewayHttpVerb.GET, "/v1/agents/{agentRef.agentId}", GatewayHttpMode.CUSTOM, GatewayHttpScope.NONE, "AgentReadRequest", "AgentInfo")),
     AGENT_SEND(GatewayHttpRoute("agent/send", "agentSend", GatewayHttpVerb.POST, "/v1/agents/{agentRef.agentId}/send", GatewayHttpMode.JSON, GatewayHttpScope.NONE, "AgentSendRequest", "StartTurnResponse")),
     AGENT_UPDATE(GatewayHttpRoute("agent/update", "agentUpdate", GatewayHttpVerb.PUT, "/v1/agents/{agentRef.agentId}", GatewayHttpMode.JSON, GatewayHttpScope.NONE, "AgentUpdateRequest", "AgentInfo")),
+    AGENT_PROVIDER_ACCOUNT_STATUS(GatewayHttpRoute("agentProvider/accountStatus", "agentProviderAccountStatus", GatewayHttpVerb.GET, "/v1/agent-providers/account-status", GatewayHttpMode.QUERY, GatewayHttpScope.COMPUTER, "AgentProviderAccountStatusRequest", "AgentProviderAccountStatusResponse")),
     AGENT_PROVIDER_LIST(GatewayHttpRoute("agentProvider/list", "agentProviderList", GatewayHttpVerb.GET, "/v1/computers/{nodeId}/agent-providers", GatewayHttpMode.NONE, GatewayHttpScope.COMPUTER, "GetNodeRequest", "AgentProviderListResponse")),
     AGENT_TEAM_CREATE(GatewayHttpRoute("agentTeam/create", "agentTeamCreate", GatewayHttpVerb.POST, "/v1/agent-teams", GatewayHttpMode.JSON, GatewayHttpScope.COMPUTER, "AgentTeamCreateRequest", "AgentTeam")),
     AGENT_TEAM_LIST(GatewayHttpRoute("agentTeam/list", "agentTeamList", GatewayHttpVerb.GET, "/v1/agent-teams", GatewayHttpMode.QUERY, GatewayHttpScope.COMPUTER, "AgentTeamListRequest", "AgentTeamListResponse")),
@@ -175,7 +176,7 @@ enum class GatewayOperation(val route: GatewayHttpRoute) {
     companion object {
         const val PROTOCOL_MAJOR: Int = 0
         const val PROTOCOL_MINOR: Int = 6
-        const val INVENTORY_DIGEST: String = "918f8075a13a1ac27888f9fcaf24376e175d24a8c4a5059b61ea77822ef7852c"
+        const val INVENTORY_DIGEST: String = "9309ed36fb5bea6b4300f07f5ca9dbf01cfa2d12b0267ff399287857367484d7"
         val byWire: Map<String, GatewayOperation> = entries.associateBy { it.route.wire }
         fun fromWire(wire: String): GatewayOperation? = byWire[wire]
     }
@@ -203,6 +204,7 @@ interface GatewayHttpBindings {
     suspend fun agentRead(params: JsonObject): JsonObject = call(GatewayOperation.AGENT_READ, params)
     suspend fun agentSend(params: JsonObject): JsonObject = call(GatewayOperation.AGENT_SEND, params)
     suspend fun agentUpdate(params: JsonObject): JsonObject = call(GatewayOperation.AGENT_UPDATE, params)
+    suspend fun agentProviderAccountStatus(params: JsonObject): JsonObject = call(GatewayOperation.AGENT_PROVIDER_ACCOUNT_STATUS, params)
     suspend fun agentProviderList(params: JsonObject = JsonObject(emptyMap())): JsonObject = call(GatewayOperation.AGENT_PROVIDER_LIST, params)
     suspend fun agentTeamCreate(params: JsonObject): JsonObject = call(GatewayOperation.AGENT_TEAM_CREATE, params)
     suspend fun agentTeamList(params: JsonObject = JsonObject(emptyMap())): JsonObject = call(GatewayOperation.AGENT_TEAM_LIST, params)
@@ -346,6 +348,8 @@ class TypedGateway internal constructor(private val api: GatewayHttpBindings) {
         api.call(GatewayOperation.AGENT_SEND, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun agentUpdate(params: AgentUpdateRequest): AgentInfo =
         api.call(GatewayOperation.AGENT_UPDATE, wire.encodeToJsonElement(params).jsonObject).read()
+    suspend fun agentProviderAccountStatus(params: AgentProviderAccountStatusRequest): AgentProviderAccountStatusResponse =
+        api.call(GatewayOperation.AGENT_PROVIDER_ACCOUNT_STATUS, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun agentProviderList(params: GetNodeRequest): AgentProviderListResponse =
         api.call(GatewayOperation.AGENT_PROVIDER_LIST, wire.encodeToJsonElement(params).jsonObject).read()
     suspend fun agentTeamCreate(params: AgentTeamCreateRequest): AgentTeam =
@@ -1197,6 +1201,19 @@ sealed interface AgentPendingInput {
 class AgentProviderAccount(
     val `label`: String? = null,
     val `status`: AgentAccountStatus,
+)
+
+@Serializable
+class AgentProviderAccountStatusRequest(
+    val `nodeId`: String,
+    val `providerKind`: AgentProviderKind,
+    val `refresh`: Boolean? = null,
+)
+
+@Serializable
+class AgentProviderAccountStatusResponse(
+    val `accounts`: List<AgentProviderAccount>,
+    val `refreshedAt`: Long,
 )
 
 @Serializable
@@ -3946,6 +3963,7 @@ enum class ModelInputKind {
 class ModelListRequest(
     val `agentId`: String? = null,
     val `nodeId`: String? = null,
+    val `prewarm`: ModelPrewarmIntent? = null,
     val `providerKind`: AgentProviderKind? = null,
     val `refresh`: Boolean? = null,
 )
@@ -3962,6 +3980,12 @@ class ModelListResponse(
     val `permissionModes`: List<UserPermissionMode>? = null,
     val `refreshedAt`: Long? = null,
 )
+
+@Serializable
+enum class ModelPrewarmIntent {
+    @SerialName("draft") `draft`,
+    @SerialName("leave") `leave`,
+}
 
 @Serializable
 class ModelReadiness(

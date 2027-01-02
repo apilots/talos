@@ -3,15 +3,15 @@ import TalosModels
 import TalosWire
 
 extension GatewayClient {
-    public func agentCatalog(agentID: String) async throws -> SessionCatalog {
-        try projectCatalog(await agentModelList(agentID: agentID))
+    public func agentCatalog(agentID: String, refresh: Bool) async throws -> SessionCatalog {
+        try projectCatalog(await agentModelList(agentID: agentID, refresh: refresh))
     }
 
-    func agentModelList(agentID: String) async throws -> Wire.ModelListResponse {
+    func agentModelList(agentID: String, refresh: Bool = false) async throws -> Wire.ModelListResponse {
         guard !agentID.isEmpty else { throw ServiceError.invalidRequest }
         let client = HTTPGateway(http: catalogHTTP("agent"), access: .computer)
         return try await agentCall {
-            try await GatewayAPI(transport: client).modelList(.init(agentId: .value(agentID), nodeId: .value(nodeID)))
+            try await GatewayAPI(transport: client).modelList(.init(agentId: .value(agentID), nodeId: .value(nodeID), refresh: refresh ? true : nil))
         }
     }
 

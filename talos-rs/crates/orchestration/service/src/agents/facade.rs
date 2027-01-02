@@ -25,6 +25,25 @@ pub(super) async fn read_definition(
 }
 
 impl TalosService {
+    pub async fn agent_provider_account_status(
+        &self,
+        actor: &Actor,
+        request: AgentProviderAccountStatusRequest,
+    ) -> TalosResult<AgentProviderAccountStatusResponse> {
+        self.agent_management_environment(actor, &request.node_id)
+            .await?
+            .agent_provider_account_status(
+                crate::access::environment_context(actor),
+                agent_protocol::ModelListParams {
+                    provider_kind: Some(request.provider_kind),
+                    agent_id: None,
+                    refresh: request.refresh,
+                    prewarm: None,
+                },
+            )
+            .await
+    }
+
     pub async fn list_agent_providers(
         &self,
         actor: &Actor,

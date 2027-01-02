@@ -34,7 +34,7 @@ private final class PreferencesProtocol: URLProtocol, @unchecked Sendable {
             "sourceProvider":"sdk","sourceType":"http","effectiveMode":\(mode),"configuredDefaultMode":"askForApproval",
             "modelSelection":{"modelRef":{"provider":"engine","id":""},"agentOptions":{},"reasoningEffort":null}}}
             """
-        case ("GET", "/v1/models") where url.query == "nodeId=mac&providerKind=codex":
+        case ("GET", "/v1/models") where url.query == "nodeId=mac&providerKind=codex" + (url.host == "refresh.invalid" ? "&refresh=true" : ""):
             data = #"""
             {"models":[{"id":"m","provider":"engine","name":"Model",
               "selection_capabilities":{"reasoning":"effort","reasoning_efforts":["medium","high"],
@@ -63,6 +63,12 @@ struct SessionPreferencesTests {
         config.protocolClasses = [PreferencesProtocol.self]
         let http = HTTPClient(origin: URL(string: "https://" + host)!, configuration: config)
         return GatewayClient(http: http, token: "fixture", userID: user, nodeID: "mac")
+    }
+
+    @Test func manualRefreshTargetsOnlyTheSelectedCatalog() async throws {
+        let service = client(host: "refresh.invalid")
+        _ = try await service.sessionCatalog(provider: "codex", refresh: true)
+        _ = try await service.sessionPreferences(sessionID: "s", provider: "codex", refresh: true)
     }
 
     @Test func externalCatalogRequiresProviderLoginOnlyForTheCurrentVerifiedAccount() async {

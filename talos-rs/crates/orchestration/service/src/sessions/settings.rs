@@ -34,6 +34,7 @@ impl SessionService {
                 .then_some(record.provider_kind),
             agent_id: record.bound_agent_id.clone(),
             refresh: false,
+            prewarm: None,
         };
         self.local_environment(talos_types::LOCAL_COMPUTER_ID, &record.user_id)
             .await?
@@ -99,6 +100,7 @@ impl SessionService {
                         provider_kind: Some(record.provider_kind),
                         agent_id: record.bound_agent_id.clone(),
                         refresh: false,
+                        prewarm: None,
                     },
                 )
                 .await

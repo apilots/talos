@@ -31,7 +31,9 @@ impl AcpProviderInspector for AntigravityInspector {
         Box::pin(async move {
             let acp = ctx.acp_account_status().await?;
             if let Some(status) = &acp {
-                if status.quota.is_some() {
+                if status.quota.is_some()
+                    || status.authentication == Some(AgentAuthenticationState::Unauthenticated)
+                {
                     return Ok(acp);
                 }
             }
@@ -48,7 +50,7 @@ impl AcpProviderInspector for AntigravityInspector {
                 });
             match cli {
                 Ok(status) => Ok(merge_account_status(acp, Some(status))),
-                Err(error) if !ctx.refresh => {
+                Err(error) if !ctx.refresh && acp.is_some() => {
                     talos_logging::report_error(&error);
                     Ok(acp)
                 }

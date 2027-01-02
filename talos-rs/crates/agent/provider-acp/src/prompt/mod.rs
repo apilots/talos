@@ -11,7 +11,7 @@ use talos_agent_api::AgentMessage;
 pub(crate) use input::AttachmentReaderResolver;
 pub(crate) use workspace::{
     append_context, instructions_fingerprint, native_title, session_instructions, strip_workspace,
-    ContextRevision,
+    workspace_instructions, ContextRevision,
 };
 
 pub(crate) async fn build_turn(

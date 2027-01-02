@@ -88,3 +88,19 @@ pub(super) fn configured_provider(
     .unwrap()
     .with_terminal_stop_grace(Duration::ZERO)
 }
+
+pub(super) async fn wait_for_exit(fixture: &Fixture, count: usize) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture
+            .requests()
+            .iter()
+            .filter(|c| c["event"] == "stdin_eof")
+            .count()
+            < count
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("expected stdin EOF from at least {count} ACP processes"));
+}

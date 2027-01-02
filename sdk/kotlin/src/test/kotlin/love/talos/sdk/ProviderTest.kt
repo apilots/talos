@@ -46,6 +46,12 @@ class ProviderTest {
         assertEquals("/v1/computers/mac/agent-providers", server.takeRequest().path)
         val model = gateway.providerCatalog("codex").models.single()
         assertEquals("/v1/models?nodeId=mac&providerKind=codex", server.takeRequest().path)
+        respond(catalog, session, catalog)
+        assertEquals(model, gateway.providerCatalog("codex", refresh = true).models.single())
+        assertEquals("/v1/models?nodeId=mac&providerKind=codex&refresh=true", server.takeRequest().path)
+        gateway.providerSettings("s", "codex", refresh = true)
+        assertEquals("/v1/sessions/s", server.takeRequest().path)
+        assertEquals("/v1/models?nodeId=mac&providerKind=codex&refresh=true", server.takeRequest().path)
         val options = ProviderOptions("codex", model, "high", "askForApproval")
         assertEquals(options, decodeProviderOptions(encodeProviderOptions(options)))
         val body = buildJsonObject { putProviderOptions(true, options, listOf(Attachment("f", mimeType = "image/png"))) }

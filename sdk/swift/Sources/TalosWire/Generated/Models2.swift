@@ -135,6 +135,16 @@ extension GatewaySchema {
             }
         }
     }
+    public struct AgentProviderAccountStatusRequest: Codable, Sendable {
+        public var nodeId: String
+        public var providerKind: AgentProviderKind
+        public var refresh: Bool?
+        public init(nodeId: String, providerKind: AgentProviderKind, refresh: Bool? = nil) {
+            self.nodeId = nodeId
+            self.providerKind = providerKind
+            self.refresh = refresh
+        }
+    }
     public struct AgentRef: Codable, Sendable {
         public var agentId: String
         public var nodeId: String

@@ -10,8 +10,6 @@ use crate::connection::configuration::OptionDiscovery;
 use agent_client_protocol::v2::schema::{
     self, SessionConfigKind, SessionConfigOptionCategory as Category, SessionConfigSelectOptions,
 };
-use moka::future::Cache;
-use sha2::{Digest, Sha256};
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
@@ -45,32 +43,18 @@ async fn cached_probe(
     refresh: bool,
     probe: impl std::future::Future<Output = AgentResult<Vec<schema::SessionConfigOption>>>,
 ) -> AgentResult<Vec<AgentConfigOption>> {
-    let cwd = &workspace.root;
-    // Pre-creation lookups use disposable Providers. Coalesce probes across them:
-    // some adapters keep a database even after a successful session/close.
-    static PROBES: LazyLock<Cache<[u8; 32], Vec<AgentConfigOption>>> = LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(128)
-            .time_to_live(Duration::from_secs(600))
-            .build()
-    });
-    let scope = serde_json::to_vec(&(
-        &provider.inner.state_root,
-        &provider.inner.provider_id,
-        &provider.inner.launch,
-        &workspace.workspace_id,
-        &workspace.user_id,
-        cwd,
-    ))
-    .map_err(|err| TalosError::internal_with_source("Invalid ACP probe scope", err))?;
-    let key: [u8; 32] = Sha256::digest(scope).into();
-    if refresh {
-        PROBES.invalidate(&key).await;
-    }
+    type Options = crate::catalog::Observation<Vec<AgentConfigOption>>;
+    static PROBES: LazyLock<Options> = LazyLock::new(Options::default);
+    let key = scope_hash(&provider.inner, workspace)
+        .ok_or_else(|| TalosError::internal("Invalid ACP probe scope"))?;
     PROBES
-        .try_get_with(key, async { project(&probe.await?) })
+        .read(
+            key,
+            Duration::from_secs(provider.policy().model_catalog_ttl_secs),
+            refresh,
+            async move { project(&probe.await?) },
+        )
         .await
-        .map_err(|err| (*err).clone())
 }
 
 pub(crate) fn project(

@@ -97,7 +97,10 @@ struct SessionConversationView: View {
             FilePreviewSheet(scope: store.scope, projectID: store.projectID, target: $0)
         }
         .sheet(isPresented: $pickingScope) {
-            ConversationScopePicker(store: store) { store = $0 }
+            ConversationScopePicker(store: store) { next in
+                store.leaveDraftIfUnsent()
+                store = next
+            }
         }
         .navigationDestination(isPresented: Binding(
             get: { forkedSession != nil }, set: { if !$0 { forkedSession = nil } }
@@ -121,6 +124,7 @@ struct SessionConversationView: View {
                     preferences = $0
                     store.updateAttachmentKinds($0.selected.attachmentKinds)
                 }
+                .id([id, store.provider])
             } else {
                 SessionModelSheet(store: store)
             }
@@ -145,6 +149,7 @@ struct SessionConversationView: View {
         .onDisappear {
             submission?.cancel()
             readingHistory?.cancel()
+            store.leaveDraftIfUnsent()
             store.flush()
         }
     }
@@ -404,8 +409,10 @@ struct SessionConversationView: View {
     @ViewBuilder private var status: some View {
         if let message = store.draftFailure {
             retryLine(message) { store.retryDraft() }
-        } else if let message = store.timelineFailure ?? store.catalogFailure {
+        } else if let message = store.timelineFailure {
             retryLine(message) { store.refresh() }
+        } else if let message = store.catalogFailure {
+            retryLine(message) { Task { await store.loadCatalog(refresh: true) } }
         } else if let message = store.actionFailure {
             Text(LocalizedStringKey(message)).font(.footnote).foregroundStyle(.secondary)
         } else if store.draft.pending?.followUpTurnID != nil && !store.sending {

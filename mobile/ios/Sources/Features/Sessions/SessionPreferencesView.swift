@@ -24,6 +24,7 @@ struct SessionPreferencesView: View {
     @State private var failure: String?
     @State private var pending: Task<Void, Never>?
     @State private var reload = 0
+    @State private var handledReload = 0
 
     init(scope: SessionScope, sessionID: String, provider: String, agentID: String? = nil, locked: Bool = false,
          reader: SessionPreferenceReader? = nil, initial: SessionPreferences? = nil,
@@ -54,6 +55,13 @@ struct SessionPreferencesView: View {
                 Text(agentID == nil ? "模型与权限" : "模型与推理强度").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if pending != nil || (loading && current != nil) { ProgressView() }
+                if provider != "kernel" {
+                    Button { reload += 1 } label: {
+                        Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                    }
+                    .disabled(!available || loading || pending != nil)
+                    .accessibilityLabel("刷新模型列表")
+                }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
                         .background(TalosPalette.light, in: Circle())
@@ -82,13 +90,14 @@ struct SessionPreferencesView: View {
                         Text(LocalizedStringKey(failure)).font(.subheadline).padding(.vertical)
                         Button("重新加载") { reload += 1 }
                             .foregroundStyle(TalosPalette.blue).frame(minHeight: 44)
-                    } else if let current {
+                    }
+                    if available, let current {
                         Group {
                             models(current)
                             if agentID == nil { permissions(current) }
                         }
-                        .disabled(locked || loading || pending != nil)
-                    } else {
+                        .disabled(locked || loading || pending != nil || failure != nil)
+                    } else if available && failure == nil {
                         ProgressView().frame(maxWidth: .infinity, minHeight: 80)
                     }
                 }
@@ -105,7 +114,9 @@ struct SessionPreferencesView: View {
         .task(id: available ? reload : nil) {
             confirmation = nil
             guard available, pending == nil else { return }
-            await refresh()
+            let manual = reload > 0 && reload != handledReload
+            handledReload = reload
+            await refresh(manual: manual)
         }
         .onDisappear { pending?.cancel() }
         .alert("确认更改权限？", isPresented: Binding(get: { confirmation != nil },
@@ -202,7 +213,7 @@ struct SessionPreferencesView: View {
         .accessibilityAddTraits(checked ? .isSelected : [])
     }
 
-    private func refresh() async {
+    private func refresh(manual: Bool) async {
         failure = nil
         loading = true
         defer { loading = false }
@@ -211,7 +222,7 @@ struct SessionPreferencesView: View {
             return
         }
         do {
-            let result = try await reader.read(service, sessionID: sessionID, provider: provider, agentID: agentID)
+            let result = try await reader.read(service, sessionID: sessionID, provider: provider, agentID: agentID, refresh: manual)
             guard !Task.isCancelled, available else { return }
             current = result
             onUpdate(result)

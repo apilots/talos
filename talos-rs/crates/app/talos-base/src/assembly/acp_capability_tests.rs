@@ -751,12 +751,8 @@ async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option
 async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones() {
     use talos_types::{ModelListResponse, ReasoningEffort};
 
-    let fixture = capability_fixture("agent.py", &["--partial-probe"], true, false).await;
-    let catalog = |refresh| {
-        fixture
-            .harness
-            .model_catalog(fixture.session.workspace.clone(), refresh)
-    };
+    let args = &["--partial-probe"];
+    let mut fixture = capability_fixture("agent.py", args, true, false).await;
     fn efforts(catalog: &ModelListResponse) -> Option<&[ReasoningEffort]> {
         catalog
             .models
@@ -769,11 +765,14 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
     }
 
     // Discover the snapshot path without warming the inactive model's cache entry.
-    let mut seed = catalog(false).await.unwrap().unwrap();
-    assert!(fixture
-        .requests()
-        .iter()
-        .any(|call| call["event"] == "stdin_eof"));
+    let mut seed = fixture
+        .harness
+        .model_catalog(fixture.session.workspace.clone(), false)
+        .await
+        .unwrap()
+        .unwrap();
+    // Catalog discovery can return before the background probe finishes shutting down.
+    wait_for_exit(&fixture, 1).await;
     let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
         .unwrap()
         .next()
@@ -792,6 +791,28 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
     seed.refreshed_at = Some(0);
     talos_fs::write_json_pretty(&path, &seed).unwrap();
 
+    // Recreate the provider so the first refresh must hydrate from the disk snapshot.
+    fixture.shutdown().await;
+    let provider = make_provider_with(
+        fixture._home.path(),
+        &fixture.log,
+        fixture.journal.clone(),
+        "agent.py",
+        args,
+        true,
+    )
+    .supports_compaction();
+    fixture.harness = bind_harness_for_test(
+        fixture.session.provider_kind,
+        fixture.session.bound_agent_id.as_deref(),
+        provider,
+        fixture.journal.clone(),
+    );
+    let catalog = |refresh| {
+        fixture
+            .harness
+            .model_catalog(fixture.session.workspace.clone(), refresh)
+    };
     let refreshed = catalog(true).await.unwrap().unwrap();
     assert_ne!(refreshed.refreshed_at, seed.refreshed_at);
     assert_eq!(efforts(&refreshed), efforts(&seed));

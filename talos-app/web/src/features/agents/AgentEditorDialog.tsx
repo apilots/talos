@@ -114,6 +114,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, ini
       {!bindingFixed && teams && teams.length > 0 ? <div className="agent-field"><label>{t("team")}</label><Select aria-label={t("team")} onValueChange={setTeamId} options={teams.map(team => ({ value: team.teamId, label: team.name }))} value={teamId || defaultTeamId} /></div> : null}
       <div className="agent-model-field"><span>{t("model")}</span>
         {catalog.isLoading ? <span role="status">{t("loading")}</span> : <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
+          modelRefresh={kernel ? undefined : catalog.manualRefresh}
           reasoningLevel={effort} disabled={!providerAvailable || (!kernel && !nativeSelection)}
           onModelChange={key => setDraftSelection(modelSelectionForRef(catalog.data?.models, modelRefForKey(key), undefined, catalog.data?.defaultModelSelection))}
           onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level, catalog.data?.defaultModelSelection))} />}

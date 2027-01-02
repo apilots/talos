@@ -1,8 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
-import { ChevronDown, Zap } from "lucide-react";
+import { ChevronDown, RefreshCw, Zap } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
+import type { ChatComposerProps } from "./ChatComposer.types";
 import type { ReasoningLevel } from "@/shared/types/ui";
 import type { ComposerModelOption } from "../model-selection";
 import { ModelPickerOverview } from "./model-picker/ModelPickerOverview";
@@ -13,6 +14,7 @@ type View = "overview" | "models" | "providers";
 
 interface ComposerModelPickerProps {
   disabled?: boolean;
+  modelRefresh?: ChatComposerProps["modelRefresh"];
   models: ComposerModelOption[];
   selectedModel?: string;
   reasoningLevel: ReasoningLevel;
@@ -22,7 +24,7 @@ interface ComposerModelPickerProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-export function ComposerModelPicker({ disabled, models, selectedModel, reasoningLevel, modelTriggerRef, onModelChange, onReasoningLevelChange, onOpenChange }: ComposerModelPickerProps) {
+export function ComposerModelPicker({ disabled, models, modelRefresh, selectedModel, reasoningLevel, modelTriggerRef, onModelChange, onReasoningLevelChange, onOpenChange }: ComposerModelPickerProps) {
   const { t } = useTranslation("chat");
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("overview");
@@ -53,10 +55,10 @@ export function ComposerModelPicker({ disabled, models, selectedModel, reasoning
 
   return (
     <Popover.Root onOpenChange={(next) => { setOpen(next); setView("overview"); }} open={open}>
-      <Popover.Trigger asChild><button aria-label={triggerLabel} className={styles.trigger} disabled={disabled || models.length === 0} ref={modelTriggerRef} title={`${providerName(activeModel?.provider)} · ${modelName}${fastPreview ? ` · ${t("modelPicker.fastIndependent")}` : ""}`} type="button">
+      <Popover.Trigger asChild><button aria-label={triggerLabel} className={styles.trigger} disabled={disabled || (!modelRefresh && models.length === 0)} ref={modelTriggerRef} title={`${providerName(activeModel?.provider)} · ${modelName}${fastPreview ? ` · ${t("modelPicker.fastIndependent")}` : ""}`} type="button">
         {fastPreview && <Zap aria-hidden className={styles.triggerFast} fill="currentColor" size={12} strokeWidth={1} />}<span className={styles.triggerName}>{modelName}</span>{models.length > 0 && <><span className={styles.triggerEffort}>· {effortLabel}</span><ChevronDown aria-hidden size={11} /></>}
       </button></Popover.Trigger>
-      <Popover.Portal><Popover.Content align="end" aria-label={t("modelPicker.dialog")} className={styles.picker} collisionPadding={12} data-view={view}
+      <Popover.Portal><Popover.Content align="end" aria-label={t("modelPicker.dialog")} className={styles.picker} collisionPadding={12} data-view={view} data-refresh={modelRefresh ? "" : undefined}
         onOpenAutoFocus={(event) => {
           const control = contentRef.current?.querySelector<HTMLElement>('[role="slider"]:not([aria-disabled="true"])')
             ?? contentRef.current?.querySelector<HTMLElement>('button:not(:disabled):not([aria-disabled="true"])');
@@ -69,6 +71,16 @@ export function ComposerModelPicker({ disabled, models, selectedModel, reasoning
         {view === "models" && <ModelPickerModelList models={models.filter((model) => model.provider === browsingProviderId)} onBack={() => navigate("overview")}
           onProvider={providers.length > 1 ? () => navigate("providers") : undefined} onSelect={(model) => { if (model.id !== selectedModel) onModelChange?.(model.id); navigate("overview"); }} providerName={providerName(browsingProviderId)} selectedModel={selectedModel} />}
         {view === "providers" && <ModelPickerProviderList onBack={() => navigate("models")} onSelect={(provider: ModelPickerProvider) => { setBrowsingProvider(provider.id); navigate("models"); }} providers={providers} selectedProvider={activeModel?.provider} />}
+        {modelRefresh && view !== "providers" && (
+          <div className="border-t border-divider pt-1 text-xs text-muted">
+            <button type="button" className="flex w-full items-center justify-center gap-1 rounded-lg py-2 enabled:hover:bg-hover"
+              onClick={modelRefresh.run} disabled={modelRefresh.pending}>
+              <RefreshCw aria-hidden size={13} className={modelRefresh.pending ? "animate-spin" : ""} />
+              {t(modelRefresh.pending ? "agents:refreshingProvider" : "agents:refreshModels")}
+            </button>
+            {modelRefresh.error && <p role="alert" className="text-center text-danger">{t("agents:modelsRefreshFailed")}</p>}
+          </div>
+        )}
       </Popover.Content></Popover.Portal>
     </Popover.Root>
   );

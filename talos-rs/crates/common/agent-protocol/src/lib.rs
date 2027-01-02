@@ -52,6 +52,7 @@ pub struct ModelListParams {
     pub provider_kind: Option<talos_types::AgentProviderKind>,
     pub agent_id: Option<String>,
     pub refresh: bool,
+    pub prewarm: Option<talos_types::ModelPrewarmIntent>,
 }
 
 pub use environment::{valid_environment_context, EnvironmentContext, NodeEnvironment};

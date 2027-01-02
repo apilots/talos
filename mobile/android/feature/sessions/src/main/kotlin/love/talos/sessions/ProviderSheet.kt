@@ -51,63 +51,74 @@ private fun effortLabel(value: String) = when (value) {
     else -> value
 }
 
+internal fun ProviderOptions.withFreshModels(models: List<ProviderModel>): ProviderOptions {
+    val old = model ?: return this
+    val selected = models.firstOrNull { it.provider == old.provider && it.id == old.id }
+    return copy(
+        model = selected,
+        effort = effort?.takeIf { selected != null && it in selected.efforts } ?: selected?.defaultEffort,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderSheet(
     gateway: Gateway, computer: String, sessionId: String?, provider: String, options: ProviderOptions?,
     locked: Boolean, onOptions: (ProviderOptions) -> Unit, onDismiss: () -> Unit, agentId: String? = null,
+    projectId: String? = null,
 ) {
     val creating = sessionId == null
-    var draft by remember(gateway, sessionId) { mutableStateOf(options ?: ProviderOptions(provider)) }
+    var draft by remember(gateway, sessionId, agentId, projectId) { mutableStateOf(options ?: ProviderOptions(provider)) }
     val kind = if (creating) draft.provider else provider
     val scope = rememberCoroutineScope()
-    var revision by remember { mutableIntStateOf(0) }
+    var revision by remember(gateway, sessionId, kind, agentId) { mutableIntStateOf(0) }
     var providers by remember(gateway) { mutableStateOf(emptyList<String>()) }
     var showProviders by remember { mutableStateOf(false) }
-    var current by remember(gateway, sessionId, kind, agentId, revision) { mutableStateOf<ProviderSettings?>(null) }
-    var catalog by remember(gateway, sessionId, kind, agentId, revision) { mutableStateOf<ProviderCatalog?>(null) }
+    var current by remember(gateway, sessionId, kind, agentId) { mutableStateOf<ProviderSettings?>(null) }
+    var catalog by remember(gateway, sessionId, kind, agentId) { mutableStateOf<ProviderCatalog?>(null) }
+    var loading by remember(gateway, sessionId, kind, agentId, revision) { mutableStateOf(true) }
     var failure by remember(gateway, sessionId, kind, agentId, revision) { mutableStateOf<Int?>(null) }
     var saving by remember { mutableStateOf(false) }
     var confirmation by remember(kind, current, locked) { mutableStateOf<ProviderChange.Permission?>(null) }
-    val writable = !locked && !saving && failure == null
+    val writable = !locked && !saving && !loading && failure == null
     LaunchedEffect(gateway, sessionId, kind, agentId, revision) {
+        val refresh = revision > 0
         try {
             if (sessionId == null) {
                 // Only overlap a previously verified choice. Revalidate before
                 // publishing either selection, even when its catalog returns first.
+                val prewarm = if (projectId == null) "draft" else null
                 val fresh = coroutineScope {
-                    val early = if (kind in providers) async { gateway.providerCatalog(kind) } else null
+                    val early = if (kind in providers) async { gateway.providerCatalog(kind, refresh = refresh, prewarm = prewarm) } else null
                     val available = gateway.providers()
                     ensureActive()
                     providers = available
                     if (kind !in available) {
                         early?.cancel()
                         null
-                    } else early?.await() ?: gateway.providerCatalog(kind)
+                    } else early?.await() ?: gateway.providerCatalog(kind, refresh = refresh, prewarm = prewarm)
                 } ?: run {
                     failure = R.string.provider_unavailable
                     return@LaunchedEffect
                 }
                 currentCoroutineContext().ensureActive()
+                if (draft.provider != kind) return@LaunchedEffect
                 catalog = fresh
-                val selected = draft.model?.let { old ->
-                    fresh.models.firstOrNull { it.provider == old.provider && it.id == old.id }
-                }
-                draft = draft.copy(
-                    model = selected,
-                    effort = draft.effort?.takeIf { selected != null && it in selected.efforts } ?: selected?.defaultEffort,
+                draft = draft.withFreshModels(fresh.models).copy(
                     permission = draft.permission?.takeIf { it in fresh.permissions },
                     defaultInput = fresh.defaultInput,
                 )
                 onOptions(draft)
             } else {
-                val fresh = gateway.providerSettings(sessionId, kind, agentId)
+                val fresh = gateway.providerSettings(sessionId, kind, agentId, refresh)
                 currentCoroutineContext().ensureActive()
                 current = fresh
                 catalog = fresh.catalog
             }
         } catch (e: TalosException) {
             failure = if (e.code == "providerAuthenticationRequired") R.string.provider_auth else R.string.provider_failed
+        } finally {
+            loading = false
         }
     }
     fun change(update: ProviderChange, confirmed: Boolean = false) {
@@ -148,7 +159,12 @@ fun ProviderSheet(
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(if (agentId == null) R.string.provider_title else R.string.provider_model_title),
                 Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (saving) CircularProgressIndicator(Modifier.size(22.dp))
+            if (saving || loading) CircularProgressIndicator(Modifier.size(22.dp))
+            if (!showProviders && kind != "kernel") {
+                IconButton({ revision++ }, enabled = !saving && !loading) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.provider_refresh_models))
+                }
+            }
             IconButton({ if (showProviders) showProviders = false else onDismiss() }, enabled = !saving) {
                 Icon(Icons.Default.Close, stringResource(R.string.queue_panel_close))
             }
@@ -174,13 +190,12 @@ fun ProviderSheet(
                     if (allowChange) Icons.Default.ExpandMore else Icons.Default.Lock, kind) { showProviders = true }
                 val problem = failure
                 val available = catalog
-                when {
-                    problem != null -> {
-                        Text(stringResource(problem), color = TalosColors.gold)
-                        TextButton({ revision++ }) { Text(stringResource(R.string.chat_retry)) }
-                    }
-                    available == null -> CircularProgressIndicator()
-                    else -> key(kind) {
+                if (problem != null) {
+                    Text(stringResource(problem), color = TalosColors.gold)
+                    TextButton({ revision++ }) { Text(stringResource(R.string.chat_retry)) }
+                }
+                if (available != null) {
+                    key(gateway, sessionId, kind, agentId) {
                         val selected = if (creating) draft.model else current?.selected
                         val effort = if (creating) draft.effort else current?.effort
                         ProviderModels(available, selected, effort, creating, writable, { choice ->
@@ -242,10 +257,10 @@ internal fun ProviderModels(
             expanded -> Icons.Default.ExpandLess
             else -> Icons.Default.ExpandMore
         }) { expanded = !expanded }
-    if (available && expanded) {
+    if (expanded && (creating || catalog.models.isNotEmpty())) {
         OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text(stringResource(R.string.provider_search)) })
-        if (creating) ProviderChoice(stringResource(R.string.provider_default), selected == null, true) {
+        if (creating) ProviderChoice(stringResource(R.string.provider_default), selected == null, enabled) {
             expanded = false
             select(null)
         }
@@ -254,7 +269,7 @@ internal fun ProviderModels(
         }
         if (choices.isEmpty()) Text(stringResource(R.string.provider_empty), color = TalosColors.muted)
         choices.forEach { model ->
-            ProviderChoice(model.name, model == selected, model != selected &&
+            ProviderChoice(model.name, model == selected, enabled && model != selected &&
                 (model.reset != "required" || model.defaultEffort != null), detail = model.provider) {
                 expanded = false
                 select(model)
