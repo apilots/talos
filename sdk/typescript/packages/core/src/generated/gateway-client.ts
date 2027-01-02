@@ -8,6 +8,7 @@ export interface GatewayRpcTransport {
 
 interface GatewayRpcResults {
   "agentProvider/list": AppProtocol.AgentProviderListResponse;
+  "agentProvider/accountStatus": AppProtocol.AgentProviderAccountStatusResponse;
   "agentTeam/list": AppProtocol.AgentTeamListResponse;
   "agentTeam/create": AppProtocol.AgentTeam;
   "agent/list": AppProtocol.AgentListResponse;
@@ -202,6 +203,7 @@ type GatewayHttpRoute = readonly [
 
 export const GATEWAY_HTTP_ROUTES = {
   "agentProvider/list": ["GET", "/v1/computers/{nodeId}/agent-providers", "none", "computer"],
+  "agentProvider/accountStatus": ["GET", "/v1/agent-providers/account-status", "query", "computer"],
   "agentTeam/list": ["GET", "/v1/agent-teams", "query", "computer"],
   "agentTeam/create": ["POST", "/v1/agent-teams", "json", "computer"],
   "agent/list": ["GET", "/v1/agents", "query", "computer"],
@@ -316,6 +318,10 @@ export abstract class GeneratedGatewayClient {
 
   listAgentProviders(request: GatewayRpcMethodMap["agentProvider/list"]["params"]) {
     return this.call("agentProvider/list", request);
+  }
+
+  agentProviderAccountStatus(request: GatewayRpcMethodMap["agentProvider/accountStatus"]["params"]) {
+    return this.call("agentProvider/accountStatus", request);
   }
 
   listAgentTeams(request: GatewayRpcMethodMap["agentTeam/list"]["params"] = {}) {
@@ -909,6 +915,7 @@ export function createAgentHttpRpc(call: GatewayHttpGroupCall<"agent">) {
 export function createAgentProviderRpc(call: GatewayGroupCall<"agentProvider">) {
   return {
     list: (request: GatewayRpcMethodMap["agentProvider/list"]["params"]) => call("agentProvider/list", request),
+    accountStatus: (request: GatewayRpcMethodMap["agentProvider/accountStatus"]["params"]) => call("agentProvider/accountStatus", request),
   };
 }
 

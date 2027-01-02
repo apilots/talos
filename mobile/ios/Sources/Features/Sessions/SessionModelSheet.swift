@@ -180,6 +180,15 @@ struct SessionModelSheet: View {
                         .font(.title3.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
+                    if !showingProviders && store.provider != "kernel" {
+                        Button {
+                            Task { await store.loadCatalog(refresh: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                        }
+                        .disabled(store.catalogLoading || store.sending)
+                        .accessibilityLabel("刷新模型列表")
+                    }
                     Button {
                         if showingProviders { showingProviders = false } else { dismiss() }
                     } label: {

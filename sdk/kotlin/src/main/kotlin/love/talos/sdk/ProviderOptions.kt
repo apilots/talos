@@ -102,8 +102,14 @@ sealed interface ProviderChange {
 
 interface ProviderGateway {
     suspend fun providers(): List<String> = fail(UNAVAILABLE)
-    suspend fun providerCatalog(provider: String, agentId: String? = null): ProviderCatalog = fail(UNAVAILABLE)
-    suspend fun providerSettings(sessionId: String, provider: String, agentId: String? = null): ProviderSettings = fail(UNAVAILABLE)
+    suspend fun providerCatalog(
+        provider: String,
+        agentId: String? = null,
+        refresh: Boolean = false,
+        prewarm: String? = null,
+    ): ProviderCatalog = fail(UNAVAILABLE)
+    suspend fun leaveDraftPrewarm() {}
+    suspend fun providerSettings(sessionId: String, provider: String, agentId: String? = null, refresh: Boolean = false): ProviderSettings = fail(UNAVAILABLE)
     suspend fun updateProviderSettings(
         expected: ProviderSettings, change: ProviderChange, confirmed: Boolean = false,
     ): ProviderSettings = fail(UNAVAILABLE)

@@ -29,6 +29,23 @@ pub(crate) fn provider_availability(
 }
 
 impl super::AgentDefinitions {
+    pub(crate) async fn provider_accounts(
+        &self,
+        context: &agent_protocol::EnvironmentContext,
+        params: agent_protocol::ModelListParams,
+    ) -> TalosResult<AgentProviderAccountStatusResponse> {
+        let key =
+            match params.agent_id {
+                Some(id) => talos_agent::ProviderInstanceKey::Agent(id),
+                None => talos_agent::ProviderInstanceKey::Shared(params.provider_kind.ok_or_else(
+                    || TalosError::new(ErrorCode::InvalidRequest, "Missing Agent Provider"),
+                )?),
+            };
+        self.catalog_harness(&key)?
+            .provider_accounts(self.workspace(context, &key)?, params.refresh)
+            .await
+    }
+
     pub(crate) async fn model_catalog(
         &self,
         context: &agent_protocol::EnvironmentContext,
@@ -45,6 +62,7 @@ impl super::AgentDefinitions {
             context,
             params.provider_kind.unwrap_or(AgentProviderKind::Kernel),
             params.refresh,
+            params.prewarm,
         )
         .await
         .map(Some)

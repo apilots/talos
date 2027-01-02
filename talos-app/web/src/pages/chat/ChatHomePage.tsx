@@ -174,9 +174,10 @@ export function ChatHomeForm({
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
   const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
   const [permissionMode, setPermissionMode] = useState<UserPermissionMode | null>(restored?.userPermissionMode ?? null);
-  const { providerKind, providerError, providerReady, providerPicker, catalog } = useSessionProviderDraft(
+  const { providerKind, providerError, providerReady, providerPicker, catalog, markSubmitted } = useSessionProviderDraft(
     nodeId, agentRef?.agentId, restored?.providerKind, Boolean(local && !agentRef && nodeId), canSend,
     () => { editSubmission(); setDraftSelection(undefined); setPermissionMode(null); },
+    Boolean(local?.projects.activeProjectId && local.projects.activeProjectId !== UNBOUND_PROJECT_ID),
   );
   const { data: modelCatalog, isError: catalogError } = catalog;
   const models = modelCatalog?.models;
@@ -221,7 +222,13 @@ export function ChatHomeForm({
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
     request.clientRequestId = submission.requestId;
-    await startTimelineTurn(request);
+    markSubmitted(true);
+    try {
+      await startTimelineTurn(request);
+    } catch (error) {
+      markSubmitted(false);
+      throw error;
+    }
     // Clear only the input acknowledged by the service.
     const current = useAppStore.getState();
     if (current.composerRequests[admission.draftKey]?.requestId === submission.requestId) {
@@ -259,6 +266,7 @@ export function ChatHomeForm({
           disabled={!canSend}
           submitDisabled={!providerReady}
           agentProviderPicker={providerPicker}
+          modelRefresh={agentRef || (providerKind && providerKind !== "kernel") ? catalog.manualRefresh : undefined}
           draft={draft}
           isStreaming={false}
           models={modelPickerOptions(models)}

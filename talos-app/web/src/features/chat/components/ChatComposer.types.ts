@@ -70,6 +70,7 @@ export interface ChatComposerProps {
   isCancelling?: boolean;
   contextUsage?: import("@talos/sdk-browser").SessionInfo["usage"]["context"];
   sessionTotalTokens?: number;
+  modelRefresh?: { run: () => void; pending: boolean; error: Error | null };
   agentProviderPicker?: import("react").ReactNode;
   models: ComposerModelOption[];
   permissionModes?: UserPermissionMode[];

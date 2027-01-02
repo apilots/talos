@@ -85,7 +85,7 @@ pub struct AcpInspectContext<'a> {
     pub options: &'a [AgentConfigOption],
     pub refresh: bool,
     inspector: &'a dyn AcpProviderInspector,
-    handle: &'a Handle,
+    handle: Option<&'a Handle>,
 }
 
 impl<'a> AcpInspectContext<'a> {
@@ -94,7 +94,7 @@ impl<'a> AcpInspectContext<'a> {
         workspace_root: &'a Path,
         options: &'a [AgentConfigOption],
         refresh: bool,
-        handle: &'a Handle,
+        handle: Option<&'a Handle>,
         inspector: &'a dyn AcpProviderInspector,
     ) -> Self {
         Self {
@@ -169,16 +169,20 @@ impl<'a> AcpInspectContext<'a> {
     }
 
     pub fn supports_acp_account_status(&self) -> bool {
-        self.handle.capabilities().account_status
+        self.handle
+            .is_some_and(|handle| handle.capabilities().account_status)
     }
 
     /// Query the standard ACP V2/V1 `auth/status` and `quota/status` endpoints.
     /// Returns `Ok(None)` when the adapter does not advertise `account_status`.
     pub async fn acp_account_status(&self) -> AgentResult<Option<AgentAccountStatus>> {
-        if !self.supports_acp_account_status() {
+        let Some(handle) = self
+            .handle
+            .filter(|handle| handle.capabilities().account_status)
+        else {
             return Ok(None);
-        }
-        crate::account::status(self.handle, self.inspector, self.refresh)
+        };
+        crate::account::status(handle, self.inspector, self.refresh)
             .await
             .map(Some)
     }
@@ -186,9 +190,9 @@ impl<'a> AcpInspectContext<'a> {
     /// Probe per-model `thought_level` options by opening one short-lived ACP
     /// session, cycling `set_config_option` across candidate models, and closing it.
     pub async fn probe_model_thoughts(&self) -> AgentResult<BTreeMap<String, ObservedThought>> {
-        if !self.handle.can_close_session() {
+        let Some(handle) = self.handle.filter(|handle| handle.can_close_session()) else {
             return Ok(BTreeMap::new());
-        }
+        };
         let Some(model_option) = self
             .options
             .iter()
@@ -213,8 +217,7 @@ impl<'a> AcpInspectContext<'a> {
             self.inspector
                 .probe_session_timeout()
                 .min(TOTAL_PROBE_BUDGET),
-            self.handle
-                .create(self.workspace_root, Default::default(), None),
+            handle.create(self.workspace_root, Default::default(), None),
         )
         .await
         .map_err(|_| {

@@ -16,6 +16,7 @@ struct TeamMemberEditor: View {
     @State private var loading = true
     @State private var failure: String?
     @State private var retry = 0
+    @State private var refreshRequested = false
     @State private var verified = false
     @State private var loadedDetail = false
 
@@ -107,6 +108,10 @@ struct TeamMemberEditor: View {
                 }
                 .accessibilityIdentifier("teams.provider")
             }
+            if draft.value.providerKind != "kernel" {
+                Button("刷新模型列表") { refreshRequested = true; retry += 1 }
+                    .disabled(loading || !store.ready)
+            }
             if !draft.choices.isEmpty || draft.value.modelID != nil {
                 Picker("模型", selection: Binding(get: { draft.value.modelID }, set: { draft.selectModel($0) })) {
                     Text("默认").tag(String?.none)
@@ -150,6 +155,8 @@ struct TeamMemberEditor: View {
     }
 
     private func load() async {
+        let refresh = refreshRequested
+        refreshRequested = false
         guard store.current else { return }
         loading = true
         verified = false
@@ -193,9 +200,9 @@ struct TeamMemberEditor: View {
             }
             let provider = draft.value.providerKind
             let catalog: SessionCatalog
-            if let member { catalog = try await store.service.agentCatalog(agentID: member.id) }
-            else { catalog = try await store.service.sessionCatalog(provider: provider) }
-            guard store.current else { return }
+            if let member { catalog = try await store.service.agentCatalog(agentID: member.id, refresh: refresh) }
+            else { catalog = try await store.service.sessionCatalog(provider: provider, refresh: refresh) }
+            guard store.current, !Task.isCancelled else { return }
             draft.apply(catalog, provider: provider)
         } catch {
             guard store.current else { return }

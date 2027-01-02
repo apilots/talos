@@ -5,6 +5,7 @@ async fn fixture(script: &str, idle_timeout_secs: u64, max_idle_processes: usize
         make_provider(home, log, journal, script).with_idle_limits(talos_config::AcpConfig {
             idle_timeout_secs,
             max_idle_processes,
+            ..Default::default()
         })
     })
     .await

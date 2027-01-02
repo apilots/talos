@@ -151,6 +151,7 @@ async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation(
                 agent_id,
                 provider_kind,
                 refresh: false,
+                prewarm: None,
             },
         )
     };
@@ -274,6 +275,7 @@ async fn default_launch_definitions_follow_provider_availability_without_rewriti
                         agent_id,
                         provider_kind,
                         refresh: false,
+                        prewarm: None,
                     },
                 )
                 .await
@@ -429,6 +431,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     agent_id: Some(id.to_owned()),
                     provider_kind: None,
                     refresh: false,
+                    prewarm: None,
                 },
             )
             .await
@@ -701,6 +704,7 @@ async fn external_definitions_share_execution_admission_and_keep_their_native_se
                     agent_id: Some(id.to_owned()),
                     provider_kind: None,
                     refresh: false,
+                    prewarm: None,
                 },
             )
             .await
@@ -808,6 +812,7 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
                     agent_id: Some("agy".into()),
                     provider_kind: None,
                     refresh: false,
+                    prewarm: None,
                 },
             )
             .await
@@ -818,8 +823,23 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
     assert_eq!(catalog.models, discover().await.models);
     assert_eq!(catalog.default_model_selection.model_ref.id, "default");
     assert!(catalog.models.iter().any(|m| m.model.id == "opaque-small"));
-    // Both callers may inspect auth while sharing a single options probe.
+    let model_log = std::fs::read_to_string(&log).unwrap();
+    assert!(!model_log.contains("auth/status"));
+    assert_eq!(model_log.matches("session/new").count(), 1);
+    // Model reads never fetch accounts. Account reads share a separate result.
     for result in [&catalog, &concurrent] {
+        assert!(result.accounts.is_empty());
+        let result = execution
+            .environment()
+            .agent_provider_account_status(
+                context(),
+                ModelListParams {
+                    agent_id: Some("agy".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         let account = &result.accounts[0].status;
         assert_eq!(
             account.authentication,
@@ -827,6 +847,13 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
         );
         assert_eq!(account.billing_mode, None);
     }
+    assert_eq!(
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .matches("auth/status")
+            .count(),
+        1
+    );
     let methods: Vec<_> = std::fs::read_to_string(log)
         .unwrap()
         .lines()
@@ -888,6 +915,7 @@ async fn tool_path_drives_provider_listing_creation_and_launch() {
                 agent_id: None,
                 provider_kind: Some(AgentProviderKind::Codex),
                 refresh: false,
+                prewarm: None,
             },
         )
         .await
@@ -999,12 +1027,13 @@ for line in sys.stdin:
             build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
         let catalog = execution
             .environment()
-            .list_models(
+            .agent_provider_account_status(
                 context(),
                 ModelListParams {
                     agent_id: None,
                     provider_kind: Some(provider),
                     refresh: true,
+                    prewarm: None,
                 },
             )
             .await
@@ -1018,14 +1047,28 @@ for line in sys.stdin:
         if provider == AgentProviderKind::Claude {
             // A failed CLI must not fall back to the adapter's stale Max login.
             std::fs::write(bin.path().join("claude.fail"), "").unwrap();
-            let error = execution
+            let models = execution
                 .environment()
                 .list_models(
+                    context(),
+                    ModelListParams {
+                        provider_kind: Some(provider),
+                        refresh: true,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(models.accounts.is_empty());
+            let error = execution
+                .environment()
+                .agent_provider_account_status(
                     context(),
                     ModelListParams {
                         agent_id: None,
                         provider_kind: Some(AgentProviderKind::Claude),
                         refresh: true,
+                        prewarm: None,
                     },
                 )
                 .await
@@ -1108,15 +1151,29 @@ for line in sys.stdin:
     execution
         .agent_definitions()
         .install_test_binding(definition);
+    let catalog = execution
+        .environment()
+        .list_models(
+            context(),
+            ModelListParams {
+                agent_id: Some("pi-test".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(catalog.accounts.is_empty());
+    assert!(!bin.path().join("configured pi.calls").exists());
     for refresh in [true, false] {
         let catalog = execution
             .environment()
-            .list_models(
+            .agent_provider_account_status(
                 context(),
                 ModelListParams {
                     agent_id: Some("pi-test".into()),
                     provider_kind: None,
                     refresh,
+                    prewarm: None,
                 },
             )
             .await

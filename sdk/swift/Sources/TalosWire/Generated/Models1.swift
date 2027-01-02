@@ -149,6 +149,14 @@ extension GatewaySchema {
     public enum AgentMessageRole: String, Codable, Sendable {
         case user, agent, tool, system
     }
+    public struct AgentProviderAccountStatusResponse: Codable, Sendable {
+        public var accounts: [AgentProviderAccount]
+        public var refreshedAt: Int64
+        public init(accounts: [AgentProviderAccount], refreshedAt: Int64) {
+            self.accounts = accounts
+            self.refreshedAt = refreshedAt
+        }
+    }
     public struct AgentRunOutput: Codable, Sendable {
         public var completion: AgentTurnCompleted
         public var messages: [AgentMessage]
@@ -724,11 +732,13 @@ extension GatewaySchema {
     public struct ModelListRequest: Codable, Sendable {
         public var agentId: GatewayField<String>
         public var nodeId: GatewayField<String>
+        public var prewarm: GatewayField<ModelPrewarmIntent>
         public var providerKind: GatewayField<AgentProviderKind>
         public var refresh: Bool?
-        public init(agentId: GatewayField<String> = .absent, nodeId: GatewayField<String> = .absent, providerKind: GatewayField<AgentProviderKind> = .absent, refresh: Bool? = nil) {
+        public init(agentId: GatewayField<String> = .absent, nodeId: GatewayField<String> = .absent, prewarm: GatewayField<ModelPrewarmIntent> = .absent, providerKind: GatewayField<AgentProviderKind> = .absent, refresh: Bool? = nil) {
             self.agentId = agentId
             self.nodeId = nodeId
+            self.prewarm = prewarm
             self.providerKind = providerKind
             self.refresh = refresh
         }

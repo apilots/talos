@@ -97,7 +97,10 @@ struct SessionConversationView: View {
             FilePreviewSheet(scope: store.scope, projectID: store.projectID, target: $0)
         }
         .sheet(isPresented: $pickingScope) {
-            ConversationScopePicker(store: store) { store = $0 }
+            ConversationScopePicker(store: store) { next in
+                store.leaveDraftIfUnsent()
+                store = next
+            }
         }
         .navigationDestination(isPresented: Binding(
             get: { forkedSession != nil }, set: { if !$0 { forkedSession = nil } }
@@ -145,6 +148,7 @@ struct SessionConversationView: View {
         .onDisappear {
             submission?.cancel()
             readingHistory?.cancel()
+            store.leaveDraftIfUnsent()
             store.flush()
         }
     }

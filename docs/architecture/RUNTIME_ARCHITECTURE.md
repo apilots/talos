@@ -124,9 +124,37 @@ Service verifies the stored Provider and Agent identity before reflection.
 
 Each cached Talos Session lazily starts its own ACP process and SDK connection.
 Turns reuse that connection. A disconnect, cancellation or close affects only
-that Session. A catalog lookup without a live attachment uses a temporary
-probe. Unix uses the SDK process group and Windows uses a kill-on-close Job
+that Session. A catalog lookup without a live attachment or an
+`agentProvider/accountStatus` probe uses a temporary connection. After the read
+finishes, the probe starts graceful drain inside its `RunTaskGroup` driver and
+returns without waiting for slow adapter exit. Each provider instance allows up
+to 4 concurrent background drains and falls back to inline shutdown when that
+limit is saturated. Background cleanup errors are reported through
+`talos_logging::report_error` without failing a completed read, and provider
+shutdown waits for all draining probes to exit. Unix uses the SDK process group
+and Windows uses a kill-on-close Job
 Object with the SDK byte-stream transport.
+
+The Computer caches provider model catalogs on disk for
+`agent.acp.model_catalog_ttl_secs` (default 86400). The cache is scoped by
+provider launch, state directory, user and workspace. Attached Sessions retain
+their live options. Model reads and refreshes never query account status.
+`agentProvider/accountStatus` reads authentication, billing and quota separately
+and caches successful observations in memory for `agent.acp.account_status_ttl_secs`
+(default 300). Pi uses model routes to identify its upstream services.
+Each read accepts `refresh: true` to bypass its own cache. Zero disables reuse
+between requests. A configuration reload applies new TTLs on the next request.
+Clients display the returned observations and request a refresh on user action.
+
+For new Standard user chats without a project binding, clients may send an
+explicit `prewarm: "draft"` or `prewarm: "leave"` intent hint on `model/list`.
+Only opted-in providers (Codex and Claude) prewarm a workspace-root Standard
+connection and native `session/new` after `agent.acp.prewarm_debounce_ms`
+(default 300) and expire unused candidates after `agent.acp.prewarm_ttl_secs`
+(default 30, zero disables prewarming). Each provider instance bounds concurrent
+warming and retiring workers to 4, persists no Talos history or native binding
+until atomic first-turn adoption, and reaps discarded or expired candidates
+asynchronously under `RunTaskGroup` and provider shutdown supervision.
 
 Each ACP Harness checks for eligible idle processes every 1–30 seconds
 and releases the oldest first. `agent.acp.idle_timeout_secs` defaults to 1800 and

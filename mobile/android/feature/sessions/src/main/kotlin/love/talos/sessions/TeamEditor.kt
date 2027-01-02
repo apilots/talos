@@ -52,7 +52,7 @@ internal fun TeamEditor(
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
+    var retry by remember(draft.provider) { mutableIntStateOf(0) }
     var providers by remember { mutableStateOf(emptyList<String>()) }
     var catalog by remember(draft.provider) { mutableStateOf<ProviderCatalog?>(null) }
     val configuring = action == TeamAction.EDIT || action == TeamAction.ADD
@@ -83,7 +83,7 @@ internal fun TeamEditor(
                 }
                 return@LaunchedEffect
             }
-            catalog = gateway.providerCatalog(draft.provider, original?.id)
+            catalog = gateway.providerCatalog(draft.provider, original?.id, refresh = retry > 0)
         } catch (_: TalosException) {
             loadFailed = true
         }
@@ -118,6 +118,11 @@ internal fun TeamEditor(
                             draft.provider) { if (draft.provider != it) draft = draft.copy(provider = it, selection = null) }
                     } else {
                         Text(stringResource(R.string.team_provider) + " · " + providerName(draft.provider))
+                    }
+                    if (draft.provider != "kernel") {
+                        TextButton(onClick = { catalog = null; retry++ }) {
+                            Text(stringResource(R.string.provider_refresh_models))
+                        }
                     }
                     catalog?.let { models ->
                         val options = draft.selection ?: original?.metadata?.options(draft.provider, models)

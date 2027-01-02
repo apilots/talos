@@ -56,12 +56,13 @@ private fun effortLabel(value: String) = when (value) {
 fun ProviderSheet(
     gateway: Gateway, computer: String, sessionId: String?, provider: String, options: ProviderOptions?,
     locked: Boolean, onOptions: (ProviderOptions) -> Unit, onDismiss: () -> Unit, agentId: String? = null,
+    projectId: String? = null,
 ) {
     val creating = sessionId == null
     var draft by remember(gateway, sessionId) { mutableStateOf(options ?: ProviderOptions(provider)) }
     val kind = if (creating) draft.provider else provider
     val scope = rememberCoroutineScope()
-    var revision by remember { mutableIntStateOf(0) }
+    var revision by remember(gateway, sessionId, kind, agentId) { mutableIntStateOf(0) }
     var providers by remember(gateway) { mutableStateOf(emptyList<String>()) }
     var showProviders by remember { mutableStateOf(false) }
     var current by remember(gateway, sessionId, kind, agentId, revision) { mutableStateOf<ProviderSettings?>(null) }
@@ -71,19 +72,21 @@ fun ProviderSheet(
     var confirmation by remember(kind, current, locked) { mutableStateOf<ProviderChange.Permission?>(null) }
     val writable = !locked && !saving && failure == null
     LaunchedEffect(gateway, sessionId, kind, agentId, revision) {
+        val refresh = revision > 0
         try {
             if (sessionId == null) {
                 // Only overlap a previously verified choice. Revalidate before
                 // publishing either selection, even when its catalog returns first.
+                val prewarm = if (projectId == null) "draft" else null
                 val fresh = coroutineScope {
-                    val early = if (kind in providers) async { gateway.providerCatalog(kind) } else null
+                    val early = if (kind in providers) async { gateway.providerCatalog(kind, refresh = refresh, prewarm = prewarm) } else null
                     val available = gateway.providers()
                     ensureActive()
                     providers = available
                     if (kind !in available) {
                         early?.cancel()
                         null
-                    } else early?.await() ?: gateway.providerCatalog(kind)
+                    } else early?.await() ?: gateway.providerCatalog(kind, refresh = refresh, prewarm = prewarm)
                 } ?: run {
                     failure = R.string.provider_unavailable
                     return@LaunchedEffect
@@ -101,7 +104,7 @@ fun ProviderSheet(
                 )
                 onOptions(draft)
             } else {
-                val fresh = gateway.providerSettings(sessionId, kind, agentId)
+                val fresh = gateway.providerSettings(sessionId, kind, agentId, refresh)
                 currentCoroutineContext().ensureActive()
                 current = fresh
                 catalog = fresh.catalog
@@ -149,6 +152,11 @@ fun ProviderSheet(
             Text(stringResource(if (agentId == null) R.string.provider_title else R.string.provider_model_title),
                 Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             if (saving) CircularProgressIndicator(Modifier.size(22.dp))
+            if (!showProviders && kind != "kernel") {
+                IconButton({ revision++ }, enabled = !saving && (catalog != null || failure != null)) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.provider_refresh_models))
+                }
+            }
             IconButton({ if (showProviders) showProviders = false else onDismiss() }, enabled = !saving) {
                 Icon(Icons.Default.Close, stringResource(R.string.queue_panel_close))
             }

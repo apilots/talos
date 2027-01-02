@@ -570,11 +570,13 @@ impl SessionService {
                 provider_kind: None,
                 agent_id: Some(agent_id.to_owned()),
                 refresh: false,
+                prewarm: None,
             },
             None => agent_protocol::ModelListParams {
                 provider_kind: Some(params.provider_kind),
                 agent_id: None,
                 refresh: false,
+                prewarm: None,
             },
         };
         let catalog = environment

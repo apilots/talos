@@ -7,6 +7,7 @@ macro_rules! gateway_api_manifest {
     ($cb:ident) => {
         $cb! {
             (AgentProviderList, "agentProvider/list", list_agent_providers, $crate::__reexports::talos_types::GetNodeRequest, $crate::__reexports::talos_types::AgentProviderListResponse, [], obj, normal, req_node_id);
+            (AgentProviderAccountStatus, "agentProvider/accountStatus", agent_provider_account_status, $crate::__reexports::talos_types::AgentProviderAccountStatusRequest, $crate::__reexports::talos_types::AgentProviderAccountStatusResponse, [], obj, normal, req_node_id);
             (AgentTeamList, "agentTeam/list", list_agent_teams, $crate::__reexports::talos_types::AgentTeamListRequest, $crate::__reexports::talos_types::AgentTeamListResponse, [], obj, normal, opt_node_id);
             (AgentTeamCreate, "agentTeam/create", create_agent_team, $crate::__reexports::talos_types::AgentTeamCreateRequest, $crate::__reexports::talos_types::AgentTeam, [], obj, normal, opt_node_id);
             (AgentList, "agent/list", list_agents, $crate::__reexports::talos_types::AgentListRequest, $crate::__reexports::talos_types::AgentListResponse, [], obj, normal, opt_node_id);

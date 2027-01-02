@@ -36,7 +36,7 @@ export function ChatComposer({
   permissionModeDisabled = false, onPermissionModeChange,
   isStreaming, isCancelling = false,
   contextUsage, sessionTotalTokens,
-  agentProviderPicker, models, selectedModel, onModelChange, permissionModes,
+  agentProviderPicker, modelRefresh, models, selectedModel, onModelChange, permissionModes,
   projects, activeProjectId, onProjectChange, onCreateProject,
   reasoningLevel: configuredReasoningLevel, onReasoningLevelChange,
   showProjectSelector = true,
@@ -128,7 +128,7 @@ export function ChatComposer({
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} hideAutomationRows={hideAutomationRows} /> : null}
         {sideCommand && checkingSide && <p role="status" className="px-5 pt-3 text-xs text-muted">{t("chat:sideChat.unavailable")}</p>}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
-        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
+        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, modelRefresh, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 
         <ComposerAttachmentTray
           disabled={Boolean(attachmentsDisabled)}
@@ -213,7 +213,7 @@ export function ChatComposer({
             automationMode={pendingMode && <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} />}
             {...{
               agentProviderPicker, canSubmit, compact, contextUsage, disabled, isBusy: isBusy && !(sideCommand && onSide), isCancelling,
-              modelTriggerRef, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,
+              modelTriggerRef, modelRefresh, onCancel, onModelChange, onReasoningLevelChange, reasoningLevel,
               selectedModel, sessionTotalTokens,
             }}
             models={modelSetupRequired || (compact && showProjectSelector) ? undefined : models}

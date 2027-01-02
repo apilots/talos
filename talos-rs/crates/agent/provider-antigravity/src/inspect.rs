@@ -48,7 +48,7 @@ impl AcpProviderInspector for AntigravityInspector {
                 });
             match cli {
                 Ok(status) => Ok(merge_account_status(acp, Some(status))),
-                Err(error) if !ctx.refresh => {
+                Err(error) if !ctx.refresh && acp.is_some() => {
                     talos_logging::report_error(&error);
                     Ok(acp)
                 }

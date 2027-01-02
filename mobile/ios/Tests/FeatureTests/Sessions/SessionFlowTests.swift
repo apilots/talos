@@ -71,7 +71,7 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
 
     func setDefaultMode(_ mode: SessionPermissionMode) { defaultMode = mode }
 
-    func sessionCatalog(provider: String) async throws -> SessionCatalog {
+    func sessionCatalog(provider: String, refresh: Bool = false) async throws -> SessionCatalog {
         let choices = try await models(provider: provider).map {
             SessionModelChoice(model: $0, toggle: false, reset: .off)
         }
@@ -117,7 +117,7 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
     private var release: CheckedContinuation<Void, Never>?
     func resumeFirstRead() { release?.resume(); release = nil }
 
-    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
+    func sessionPreferences(sessionID: String, provider: String, refresh: Bool = false) async throws -> SessionPreferences {
         preferenceReads += 1
         if preferenceReads == 1 {
             await withCheckedContinuation { release = $0 }

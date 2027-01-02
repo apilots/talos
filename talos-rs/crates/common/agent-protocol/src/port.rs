@@ -32,12 +32,36 @@ pub trait AgentHarness: Send + Sync {
         action: talos_types::SessionActivityAction,
     ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>>;
 
+    fn provider_accounts(
+        &self,
+        _workspace: talos_config::EffectiveWorkspace,
+        _refresh: bool,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentProviderAccountStatusResponse>> {
+        Box::pin(async { Err(talos_error::TalosError::authorization_denied()) })
+    }
+
     /// Query selectors for this Agent's bound conversation without creating a Session.
     fn model_catalog(
         &self,
         workspace: talos_config::EffectiveWorkspace,
         refresh: bool,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>>;
+
+    /// Schedule a server-controlled speculative Standard Session prewarm for a new-chat draft.
+    fn prewarm_standard_session(
+        &self,
+        _workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// Discard any pending or ready speculative Standard Session for this workspace.
+    fn discard_prewarm_standard_session(
+        &self,
+        _workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, ()> {
+        Box::pin(async {})
+    }
 
     /// Only idle checkout management may prepare a native relocation.
     fn relocate_native_session(

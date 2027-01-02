@@ -9,6 +9,7 @@ export {
   createInitialTurnRequest,
   generateSessionId,
   isSessionNotFound,
+  listModels,
   startTimelineTurn,
 } from "./api";
 export { buildSessionInputHistory } from "./session-input-history";

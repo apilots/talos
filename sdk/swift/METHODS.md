@@ -15,6 +15,7 @@ The final column describes Swift transport support in addition to JSON-RPC.
 | agent/read | agentRead | AgentReadRequest | AgentInfo | Dedicated HTTP |
 | agent/send | agentSend | AgentSendRequest | StartTurnResponse | POST /v1/agents/{agentRef.agentId}/send |
 | agent/update | agentUpdate | AgentUpdateRequest | AgentInfo | PUT /v1/agents/{agentRef.agentId} |
+| agentProvider/accountStatus | agentProviderAccountStatus | AgentProviderAccountStatusRequest | AgentProviderAccountStatusResponse | GET /v1/agent-providers/account-status |
 | agentProvider/list | agentProviderList | GetNodeRequest | AgentProviderListResponse | GET /v1/computers/{nodeId}/agent-providers |
 | agentTeam/create | agentTeamCreate | AgentTeamCreateRequest | AgentTeam | POST /v1/agent-teams |
 | agentTeam/list | agentTeamList | AgentTeamListRequest | AgentTeamListResponse | GET /v1/agent-teams |

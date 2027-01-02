@@ -55,6 +55,27 @@ it("isolates model catalogs by bound Agent on the same Computer", async () => {
   expect(agents).toEqual([null, "reviewer", "writer"]);
 });
 
+it("resends the latest draft intent when switching back to a pending provider", async () => {
+  const { http } = account(false);
+  http.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  const { rerender } = renderHook(
+    (kind: "codex" | "claude") => useModelsQuery("computer-a", undefined, kind, "draft"),
+    {
+      initialProps: "codex" as "codex" | "claude",
+      wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
+    },
+  );
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(1));
+  rerender("claude");
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(2));
+  rerender("codex");
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(3));
+  expect(http.mock.calls.map(([url]) => {
+    const query = new URL(requestUrl(url), location.href).searchParams;
+    return [query.get("providerKind"), query.get("prewarm")];
+  })).toEqual([["codex", "draft"], ["claude", "draft"], ["codex", "draft"]]);
+});
+
 function SessionNavigation({ scope }: { scope: string }) {
   const sessionId = useParams().sessionId!;
   const session = useSessionQuery(sessionId);

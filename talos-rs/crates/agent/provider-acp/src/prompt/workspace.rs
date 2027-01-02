@@ -7,17 +7,24 @@ pub(crate) async fn session_instructions(
     session: &AgentSessionContext,
     supports_system_prompt: bool,
 ) -> AgentResult<Option<String>> {
+    workspace_instructions(&session.workspace, supports_system_prompt).await
+}
+
+pub(crate) async fn workspace_instructions(
+    workspace: &talos_config::EffectiveWorkspace,
+    supports_system_prompt: bool,
+) -> AgentResult<Option<String>> {
     if supports_system_prompt {
-        Ok(Some(instructions(session).await?))
+        Ok(Some(instructions(workspace).await?))
     } else {
         Ok(None)
     }
 }
 
 /// Native Agents own project rules; mutable Memory does not belong in stable Session instructions.
-async fn instructions(session: &AgentSessionContext) -> AgentResult<String> {
+async fn instructions(workspace: &talos_config::EffectiveWorkspace) -> AgentResult<String> {
     let config = talos_prompt::PromptBuildConfig {
-        workspace_dir: session.workspace.root.to_string_lossy().into_owned(),
+        workspace_dir: workspace.root.to_string_lossy().into_owned(),
         ..Default::default()
     };
     talos_prompt::PromptBuilder::new()
@@ -42,7 +49,7 @@ pub(super) async fn append_updates(
     if let Some(delivered) = delivered_instructions {
         revision.instructions = Some(delivered.to_owned());
     } else {
-        let text = instructions(session).await?;
+        let text = instructions(&session.workspace).await?;
         let fingerprint = instructions_fingerprint(&text);
         if previous.instructions.as_deref() != Some(fingerprint.as_str()) {
             updates.push(text);

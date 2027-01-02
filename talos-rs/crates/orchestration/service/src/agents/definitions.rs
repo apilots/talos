@@ -21,6 +21,7 @@ pub struct AgentDefinitions {
     definitions: Arc<RwLock<Vec<AgentRuntime>>>,
     target_harnesses: crate::agents::InstanceHarnesses,
     retired: crate::agents::retired::RetiredHarnesses,
+    prewarm_intent: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AgentRuntime {
@@ -88,6 +89,7 @@ impl AgentDefinitions {
             definitions: Arc::new(RwLock::new(definitions)),
             target_harnesses,
             retired: crate::agents::retired::RetiredHarnesses::default(),
+            prewarm_intent: Arc::default(),
         })
     }
 
@@ -142,14 +144,33 @@ impl AgentDefinitions {
         }
     }
 
+    async fn discard_shared_prewarms(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+        except: Option<AgentProviderKind>,
+    ) {
+        for other in AgentProviderKind::ALL {
+            if Some(other) != except {
+                if let Ok(other_harness) = self
+                    .target_harnesses
+                    .harness(&ProviderInstanceKey::Shared(other))
+                {
+                    other_harness
+                        .discard_prewarm_standard_session(workspace.clone())
+                        .await;
+                }
+            }
+        }
+    }
+
     /// Discover a Provider's model catalog using the ordinary `Provider` harness.
     pub(crate) async fn provider_models(
         &self,
         context: &EnvironmentContext,
         kind: AgentProviderKind,
         refresh: bool,
+        prewarm: Option<talos_types::ModelPrewarmIntent>,
     ) -> TalosResult<talos_types::ModelListResponse> {
-        self.require_default_provider(kind)?;
         let config = self
             .factory
             .config()
@@ -164,7 +185,23 @@ impl AgentDefinitions {
             &context.user_id,
         )?;
         let key = ProviderInstanceKey::Shared(kind);
-        let harness = self.target_harnesses.harness(&key)?;
+        let harness = if let Some(intent) = prewarm {
+            // Order selection and discard together. No catalog I/O, native startup or
+            // process reaping runs under this lock, and late catalog replies do nothing.
+            let _intent = self.prewarm_intent.lock().await;
+            let draft = intent == talos_types::ModelPrewarmIntent::Draft;
+            self.discard_shared_prewarms(&workspace, draft.then_some(kind))
+                .await;
+            let harness = self.catalog_harness(&key)?;
+            if draft {
+                if let Err(error) = harness.prewarm_standard_session(workspace.clone()).await {
+                    talos_logging::report_error(&error);
+                }
+            }
+            harness
+        } else {
+            self.catalog_harness(&key)?
+        };
         harness
             .model_catalog(workspace, refresh)
             .await?
