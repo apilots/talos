@@ -100,9 +100,9 @@ impl ConnectorManager {
                         && binding.pending_work_count == 0
                         && binding.active_work_count == 0
                         && (active.reason == CleanupReason::PlannedShutdown
-                            || !binding
+                            || binding
                                 .update_handoff_until
-                                .is_some_and(|until| now < until))
+                                .is_none_or(|until| now >= until))
                     {
                         candidates.push(CleanupCandidate {
                             node_id: binding.node_id.clone(),
@@ -123,9 +123,9 @@ impl ConnectorManager {
                     && self.live_demand_count(&binding.node_id) == 0
                     && binding.pending_work_count == 0
                     && binding.active_work_count == 0
-                    && !binding
+                    && binding
                         .update_handoff_until
-                        .is_some_and(|until| now < until)
+                        .is_none_or(|until| now >= until)
                 {
                     candidates.push(CleanupCandidate {
                         node_id: binding.node_id.clone(),
@@ -245,6 +245,7 @@ impl ConnectorManager {
             report.processed += 1;
             self.process_single_cleanup_job(job, &mut report).await?;
         }
+        self.prune_expired_hints();
 
         let active = self.store.list_active_cleanup_jobs(1000).await?;
         let now_after = self.clock.now_secs();
@@ -374,6 +375,9 @@ impl ConnectorManager {
                         .lock()
                         .expect("credentials mutex")
                         .remove(&claimed.node_id, claimed.revision);
+                    if claimed.state == CleanupJobState::DeletingProvider {
+                        self.clear_hint(&claimed.node_id);
+                    }
                     job = *claimed;
                 }
                 ClaimCleanupResult::CancelledStale
@@ -420,6 +424,7 @@ impl ConnectorManager {
                         .lock()
                         .expect("credentials mutex")
                         .remove(&updated.node_id, updated.revision);
+                    self.clear_hint(&updated.node_id);
                     if let Some(authority) = self.dispatch.authority.get() {
                         authority.invalidate_computer_incarnation(&updated.node_id, None);
                     }
@@ -549,6 +554,7 @@ impl ConnectorManager {
                     .lock()
                     .expect("credentials mutex")
                     .remove(&job.node_id, job.revision);
+                self.clear_hint(&job.node_id);
                 if job.reason == CleanupReason::Unlinked {
                     self.demands
                         .lock()

@@ -11,11 +11,19 @@ use talos_error::TalosResult;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+const HINT_TTL_SECS: i64 = 30;
+
+#[derive(Clone, Copy)]
+struct HintEntry {
+    revision: u64,
+    expires_at: i64,
+}
+
 #[derive(Default)]
 pub(super) struct Dispatch {
     pub(super) wake: Notify,
     pub(super) authority: OnceLock<GrantAuthority>,
-    hints: Mutex<HashMap<String, u64>>,
+    hints: Mutex<HashMap<String, HintEntry>>,
     calls: Mutex<(i64, u32, u32)>,
 }
 
@@ -77,7 +85,15 @@ impl ConnectorManager {
                 }
                 work += 1;
             } else if b.state == RouteBindingState::Draining {
-                self.hint(&b.node_id, b.revision.saturating_add(1));
+                if directory
+                    .live_lease_snapshot(&b.node_id, &b.owner_user_id)
+                    .await
+                    .is_some()
+                {
+                    self.hint(&b.node_id, b.revision.saturating_add(1));
+                } else {
+                    self.clear_hint(&b.node_id);
+                }
             }
             if work >= self.config.scan_job_budget.clamp(1, 32) {
                 break;
@@ -88,6 +104,7 @@ impl ConnectorManager {
         {
             *cursor = None;
         }
+        self.prune_expired_hints();
         self.scan_with_directory(directory).await?;
         let result = self
             .process_cleanup_jobs(self.config.scan_job_budget.clamp(1, 32))
@@ -107,6 +124,7 @@ impl ConnectorManager {
         }
         let stopped = self.store.retain_stopped(b, self.clock.now_secs()).await?;
         if stopped {
+            self.clear_hint(&b.node_id);
             self.dispatch.wake.notify_one();
         }
         Ok(stopped)
@@ -154,18 +172,55 @@ impl ConnectorManager {
         Ok(())
     }
 
-    fn hint(&self, node: &str, revision: u64) {
+    pub(super) fn hint(&self, node: &str, revision: u64) {
+        let cap = self.config.effective_deployment_max_slots();
+        if cap == 0 {
+            return;
+        }
+        let now = self.clock.now_secs();
         let mut hints = self.dispatch.hints.lock().expect("connector hints");
-        if hints.len() < self.config.effective_deployment_max_slots() || hints.contains_key(node) {
-            hints.insert(node.into(), revision);
+        hints.retain(|_, entry| entry.expires_at > now);
+        if hints.len() >= cap && !hints.contains_key(node) {
+            if let Some(oldest_key) = hints
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(k, _)| k.clone())
+            {
+                hints.remove(&oldest_key);
+            }
+        }
+        if hints.len() < cap || hints.contains_key(node) {
+            hints.insert(
+                node.into(),
+                HintEntry {
+                    revision,
+                    expires_at: now.saturating_add(HINT_TTL_SECS),
+                },
+            );
         }
     }
-    pub(crate) fn take_hint(&self, node: &str) -> Option<u64> {
+
+    pub(super) fn clear_hint(&self, node: &str) {
+        let now = self.clock.now_secs();
+        let mut hints = self.dispatch.hints.lock().expect("connector hints");
+        hints.remove(node);
+        hints.retain(|_, entry| entry.expires_at > now);
+    }
+
+    pub(super) fn prune_expired_hints(&self) {
+        let now = self.clock.now_secs();
         self.dispatch
             .hints
             .lock()
             .expect("connector hints")
-            .remove(node)
+            .retain(|_, entry| entry.expires_at > now);
+    }
+
+    pub(crate) fn take_hint(&self, node: &str) -> Option<u64> {
+        let now = self.clock.now_secs();
+        let mut hints = self.dispatch.hints.lock().expect("connector hints");
+        hints.retain(|_, entry| entry.expires_at > now);
+        hints.remove(node).map(|entry| entry.revision)
     }
 
     // Per-service conservative pilot ceiling, including retries. Leave a

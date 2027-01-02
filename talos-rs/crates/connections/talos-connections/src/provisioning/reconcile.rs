@@ -77,6 +77,7 @@ impl ConnectorManager {
                             .lock()
                             .expect("credentials mutex")
                             .remove(&binding.node_id, binding.revision);
+                        self.clear_hint(&binding.node_id);
                     }
                 }
                 return Ok(ReconcileOutcome::NothingPending {
@@ -134,6 +135,7 @@ impl ConnectorManager {
                         .lock()
                         .expect("credentials mutex")
                         .remove(&binding.node_id, binding.revision);
+                    self.clear_hint(&binding.node_id);
                     return Ok(ReconcileOutcome::StaleFenced {
                         node_id: binding.node_id,
                         revision: binding.revision,
@@ -159,6 +161,7 @@ impl ConnectorManager {
                         provisioned.connector_credential,
                         finish_now,
                     );
+                    self.hint(&binding.node_id, binding.revision);
                     Ok(ReconcileOutcome::Provisioned {
                         node_id: binding.node_id,
                         revision: binding.revision,
@@ -622,6 +625,7 @@ impl ConnectorManager {
             .lock()
             .expect("demand mutex")
             .clear_node(node_id);
+        self.clear_hint(node_id);
 
         let job_id = format!("cln-{}", Uuid::new_v4().simple());
         let fenced = self
@@ -656,6 +660,7 @@ impl ConnectorManager {
                 .lock()
                 .expect("credentials mutex")
                 .remove(&binding.node_id, binding.revision);
+            self.clear_hint(&binding.node_id);
             if let Some(authority) = self.dispatch.authority.get() {
                 authority.invalidate_computer_incarnation(&binding.node_id, None);
             }

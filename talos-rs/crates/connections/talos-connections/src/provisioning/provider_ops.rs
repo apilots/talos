@@ -234,6 +234,7 @@ impl ConnectorManager {
                         check_now,
                     );
                     self.store.upsert_abandoned_create_cleanup_job(&job).await?;
+                    self.clear_hint(&binding.node_id);
                     return Ok(Some(ReconcileOutcome::Failed {
                         node_id: binding.node_id.clone(),
                         error: "abandoned provisioning left residual DNS records; cleanup enqueued"
@@ -251,6 +252,7 @@ impl ConnectorManager {
                         check_now,
                     )
                     .await?;
+                self.clear_hint(&binding.node_id);
                 Ok(Some(ReconcileOutcome::NothingPending {
                     node_id: binding.node_id.clone(),
                 }))
