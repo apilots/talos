@@ -222,18 +222,6 @@ pub(crate) fn native_attachment_incarnation(attachment: &RelayAttachment) -> Str
 }
 
 #[derive(Clone)]
-enum TargetFence {
-    Published {
-        lease_cancel: CancellationToken,
-        incarnation_cancel: CancellationToken,
-    },
-    Attached {
-        attachment: RelayAttachment,
-        lease_cancel: CancellationToken,
-    },
-}
-
-#[derive(Clone)]
 pub(crate) struct Admission {
     control: Arc<RouteControl>,
     account: String,
@@ -242,8 +230,8 @@ pub(crate) struct Admission {
     epoch: String,
     deployment: u64,
     computer: String,
-    incarnation: String,
-    target: TargetFence,
+    attachment: RelayAttachment,
+    lease_cancel: CancellationToken,
     proof: CurrentProofRef,
 }
 
@@ -286,28 +274,8 @@ pub(super) fn access_scope(
 impl Admission {
     pub(crate) fn valid(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
-        let target_valid = match &self.target {
-            TargetFence::Published {
-                lease_cancel,
-                incarnation_cancel,
-            } => {
-                !lease_cancel.is_cancelled()
-                    && !incarnation_cancel.is_cancelled()
-                    && self
-                        .control
-                        .host_state_snapshot(&self.computer)
-                        .is_some_and(|host| host.host_incarnation == self.incarnation)
-            }
-            TargetFence::Attached {
-                attachment,
-                lease_cancel,
-            } => {
-                !lease_cancel.is_cancelled()
-                    && attachment.active()
-                    && self.control.host_state_snapshot(&self.computer).is_none()
-            }
-        };
-        target_valid
+        !self.lease_cancel.is_cancelled()
+            && self.attachment.active()
             && self.deployment == self.control.deployment_revision()
             && self.epoch == self.control.authority_epoch()
             && self.proof.verify_current(now, &self.account).is_ok()
@@ -329,31 +297,12 @@ impl Admission {
             return;
         };
         while self.valid() {
-            match &self.target {
-                TargetFence::Published {
-                    lease_cancel,
-                    incarnation_cancel,
-                } => {
-                    tokio::select! {
-                        () = lease_cancel.cancelled() => return,
-                        () = incarnation_cancel.cancelled() => return,
-                        changed = changes.changed() => if changed.is_err() { return; },
-                        // The account token can expire without a control-plane event.
-                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
-                    }
-                }
-                TargetFence::Attached {
-                    attachment,
-                    lease_cancel,
-                } => {
-                    tokio::select! {
-                        () = lease_cancel.cancelled() => return,
-                        () = attachment.cancelled() => return,
-                        changed = changes.changed() => if changed.is_err() { return; },
-                        // The account token can expire or host route-state can be published.
-                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
-                    }
-                }
+            tokio::select! {
+                () = self.lease_cancel.cancelled() => return,
+                () = self.attachment.cancelled() => return,
+                changed = changes.changed() => if changed.is_err() { return; },
+                // The account token can expire without a control-plane event.
+                () = tokio::time::sleep(Duration::from_secs(1)) => {}
             }
         }
     }
@@ -394,10 +343,12 @@ impl RouteControl {
         let control = Arc::clone(self);
         let headers = request.headers();
         let identity = server.authenticate_identity(headers).await?;
-        if !matches!(
-            single_header_value(headers, HEADER_NEGOTIATED_NATIVE_FALLBACK)?,
-            Some("native" | "lan-miss")
-        ) || headers.contains_key("x-talos-route-session")
+        if self.public_forwarder() != PublicForwarderKind::Native
+            || !matches!(
+                single_header_value(headers, HEADER_NEGOTIATED_NATIVE_FALLBACK)?,
+                Some("native" | "lan-miss")
+            )
+            || headers.contains_key("x-talos-route-session")
             || headers.contains_key("x-talos-route-operation")
             || headers.contains_key(header::CONTENT_ENCODING)
         {
@@ -461,50 +412,27 @@ impl RouteControl {
         if !principal_valid {
             return Err(denied());
         }
-        // Prefer the shared Host identity across Direct and Native. A Native-only
-        // Host needs no LAN listener or additional route-state publication.
-        let published = self.host_state_snapshot(computer);
-        let (incarnation, target) =
-            if let Some(host) = published.filter(|h| !h.host_incarnation.trim().is_empty()) {
-                (
-                    host.host_incarnation,
-                    TargetFence::Published {
-                        lease_cancel: host.lease_cancel,
-                        incarnation_cancel: host.incarnation_cancel,
-                    },
-                )
-            } else if self.public_forwarder() == PublicForwarderKind::Native {
-                let attachment = native_attachment(server, &actor, computer).await?;
-                let lease = server
-                    .directory()
-                    .demand_lease(computer, &actor.user_id)
-                    .await;
-                let Some((attachment, (_, lease_cancel))) = attachment
-                    .zip(lease)
-                    .filter(|(a, (_, cancel))| a.active() && !cancel.is_cancelled())
-                else {
-                    return Err(TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Personal computer product connection is unavailable.",
-                    ));
-                };
-                (
-                    native_attachment_incarnation(&attachment),
-                    TargetFence::Attached {
-                        attachment,
-                        lease_cancel,
-                    },
-                )
-            } else {
-                server
-                    .directory()
-                    .authorize_target(&actor, computer)
-                    .await?;
-                return Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Host route-state has not been published for this Computer.",
-                ));
-            };
+        // LAN publication can change during a transfer. Share the Host resource
+        // scope when available, but bind stream lifetime to the actual WSS and lease.
+        let attachment = native_attachment(server, &actor, computer).await?;
+        let lease = server
+            .directory()
+            .demand_lease(computer, &actor.user_id)
+            .await;
+        let Some((attachment, (_, lease_cancel))) = attachment
+            .zip(lease)
+            .filter(|(a, (_, cancel))| a.active() && !cancel.is_cancelled())
+        else {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Personal computer product connection is unavailable.",
+            ));
+        };
+        let incarnation = self
+            .host_state_snapshot(computer)
+            .map(|host| host.host_incarnation)
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| native_attachment_incarnation(&attachment));
         let admission = Admission {
             control,
             account: actor.user_id.clone(),
@@ -513,16 +441,16 @@ impl RouteControl {
             epoch,
             deployment,
             computer: computer.to_owned(),
-            incarnation,
-            target,
+            attachment,
+            lease_cancel,
             proof: proof_ref,
         };
         if !admission.valid() {
             return Err(denied());
         }
-        if let TargetFence::Attached { attachment, .. } = &admission.target {
-            request.extensions_mut().insert(attachment.clone());
-        }
+        request
+            .extensions_mut()
+            .insert(admission.attachment.clone());
         for header in [
             PROOF,
             HEADER_NEGOTIATED_NATIVE_FALLBACK,
@@ -542,8 +470,8 @@ impl RouteControl {
         let target = ResourceAuthority {
             epoch: &admission.epoch,
             deployment: admission.deployment,
-            computer: &admission.computer,
-            incarnation: &admission.incarnation,
+            computer,
+            incarnation: &incarnation,
         };
         let scope = access_scope(
             self.issuer(),
