@@ -4,14 +4,14 @@ import { describeProjectDirectory, isUnboundProject } from "@/shared/types/domai
 import type { ChatComposerProps, ReasoningLevel } from "./ChatComposer.types";
 import { ComposerModelPicker } from "./ComposerModelPicker";
 
-type Props = Pick<ChatComposerProps, "disabled" | "models" | "onModelChange" | "onReasoningLevelChange" | "selectedModel" | "onProjectChange" | "activeProjectId" | "projects"> & {
+type Props = Pick<ChatComposerProps, "disabled" | "models" | "modelRefresh" | "onModelChange" | "onReasoningLevelChange" | "selectedModel" | "onProjectChange" | "activeProjectId" | "projects"> & {
   isBusy: boolean;
   modelTriggerRef: RefObject<HTMLButtonElement | null>;
   setModelPickerOpen: (open: boolean) => void;
   reasoningLevel: ReasoningLevel;
 };
 
-export function ComposerCompactContext({ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }: Props) {
+export function ComposerCompactContext({ disabled, isBusy, modelTriggerRef, models, modelRefresh, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }: Props) {
   const { t } = useTranslation("common");
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border/70 px-3 py-2">
@@ -19,6 +19,7 @@ export function ComposerCompactContext({ disabled, isBusy, modelTriggerRef, mode
         disabled={Boolean(disabled || isBusy)}
         modelTriggerRef={modelTriggerRef}
         models={models}
+        modelRefresh={modelRefresh}
         onModelChange={onModelChange}
         onOpenChange={setModelPickerOpen}
         onReasoningLevelChange={onReasoningLevelChange}

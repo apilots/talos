@@ -6,6 +6,9 @@ extension GatewayAPI {
     public func agentProviderList(_ request: Wire.GetNodeRequest) async throws -> Wire.AgentProviderListResponse {
         try await transport.call("agentProvider/list", params: try GatewayValue.encode(request)).decode(Wire.AgentProviderListResponse.self)
     }
+    public func agentProviderAccountStatus(_ request: Wire.AgentProviderAccountStatusRequest) async throws -> Wire.AgentProviderAccountStatusResponse {
+        try await transport.call("agentProvider/accountStatus", params: try GatewayValue.encode(request)).decode(Wire.AgentProviderAccountStatusResponse.self)
+    }
     public func agentTeamList(_ request: Wire.AgentTeamListRequest) async throws -> Wire.AgentTeamListResponse {
         try await transport.call("agentTeam/list", params: try GatewayValue.encode(request)).decode(Wire.AgentTeamListResponse.self)
     }

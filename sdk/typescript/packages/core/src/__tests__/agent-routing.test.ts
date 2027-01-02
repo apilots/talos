@@ -12,6 +12,7 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
     providerKind: "kernel", avatar: { type: "preset", shape: "orbit", color: "blue" }, modelSelection: null,
   };
   const update: AgentUpdateRequest = { ...create, expectedDefinitionRevision: 2, expectedMetadataRevision: 3 };
+  const status = { nodeId: agentRef.nodeId, providerKind: "codex" as const, refresh: true };
   const read = { agentRef };
   const removal = { agentRef, expectedDefinitionRevision: 4 };
   const send = { agentRef, clientRequestId: "req-1", text: "hello primary" };
@@ -25,6 +26,7 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
   const rpc = new AppServerClient(transport);
   for (const client of [root, scoped, rpc]) {
     await client.agentProviders.list({ nodeId: agentRef.nodeId });
+    await client.agentProviders.accountStatus(status);
     await client.agents.list({ nodeId: agentRef.nodeId });
     await client.agents.read(read);
     await client.agents.create(create);
@@ -38,6 +40,7 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
   const headers = { "x-talos-computer": agentRef.nodeId };
   expect(request.mock.calls).toEqual([
     ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers"],
+    ["https://talos.test/v1/agent-providers/account-status?nodeId=personal%2Fcomputer&providerKind=codex&refresh=true"],
     [`${base}?nodeId=personal%2Fcomputer`],
     [`${route}?nodeId=personal%2Fcomputer`],
     [base, { method: "POST", body: JSON.stringify(create) }],
@@ -46,6 +49,7 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
     [`${route}/send`, { method: "POST", body: JSON.stringify(send) }],
     [`${route}/merge`, { method: "POST", body: JSON.stringify(merge) }],
     ["https://talos.test/v1/computers/personal%2Fcomputer/agent-providers", { headers }],
+    ["https://talos.test/v1/agent-providers/account-status?nodeId=personal%2Fcomputer&providerKind=codex&refresh=true", { headers }],
     [`${base}?nodeId=personal%2Fcomputer`, { headers }],
     [`${route}?nodeId=personal%2Fcomputer`, { headers }],
     [base, { method: "POST", body: JSON.stringify(create), headers }],
@@ -56,6 +60,7 @@ it("attaches x-talos-computer when scoped via forComputer and preserves public i
   ]);
   expect(rpcRequest.mock.calls).toEqual([
     ["agentProvider/list", { nodeId: agentRef.nodeId }],
+    ["agentProvider/accountStatus", status],
     ["agent/list", { nodeId: agentRef.nodeId }], ["agent/read", read], ["agent/create", create],
     ["agent/update", update], ["agent/delete", removal], ["agent/send", send], ["agent/merge", merge],
   ]);

@@ -9,7 +9,7 @@ import {
   getActiveTurn, submitTurnInput,
   clearSession, compactSession, deleteSession, getSession,
   createProject, deleteProject, listProjects, updateProjectName,
-  listModels, updateSessionModel, updateSessionPermissionMode,
+  updateSessionModel, updateSessionPermissionMode,
 } from "../api";
 import { type SessionDetail } from "@/shared/api/computer-queries";
 import { chatKeys, invalidateSessionsQueries, resetSideChats, useConnectionKey } from "./chat-query-keys";
@@ -24,18 +24,7 @@ import { normalizeProjects } from "@/shared/store/ui-slice";
 import { isProjectRemovalPending } from "@/shared/types/domain";
 import type { ProjectView } from "@/shared/types/ui";
 
-export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?: import("@talos/sdk-core").AppProtocol.AgentProviderKind) {
-  const selected = useSelectedComputerId();
-  const scope = useProductScope();
-  const target = nodeId ?? selected;
-  const scopedProviderKind = agentId ? undefined : providerKind;
-  return useQuery({
-    queryKey: [...chatKeys.models(JSON.stringify([scope, target])), { agentId, providerKind: scopedProviderKind }],
-    queryFn: () => listModels(target, agentId, scopedProviderKind),
-    enabled: Boolean(target),
-    staleTime: 60_000,
-  });
-}
+export { useModelsQuery } from "./useModelsQuery";
 
 export function useProjectsQuery(nodeId?: string, available?: boolean, view: "selection" | "sidebar" = "selection") {
   const selected = useSelectedComputerId();

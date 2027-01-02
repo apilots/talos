@@ -10,6 +10,37 @@ pub use talos_config::{
 
 pub type TalosConfig = talos_config::Config;
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentProviderAccountStatusRequest {
+    pub node_id: String,
+    pub provider_kind: crate::AgentProviderKind,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub refresh: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct AgentProviderAccountStatusResponse {
+    pub accounts: Vec<AgentProviderAccount>,
+    /// Observation time in Unix seconds.
+    pub refreshed_at: i64,
+}
+
+/// Optional client intent hint for server-controlled new-chat prewarming.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum ModelPrewarmIntent {
+    /// User selected this provider in a new Standard chat draft.
+    Draft,
+    /// User left the new Standard chat draft without sending.
+    Leave,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
@@ -30,6 +61,10 @@ pub struct ModelListRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(as = "Option<bool>", optional)]
     pub refresh: bool,
+    /// Optional new-chat draft selection/leave hint for server-controlled prewarming.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub prewarm: Option<ModelPrewarmIntent>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
@@ -63,7 +98,7 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
-    /// Provider-reported authentication, billing mode, and quota for each service.
+    /// Legacy field. New clients read agentProvider/accountStatus independently.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentProviderAccount>>", optional)]
     pub accounts: Vec<AgentProviderAccount>,

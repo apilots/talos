@@ -1,4 +1,5 @@
 <resources>
+    <string name="provider_refresh_models">刷新模型列表</string>
     <string name="provider_title">模型与权限</string>
     <string name="provider_model_title">模型与推理强度</string>
     <string name="provider_model">模型</string>

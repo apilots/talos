@@ -751,12 +751,8 @@ async fn model_catalog_isolates_and_caches_per_model_reasoning_across_set_option
 async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones() {
     use talos_types::{ModelListResponse, ReasoningEffort};
 
-    let fixture = capability_fixture("agent.py", &["--partial-probe"], true, false).await;
-    let catalog = |refresh| {
-        fixture
-            .harness
-            .model_catalog(fixture.session.workspace.clone(), refresh)
-    };
+    let args = &["--partial-probe"];
+    let mut fixture = capability_fixture("agent.py", args, true, false).await;
     fn efforts(catalog: &ModelListResponse) -> Option<&[ReasoningEffort]> {
         catalog
             .models
@@ -769,11 +765,14 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
     }
 
     // Discover the snapshot path without warming the inactive model's cache entry.
-    let mut seed = catalog(false).await.unwrap().unwrap();
-    assert!(fixture
-        .requests()
-        .iter()
-        .any(|call| call["event"] == "stdin_eof"));
+    let mut seed = fixture
+        .harness
+        .model_catalog(fixture.session.workspace.clone(), false)
+        .await
+        .unwrap()
+        .unwrap();
+    // Catalog discovery can return before the background probe finishes shutting down.
+    wait_for_exit(&fixture, 1).await;
     let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
         .unwrap()
         .next()
@@ -792,6 +791,28 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
     seed.refreshed_at = Some(0);
     talos_fs::write_json_pretty(&path, &seed).unwrap();
 
+    // Recreate the provider so the first refresh must hydrate from the disk snapshot.
+    fixture.shutdown().await;
+    let provider = make_provider_with(
+        fixture._home.path(),
+        &fixture.log,
+        fixture.journal.clone(),
+        "agent.py",
+        args,
+        true,
+    )
+    .supports_compaction();
+    fixture.harness = bind_harness_for_test(
+        fixture.session.provider_kind,
+        fixture.session.bound_agent_id.as_deref(),
+        provider,
+        fixture.journal.clone(),
+    );
+    let catalog = |refresh| {
+        fixture
+            .harness
+            .model_catalog(fixture.session.workspace.clone(), refresh)
+    };
     let refreshed = catalog(true).await.unwrap().unwrap();
     assert_ne!(refreshed.refreshed_at, seed.refreshed_at);
     assert_eq!(efforts(&refreshed), efforts(&seed));
@@ -985,4 +1006,73 @@ async fn cold_primary_compaction_restores_restrictive_mode_before_prompt() {
             && c["params"]["configId"] == "mode"
             && c["params"]["value"] == "default"));
     shutdown_harness(harness.as_ref()).await;
+}
+
+#[tokio::test]
+async fn codex_active_writer_blocks_only_the_bound_thread_until_manual_retry() {
+    let mut fixture = Fixture::new().await;
+    fixture.shutdown().await;
+    fixture.session.provider_kind = talos_types::AgentProviderKind::Codex;
+    fixture.harness = fixture.reopen();
+    fixture.run_ok("session-1", "seed", "fast").await;
+    fixture.shutdown().await;
+
+    let saved = fixture.log.with_extension("native-1.json");
+    let set_blocked = |blocked: bool| {
+        let mut native: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+        native["writerBlocked"] = blocked.into();
+        std::fs::write(&saved, serde_json::to_vec(&native).unwrap()).unwrap();
+    };
+    set_blocked(true);
+    fixture.harness = fixture.reopen();
+    let params = fixture.params("session-1", "blocked", "fast");
+    let identity = params.context.identity();
+    let (live, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    let AgentRunSettlement::Finished { result, .. } = settlement else {
+        panic!("expected finished settlement");
+    };
+    let error = result.unwrap_err();
+    assert!(std::error::Error::source(&error).is_none());
+    assert!(error
+        .diagnostic_message()
+        .contains("tool_call_count=0 last_tool_call=none"));
+    let public = error.to_api_error();
+    assert_eq!(public.code, ErrorCode::Conflict);
+    assert_eq!(
+        public.localization,
+        Some(talos_error::ErrorLocalization::CodexThreadActiveWriter)
+    );
+    let stored = fixture.journal.turn_events(&identity).await.unwrap();
+    for events in [&live, &stored] {
+        let AgentEventPayload::TurnFailed(failure) = &events.last().unwrap().payload else {
+            panic!("expected TurnFailed");
+        };
+        assert_eq!(failure.error, public);
+        assert!(!failure.retryable);
+        for secret in ["SECRET_MARKER", "native-1"] {
+            assert!(!format!("{error:?} {failure:?}").contains(secret));
+        }
+    }
+    fixture.assert_method_counts(&[
+        ("session/new", 1),
+        ("session/resume", 1),
+        ("session/prompt", 1),
+    ]);
+    fixture.run_ok("session-2", "other", "fast").await;
+    set_blocked(false);
+    fixture.run_ok("session-1", "manual", "fast").await;
+    fixture.assert_method_counts(&[
+        ("session/new", 2),
+        ("session/resume", 2),
+        ("session/prompt", 3),
+    ]);
+    let calls = fixture.requests();
+    let last = calls
+        .iter()
+        .rev()
+        .find(|c| c["method"] == "session/prompt")
+        .unwrap();
+    assert_eq!(last["params"]["sessionId"], "native-1");
+    fixture.shutdown().await;
 }

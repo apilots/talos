@@ -37,6 +37,17 @@ pub(crate) async fn status(
     // Read the active account last so the first refresh sees that update.
     let quota = handle.quota().await;
     let auth = handle.authentication().await?;
+    // A failed quota read cannot override an explicit sign-out.
+    if auth
+        .as_ref()
+        .is_some_and(|a| a.state == schema::AuthState::Unauthenticated)
+    {
+        return Ok(AgentAccountStatus {
+            authentication: Some(AgentAuthenticationState::Unauthenticated),
+            billing_mode: None,
+            quota: None,
+        });
+    }
     // An unavailable quota must not hide a successful authentication read.
     let mut quota = match quota {
         Ok(quota) => quota,

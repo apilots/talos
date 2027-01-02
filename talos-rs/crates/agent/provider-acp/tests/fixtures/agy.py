@@ -93,6 +93,9 @@ for line in sys.stdin:
                 send(id=old_rid, result={"stopReason": "end_turn"})
         send(id=rid, result={"state": "authenticated"})
     elif method == "session/new":
+        if "--fail-session-new" in sys.argv:
+            send(id=rid, error={"code": -32603, "message": "probe read failed"})
+            continue
         sid = str(len(sessions) + 1)
         sessions[sid] = {"model": "default", "mode": "default"}
         result = {"sessionId": sid, "configOptions": options(sessions[sid])}
@@ -256,3 +259,17 @@ for line in sys.stdin:
                 send(id=pending.pop(rid), result={"stopReason": "end_turn"})
     else:
         raise AssertionError(request)
+
+if "--exit-gate" in sys.argv:
+    import time
+    gate = Path(sys.argv[sys.argv.index("--exit-gate") + 1])
+    with log.with_suffix(".draining").open("a") as marker:
+        marker.write(f"{os.getpid()}\n")
+        marker.flush()
+    while not gate.exists():
+        time.sleep(0.01)
+    with log.with_suffix(".exited").open("a") as marker:
+        marker.write(f"{os.getpid()}\n")
+        marker.flush()
+    if "--exit-error" in sys.argv:
+        sys.exit(1)

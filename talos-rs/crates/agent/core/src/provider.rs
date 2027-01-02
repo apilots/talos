@@ -336,6 +336,16 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         None
     }
 
+    fn provider_accounts(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+        _kind: talos_types::AgentProviderKind,
+        _refresh: bool,
+    ) -> impl Future<Output = AgentResult<talos_types::AgentProviderAccountStatusResponse>> + Send
+    {
+        async { Err(talos_error::TalosError::authorization_denied()) }
+    }
+
     /// Providers with their own model catalog can discover it without a prompt.
     fn model_catalog(
         &self,
@@ -347,6 +357,30 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         _refresh: bool,
     ) -> impl Future<Output = AgentResult<Option<talos_types::ModelListResponse>>> + Send {
         async { Ok(None) }
+    }
+
+    /// Fill a shared catalog and wait for discovery even if an older list exists.
+    fn prefetch_model_catalog(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Schedule a speculative Standard Session prewarm for a new-chat draft.
+    fn prewarm_standard_session(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
+
+    /// Discard any pending or ready speculative Standard Session for this workspace.
+    fn discard_prewarm_standard_session(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+    ) -> impl Future<Output = ()> + Send {
+        async {}
     }
 
     /// Acquire or reconstruct one in-process Agent Session handle.

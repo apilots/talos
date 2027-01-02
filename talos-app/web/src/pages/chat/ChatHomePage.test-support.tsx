@@ -31,6 +31,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
       <span data-testid="composer-model">{selectedModel}</span>
       <span data-testid="composer-reasoning">{reasoningLevel}</span>
       <span data-testid="composer-permission">{permissionMode}</span>
+      <button onClick={() => props.onModelChange?.("ollama:llama-3.3")}>Select Llama</button>
       <button onClick={() => onPermissionModeChange?.("approveForMe")}>Approve for me</button>
       <button onClick={() => void onSend([])}>Send</button>
       <button onClick={() => void onSend([], "goal")}>Send Goal</button>

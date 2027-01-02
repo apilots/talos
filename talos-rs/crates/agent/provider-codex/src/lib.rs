@@ -77,6 +77,7 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     ]);
     AcpProvider::new(params, permissions)
         .map(AcpProvider::supports_compaction)
+        .map(AcpProvider::supports_prewarm)
         .map(|provider| provider.with_primary_modes(&["read-only"]))
         .map(|provider| provider.with_inspector(Arc::new(CodexInspector)))
 }

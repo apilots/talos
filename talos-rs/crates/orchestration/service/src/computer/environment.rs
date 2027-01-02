@@ -185,9 +185,12 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            Ok(crate::agents::catalog::provider_availability(
-                self.definitions.as_ref(),
-            ))
+            let providers =
+                crate::agents::catalog::provider_availability(self.definitions.as_ref());
+            if let Some(agents) = &self.definitions {
+                agents.prefetch_catalogs(&context, &providers);
+            }
+            Ok(providers)
         })
     }
 
@@ -364,6 +367,7 @@ impl NodeEnvironment for Manager {
                             provider_kind: Some(*provider_kind),
                             agent_id: None,
                             refresh: false,
+                            prewarm: None,
                         },
                     )
                     .await?;
@@ -533,6 +537,18 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<WorkspaceInfoResponse>> {
         self.workspace.workspace_info(context)
     }
+    fn agent_provider_account_status(
+        &self,
+        context: EnvironmentContext,
+        params: agent_protocol::ModelListParams,
+    ) -> AgentFuture<'_, TalosResult<AgentProviderAccountStatusResponse>> {
+        Box::pin(async move {
+            actor(&context)?;
+            crate::model::validate_selection(params.provider_kind, params.agent_id.as_deref())?;
+            self.agents()?.provider_accounts(&context, params).await
+        })
+    }
+
     fn list_models(
         &self,
         context: EnvironmentContext,

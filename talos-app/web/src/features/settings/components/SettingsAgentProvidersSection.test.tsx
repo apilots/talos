@@ -18,11 +18,13 @@ vi.mock("@/features/computers", () => ({
 
 const config = { get: vi.fn(), update: vi.fn() };
 const list = vi.fn();
+const accountStatus = vi.fn();
 const target = { nodeId: "computer-b" };
 const model = { provider: "openai", id: "a" };
 
 beforeEach(() => {
-  const agentProviders = { list: vi.fn().mockResolvedValue({ data: [
+  accountStatus.mockResolvedValue({ accounts: [], refreshedAt: 100 });
+  const agentProviders = { accountStatus, list: vi.fn().mockResolvedValue({ data: [
     { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
     { providerKind: "claude", available: false, unavailableReason: "missingCli" },
     { providerKind: "pi", available: false, unavailableReason: "missingNpm" },
@@ -63,6 +65,55 @@ it("confirms a permission-only override on the selected Computer without pinning
   }, target));
   expect(confirm).toHaveBeenCalledTimes(2);
   await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+});
+
+it("refreshes only the selected provider and keeps model and account requests independent", async () => {
+  accountStatus.mockRejectedValueOnce(new Error("Quota unavailable"));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(await screen.findByRole("combobox", { name: "Agent Provider" }), "Codex");
+  await screen.findByRole("button", { name: "Refresh account and quota" });
+  expect(await screen.findByRole("alert")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: /Alpha/ })).toBeEnabled();
+  expect(accountStatus).toHaveBeenCalledWith({ ...target, providerKind: "codex" });
+  click("Refresh models");
+  await waitFor(() => expect(list).toHaveBeenCalledWith({ ...target, providerKind: "codex", refresh: true }));
+  expect(accountStatus).toHaveBeenCalledTimes(1);
+  const calls = list.mock.calls.length;
+  click("Refresh account and quota");
+  await waitFor(() => expect(accountStatus).toHaveBeenCalledWith({ ...target, providerKind: "codex", refresh: true }));
+  expect(list).toHaveBeenCalledTimes(calls);
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+});
+
+it("keeps subscription quotas across model refresh and updates them on account refresh", async () => {
+  const subscription = (usedPercent: number): import("@talos/sdk-core").AppProtocol.AgentProviderAccountStatusResponse => ({
+    refreshedAt: BigInt(Math.floor(Date.now() / 1000)),
+    accounts: [{ label: null, status: {
+      authentication: "authenticated", billingMode: "subscription",
+      quota: [{ state: "available", meters: [{
+        window: "PT5H", usedPercent, resetsAt: new Date(Date.now() + 7_200_000).toISOString(),
+        used: null, remaining: null, limit: null, unit: null,
+      }] }],
+    } }],
+  });
+  accountStatus.mockResolvedValueOnce(subscription(28)).mockResolvedValueOnce(subscription(32));
+  renderWithQueryClient(<SettingsAgentProvidersSection />);
+  await selectOption(await screen.findByRole("combobox", { name: "Agent Provider" }), "Codex");
+  expect(await screen.findByText("Subscription")).toBeVisible();
+  expect(screen.getByText("72% left")).toBeVisible();
+  expect(screen.getByText(/Resets in/)).toBeVisible();
+  click("Refresh models");
+  await waitFor(() => expect(list).toHaveBeenCalledWith({ ...target, providerKind: "codex", refresh: true }));
+  await screen.findByRole("button", { name: "Refresh models" });
+  expect(accountStatus).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Subscription")).toBeVisible();
+  expect(screen.getByText("72% left")).toBeVisible();
+  const calls = list.mock.calls.length;
+  click("Refresh account and quota");
+  expect(await screen.findByText("68% left")).toBeVisible();
+  expect(screen.getByText("Subscription")).toBeVisible();
+  expect(accountStatus).toHaveBeenLastCalledWith({ ...target, providerKind: "codex", refresh: true });
+  expect(list).toHaveBeenCalledTimes(calls);
 });
 
 it("saves the only mapped permission when the native default is unmapped and no model is selectable", async () => {

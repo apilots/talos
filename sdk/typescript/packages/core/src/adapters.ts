@@ -179,10 +179,11 @@ export function decodeApiError(value: unknown): ApiError {
         localization = { type: "automationRequest", reason: reason as AutomationRequestReason };
         break;
       }
+      case "codexThreadActiveWriter":
       case "computerDeletionActive":
       case "computerRegistrationRemoved":
       case "computerDeletionUnverified": {
-        const codes = { computerDeletionActive: ErrorCode.ActiveTurnRunning, computerRegistrationRemoved: ErrorCode.ResourceExpired, computerDeletionUnverified: ErrorCode.ServiceUnavailable };
+        const codes = { codexThreadActiveWriter: ErrorCode.Conflict, computerDeletionActive: ErrorCode.ActiveTurnRunning, computerRegistrationRemoved: ErrorCode.ResourceExpired, computerDeletionUnverified: ErrorCode.ServiceUnavailable };
         if (error.code !== codes[descriptor.type] || Object.keys(descriptor).length !== 1) throw new Error("Invalid Talos API response.");
         localization = { type: descriptor.type };
         break;

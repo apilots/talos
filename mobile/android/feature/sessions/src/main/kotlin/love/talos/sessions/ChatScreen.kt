@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import love.talos.sdk.*
 import love.talos.ui.ProviderIcon
 import love.talos.ui.TalosColors
@@ -102,6 +103,22 @@ fun ChatScreen(
         else -> null
     }
     val kind = if (isNew) options?.provider ?: provider else provider
+    val latestKind by rememberUpdatedState(kind)
+    val latestSubmitted by rememberUpdatedState(sending || submitting || pendingText != null || sessionId != null)
+    LaunchedEffect(gateway, sessionId, projectId, kind, offline) {
+        if (isNew && projectId == null && !offline && gateway != null && kind != "kernel") {
+            runCatching { gateway.providerCatalog(kind, refresh = false, prewarm = "draft") }
+        }
+    }
+    DisposableEffect(gateway, sessionId, projectId) {
+        onDispose {
+            if (isNew && projectId == null && gateway != null && !latestSubmitted && latestKind != "kernel") {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    gateway.leaveDraftPrewarm()
+                }
+            }
+        }
+    }
     val awaitingCatalog = isNew && options != null && options.defaultInput == null
     val inputKinds = options?.model?.input ?: options?.defaultInput
     val incompatible = isNew && inputKinds != null && attachments.any {
@@ -111,7 +128,7 @@ fun ChatScreen(
     var models by remember(gateway, sessionId) { mutableStateOf(false) }
     var git by remember(gateway, sessionId) { mutableStateOf(false) }
     if (gateway != null && models) {
-        ProviderSheet(gateway, computer, sessionId, kind, options, !writable, onOptions, { models = false })
+        ProviderSheet(gateway, computer, sessionId, kind, options, !writable, onOptions, { models = false }, projectId = projectId)
     }
     if (gateway != null && sessionId != null && git) {
         GitPanel(gateway, sessionId, writable) { git = false }

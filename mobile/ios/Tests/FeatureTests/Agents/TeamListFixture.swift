@@ -66,8 +66,8 @@ actor TeamListFixture: SessionServing, AgentTeamServing {
 
     func providers() -> [AgentProvider] { [.init(id: "kernel", name: "Talos")] }
     func models(provider: String) -> [SessionModel] { [] }
-    func sessionCatalog(provider: String) -> SessionCatalog { .init(choices: [], permissionModes: [], defaultMode: nil) }
-    func agentCatalog(agentID: String) -> SessionCatalog { sessionCatalog(provider: "kernel") }
+    func sessionCatalog(provider: String, refresh: Bool = false) -> SessionCatalog { .init(choices: [], permissionModes: [], defaultMode: nil) }
+    func agentCatalog(agentID: String, refresh: Bool = false) -> SessionCatalog { sessionCatalog(provider: "kernel") }
     func list(cursor: String?) -> SessionPage { .init(sessions: []) }
     func interrupt(sessionID: String, turnID: String) {}
     func agentWorkOwner(sessionID: String) throws -> String {

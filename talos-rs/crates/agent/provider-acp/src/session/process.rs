@@ -3,6 +3,27 @@
 use super::*;
 
 impl AcpSession {
+    pub(crate) fn work(&self) -> crate::connection::SessionWork {
+        self.work.read().unwrap().clone()
+    }
+
+    pub(super) fn prewarm_enabled(&self) -> bool {
+        if !self.provider.supports_prewarm {
+            return false;
+        }
+        if self
+            .cache_policy
+            .as_ref()
+            .is_some_and(|read| read().prewarm_ttl_secs == 0)
+        {
+            self.provider
+                .prewarm
+                .discard_workspace(&self.context.workspace);
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn matches_binding(
         &self,
         provider: &Arc<ProviderInner>,
@@ -54,7 +75,7 @@ impl AcpSession {
             if !live.reclaimable() {
                 return None;
             }
-            return self.work.lock().unwrap().idle_since;
+            return self.work().lock().unwrap().idle_since;
         }
         self.connection
             .try_lock()
@@ -79,24 +100,24 @@ impl AcpSession {
         let Some(connection) = slot.as_mut() else {
             return Ok(());
         };
+        let work = self.work();
         if let Some(live) = state.as_mut() {
             if !live.reclaimable()
                 || !connection
                     .handle()
-                    .is_some_and(|handle| handle.owns_work(&live.binding.session_id, &self.work))
+                    .is_some_and(|handle| handle.owns_work(&live.binding.session_id, &work))
             {
                 return Ok(());
             }
             // Queue close under the work snapshot lock. Unlike explicit close,
             // automatic reclamation must never send a terminal cancellation.
-            let Some(mut response) = live.native.session.begin_idle_close(&self.work, since)?
-            else {
+            let Some(mut response) = live.native.session.begin_idle_close(&work, since)? else {
                 return Ok(());
             };
             match tokio::time::timeout(std::time::Duration::from_secs(3), &mut response).await {
                 Ok(Ok(Ok(()))) => {}
                 Ok(reply) => {
-                    self.work.lock().unwrap().idle_since = None;
+                    work.lock().unwrap().idle_since = None;
                     return reply.unwrap_or_else(|_| Err(crate::connection::disconnected()));
                 }
                 Err(_) => {
@@ -104,7 +125,7 @@ impl AcpSession {
                         TalosError::new(ErrorCode::Timeout, "ACP idle Session close timed out");
                     // New work must survive a timeout. Keep its attachment and
                     // fence new prompts until the delayed close reply arrives.
-                    if self.work.lock().unwrap().idle_since != Some(since) {
+                    if work.lock().unwrap().idle_since != Some(since) {
                         live.idle_close = Some(response);
                         return Err(error);
                     }

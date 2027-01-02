@@ -71,7 +71,14 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
 
     func setDefaultMode(_ mode: SessionPermissionMode) { defaultMode = mode }
 
-    func sessionCatalog(provider: String) async throws -> SessionCatalog {
+    private var refreshCatalog: (@Sendable () async throws -> SessionCatalog)?
+    func onRefresh(_ action: @escaping @Sendable () async throws -> SessionCatalog) { refreshCatalog = action }
+
+    func sessionCatalog(provider: String, refresh: Bool = false) async throws -> SessionCatalog {
+        if refresh, let refreshCatalog {
+            self.refreshCatalog = nil
+            return try await refreshCatalog()
+        }
         let choices = try await models(provider: provider).map {
             SessionModelChoice(model: $0, toggle: false, reset: .off)
         }
@@ -117,7 +124,7 @@ private actor SessionFixture: SessionServing, SessionCatalogServing, AttachmentS
     private var release: CheckedContinuation<Void, Never>?
     func resumeFirstRead() { release?.resume(); release = nil }
 
-    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
+    func sessionPreferences(sessionID: String, provider: String, refresh: Bool = false) async throws -> SessionPreferences {
         preferenceReads += 1
         if preferenceReads == 1 {
             await withCheckedContinuation { release = $0 }
@@ -540,6 +547,39 @@ struct SessionFlowTests {
         #expect(file.id == "uploaded")
         chat.removeAttachment(file)
         #expect(try chat.scope.drafts.load(nil).attachments.isEmpty)
+    }
+
+    @Test func manualRefreshKeepsModelsUntilSuccessAndDiscardsThemOnProviderChange() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let service = SessionFixture()
+        let chat = ConversationStore(scope: scope(service), session: nil)
+        await chat.loadCatalog()
+        chat.selectProvider("codex")
+        await chat.loadCatalog()
+        let model = try #require(chat.models.first)
+        chat.setText("Run tests")
+        await service.onRefresh { @MainActor in
+            #expect(chat.catalogLoading && !chat.canSend)
+            #expect(chat.models == [model])
+            throw ServiceError.network
+        }
+        await chat.loadCatalog(refresh: true)
+        #expect(chat.catalogFailure != nil && !chat.canSend)
+        #expect(chat.models == [model])
+        await service.onRefresh {
+            SessionCatalog(choices: [], permissionModes: [], defaultMode: nil)
+        }
+        await chat.loadCatalog(refresh: true)
+        #expect(chat.catalogFailure == nil && chat.canSend)
+        #expect(chat.models.isEmpty)
+        await chat.loadCatalog()
+        await service.onRefresh { @MainActor in
+            #expect(chat.models == [model])
+            chat.selectProvider("kernel")
+            throw ServiceError.network
+        }
+        await chat.loadCatalog(refresh: true)
+        #expect(chat.models.isEmpty && chat.catalogFailure == nil)
     }
 
     @Test func removedPermissionCanBeClearedWithoutDiscardingDraft() async {

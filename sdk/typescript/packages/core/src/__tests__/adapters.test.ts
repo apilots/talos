@@ -22,6 +22,13 @@ describe("shared error contract", () => {
       expect(decodeApiError(JSON.parse(JSON.stringify(error)))).toEqual(error);
     }
   });
+  it("accepts only a parameterless Codex writer conflict", () => {
+    const localization = { type: "codexThreadActiveWriter" };
+    const error = { code: ErrorCode.Conflict, message: "Close the other client.", localization };
+    expect(decodeApiError(error)).toEqual(error);
+    expect(() => decodeApiError({ ...error, code: ErrorCode.InvalidRequest })).toThrow();
+    expect(() => decodeApiError({ ...error, localization: { ...localization, threadId: "private" } })).toThrow();
+  });
   it("preserves Automation request reasons without interpreting display text", () => {
     for (const [code, reason] of [
       [ErrorCode.Conflict, "selectedModeConflict"],

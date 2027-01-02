@@ -135,6 +135,16 @@ extension GatewaySchema {
             }
         }
     }
+    public struct AgentProviderAccountStatusRequest: Codable, Sendable {
+        public var nodeId: String
+        public var providerKind: AgentProviderKind
+        public var refresh: Bool?
+        public init(nodeId: String, providerKind: AgentProviderKind, refresh: Bool? = nil) {
+            self.nodeId = nodeId
+            self.providerKind = providerKind
+            self.refresh = refresh
+        }
+    }
     public struct AgentRef: Codable, Sendable {
         public var agentId: String
         public var nodeId: String
@@ -552,6 +562,7 @@ extension GatewaySchema {
     public indirect enum ErrorLocalization: Codable, Sendable {
         case automationRequest(reason: AutomationRequestReason)
         case browserCapabilityUnavailable(operation: BrowserCapabilityOperation, reason: BrowserCapabilityReason)
+        case codexThreadActiveWriter
         case computerDeletionActive
         case computerRegistrationRemoved
         case computerDeletionUnverified
@@ -563,6 +574,7 @@ extension GatewaySchema {
             switch try box.decode(String.self, forKey: "type") {
             case "automationRequest": self = .automationRequest(reason: try box.decode(AutomationRequestReason.self, forKey: "reason"))
             case "browserCapabilityUnavailable": self = .browserCapabilityUnavailable(operation: try box.decode(BrowserCapabilityOperation.self, forKey: "operation"), reason: try box.decode(BrowserCapabilityReason.self, forKey: "reason"))
+            case "codexThreadActiveWriter": self = .codexThreadActiveWriter
             case "computerDeletionActive": self = .computerDeletionActive
             case "computerRegistrationRemoved": self = .computerRegistrationRemoved
             case "computerDeletionUnverified": self = .computerDeletionUnverified
@@ -582,6 +594,8 @@ extension GatewaySchema {
                 try box.encode("browserCapabilityUnavailable", forKey: "type")
                 try box.encode(v0, forKey: "operation")
                 try box.encode(v1, forKey: "reason")
+            case .codexThreadActiveWriter:
+                try box.encode("codexThreadActiveWriter", forKey: "type")
             case .computerDeletionActive:
                 try box.encode("computerDeletionActive", forKey: "type")
             case .computerRegistrationRemoved:

@@ -440,6 +440,9 @@ struct TeamChatTests {
 
     @Test func failedQuestionCanBeEditedWithoutReplacingDraftOrSending() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
+        let writer = TeamTurnStatus.failed(.codexThreadActiveWriter)
+        #expect(writer.allowsEditing)
+        #expect(writer.explanation == "此对话正在另一个 Codex 客户端中使用。请先在那里关闭该对话，再手动重试。")
         let failed = SessionSnapshot(messages: [
             .init(id: "q", role: .user, text: "Question", turnID: "t"),
             .init(id: "f", role: .system, parts: [.turnFailed], turnID: "t")

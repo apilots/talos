@@ -9,7 +9,7 @@ import { composer, render, startTurn } from "./ChatHomePage.test-support";
 import { ChatHomePage } from "./ChatHomePage";
 import type { StartTurnRequest } from "@talos/sdk-browser";
 
-function renderProviderComposer() {
+function renderProviderComposer(modelsList = vi.fn().mockResolvedValue({ models: [] })) {
   composer.real = true;
   setTalosClientFactory(() => ({
     agentProviders: { list: vi.fn().mockResolvedValue({ data: [
@@ -17,13 +17,17 @@ function renderProviderComposer() {
       { providerKind: "codex", available: true },
       { providerKind: "claude", available: false },
     ] }) },
+    models: { list: modelsList },
     turns: { start: startTurn },
     fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) },
     automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },
   }) as unknown as TalosWebClient);
-  render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
-    <ChatHomePage />
-  </MemoryRouter>);
+  return {
+    modelsList,
+    ...render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
+      <ChatHomePage />
+    </MemoryRouter>),
+  };
 }
 
 it("selects an external Agent Provider at creation and loads that route's model catalog", async () => {
@@ -34,7 +38,7 @@ it("selects an external Agent Provider at creation and loads that route's model 
       models: [],
     } : null
   ) : undefined);
-  renderProviderComposer();
+  const { modelsList, unmount } = renderProviderComposer();
   const picker = screen.getByRole("combobox", { name: "Agent Provider" });
   expect(picker).toHaveTextContent("Talos");
   await waitFor(() => expect(picker).toBeEnabled());
@@ -65,10 +69,12 @@ it("selects an external Agent Provider at creation and loads that route's model 
     nodeId: "local", providerKind: "codex", modelSelection: null,
   })));
   expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("agentId");
+  unmount();
+  expect(modelsList).not.toHaveBeenCalledWith(expect.objectContaining({ prewarm: "leave" }));
 });
 
 it("drops the external route when switching the new draft back to Talos", async () => {
-  renderProviderComposer();
+  const { modelsList } = renderProviderComposer();
   const picker = screen.getByRole("combobox", { name: "Agent Provider" });
   await waitFor(() => expect(picker).toBeEnabled());
   const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
@@ -84,6 +90,7 @@ it("drops the external route when switching the new draft back to Talos", async 
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
   expect(composer.catalog).toHaveBeenLastCalledWith("local", undefined, "kernel");
+  await waitFor(() => expect(modelsList).toHaveBeenCalledWith(expect.objectContaining({ prewarm: "leave" })));
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(startTurn).toHaveBeenCalledOnce());
   expect(startTurn.mock.calls[0]?.[0]).toMatchObject({ providerKind: "kernel", modelSelection: null });

@@ -417,6 +417,7 @@ async fn resumed_session_reads_permissions_from_its_execution_runtime() {
             node_id: Some("other".into()),
             provider_kind: None,
             refresh: false,
+            prewarm: None,
         })
     );
 }

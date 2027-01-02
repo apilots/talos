@@ -7,6 +7,13 @@
     "scope": "computer"
   },
   {
+    "wire": "agentProvider/accountStatus",
+    "verb": "GET",
+    "path": "/v1/agent-providers/account-status",
+    "mode": "query",
+    "scope": "computer"
+  },
+  {
     "wire": "agentTeam/list",
     "verb": "GET",
     "path": "/v1/agent-teams",

@@ -311,7 +311,12 @@ impl DefinitionFactory {
             }),
             memory_reader: self.user_workspace_memory.clone(),
         };
-        create(params).map(|provider| Some(provider.with_idle_limits(config.agent.acp)))
+        let current = self.config.clone();
+        let policy = move || current.read().expect("Execution config lock").agent.acp;
+        create(params).map(|provider| {
+            let provider = provider.with_idle_limits(config.agent.acp);
+            Some(provider.with_cache_policy(policy))
+        })
     }
 
     fn build_kernel_provider(

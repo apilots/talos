@@ -217,6 +217,14 @@ for line in sys.stdin:
         if session_id not in sessions:
             send({"id": request["id"], "error": {"code": -32001, "message": "Unknown fixture session"}})
             continue
+        if sessions[session_id].get("writerBlocked"):
+            send({"id": request["id"], "error": {
+                "code": -32600,
+                "message": "SECRET_MARKER",
+                "data": {"reason": "thread_active_writer", "threadId": session_id,
+                         "details": "SECRET_MARKER"},
+            }})
+            continue
         active.add(session_id)
         # A resumed native session can retain a long transcript independently of
         # Talos canonical history. Ordinary resume must not import that transcript.

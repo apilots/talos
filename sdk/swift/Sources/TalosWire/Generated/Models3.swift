@@ -675,6 +675,9 @@ extension GatewaySchema {
             self.ordinal = ordinal
         }
     }
+    public enum ModelPrewarmIntent: String, Codable, Sendable {
+        case draft, leave
+    }
     public struct PluginDisableResponse: Codable, Sendable {
         public var plugin: Plugin
         public init(plugin: Plugin) {

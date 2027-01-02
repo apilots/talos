@@ -16,6 +16,7 @@ struct TeamMemberEditor: View {
     @State private var loading = true
     @State private var failure: String?
     @State private var retry = 0
+    @State private var refreshRequested = false
     @State private var verified = false
     @State private var loadedDetail = false
 
@@ -27,6 +28,7 @@ struct TeamMemberEditor: View {
     }
 
     var body: some View {
+        let provider = draft.value.providerKind
         NavigationStack {
             Form {
                 identity
@@ -34,7 +36,7 @@ struct TeamMemberEditor: View {
                 if loading { ProgressView() }
                 if let failure {
                     Text(LocalizedStringKey(failure)).foregroundStyle(TalosPalette.muted)
-                    Button("重试") { retry += 1 }
+                    Button("重试") { refreshRequested = true; retry += 1 }
                 }
                 if let error = store.editFailure { Text(LocalizedStringKey(error)) }
                 if !store.ready { Text("电脑已断开连接。") }
@@ -59,8 +61,8 @@ struct TeamMemberEditor: View {
         }
         .interactiveDismissDisabled(store.saving)
         .scrollDismissesKeyboard(.interactively)
-        .task(id: Request(provider: draft.value.providerKind, retry: retry, ready: store.ready)) {
-            await load()
+        .task(id: Request(provider: provider, retry: retry, ready: store.ready)) {
+            await load(provider: provider)
         }
     }
 
@@ -107,6 +109,10 @@ struct TeamMemberEditor: View {
                 }
                 .accessibilityIdentifier("teams.provider")
             }
+            if draft.value.providerKind != "kernel" {
+                Button("刷新模型列表") { refreshRequested = true; retry += 1 }
+                    .disabled(loading || !store.ready)
+            }
             if !draft.choices.isEmpty || draft.value.modelID != nil {
                 Picker("模型", selection: Binding(get: { draft.value.modelID }, set: { draft.selectModel($0) })) {
                     Text("默认").tag(String?.none)
@@ -149,16 +155,19 @@ struct TeamMemberEditor: View {
             && (member != nil || providers.contains { $0.id == draft.value.providerKind })
     }
 
-    private func load() async {
-        guard store.current else { return }
+    private func load(provider: String) async {
+        var current: Bool { store.current && provider == draft.value.providerKind }
+        guard current else { return }
+        let refresh = refreshRequested
+        refreshRequested = false
         loading = true
         verified = false
         failure = nil
-        defer { if !Task.isCancelled { loading = false } }
+        defer { if current { loading = false } }
         do {
             if let member {
                 let detail = try await store.service.agentMember(agentID: member.id)
-                guard store.current else { return }
+                guard current else { return }
                 guard detail.teamID == team.id, detail.nodeID == team.nodeID, detail.id == member.id,
                       detail.userID == member.userID, detail.providerKind == member.providerKind else {
                     failure = "成员已更改，请重新打开。"
@@ -178,7 +187,7 @@ struct TeamMemberEditor: View {
                 verified = true
             } else {
                 let available = try await store.sessions.providers()
-                guard store.current else { return }
+                guard current else { return }
                 providers = available
                 guard let first = available.first else {
                     failure = "没有可用的 Agent Provider。"
@@ -191,14 +200,13 @@ struct TeamMemberEditor: View {
                 }
                 verified = true
             }
-            let provider = draft.value.providerKind
             let catalog: SessionCatalog
-            if let member { catalog = try await store.service.agentCatalog(agentID: member.id) }
-            else { catalog = try await store.service.sessionCatalog(provider: provider) }
-            guard store.current else { return }
+            if let member { catalog = try await store.service.agentCatalog(agentID: member.id, refresh: refresh) }
+            else { catalog = try await store.service.sessionCatalog(provider: provider, refresh: refresh) }
+            guard current else { return }
             draft.apply(catalog, provider: provider)
         } catch {
-            guard store.current else { return }
+            guard current else { return }
             if draft.value.modelID != nil || member != nil { verified = false }
             failure = store.explain(error, "暂时无法加载成员设置。")
         }

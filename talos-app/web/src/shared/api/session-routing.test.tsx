@@ -49,10 +49,32 @@ it("isolates model catalogs by bound Agent on the same Computer", async () => {
   await waitFor(() => expect(result.current.isSuccess).toBe(true));
   for (const id of ["reviewer", "writer", "reviewer"]) {
     rerender(id);
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    await waitFor(() => expect(result.current.isSuccess && !result.current.isFetching).toBe(true));
   }
   const agents = http.mock.calls.map(([url]) => new URL(requestUrl(url), location.href).searchParams.get("agentId"));
-  expect(agents).toEqual([null, "reviewer", "writer"]);
+  // Bound Agent catalogs revalidate on return so the server can apply its live TTL.
+  expect(agents).toEqual([null, "reviewer", "writer", "reviewer"]);
+});
+
+it("resends the latest draft intent when switching back to a pending provider", async () => {
+  const { http } = account(false);
+  http.mockImplementationOnce(() => new Promise<Response>(() => {}));
+  const { rerender } = renderHook(
+    (kind: "codex" | "claude") => useModelsQuery("computer-a", undefined, kind, "draft"),
+    {
+      initialProps: "codex" as "codex" | "claude",
+      wrapper: ({ children }) => <QueryClientProvider client={productQueries}>{children}</QueryClientProvider>,
+    },
+  );
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(1));
+  rerender("claude");
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(2));
+  rerender("codex");
+  await waitFor(() => expect(http).toHaveBeenCalledTimes(3));
+  expect(http.mock.calls.map(([url]) => {
+    const query = new URL(requestUrl(url), location.href).searchParams;
+    return [query.get("providerKind"), query.get("prewarm")];
+  })).toEqual([["codex", "draft"], ["claude", "draft"], ["codex", "draft"]]);
 });
 
 function SessionNavigation({ scope }: { scope: string }) {

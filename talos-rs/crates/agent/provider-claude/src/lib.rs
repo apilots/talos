@@ -97,6 +97,7 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     // Claude acknowledges terminal/cancel before the CLI finishes stopping the
     // shell. Give it time to drain before the SDK reaps the adapter group.
     Ok(AcpProvider::new(params, permissions)?
+        .supports_prewarm()
         .supports_compaction()
         .with_primary_modes(&["plan", "default"])
         .with_terminal_stop_grace(std::time::Duration::from_millis(250))
