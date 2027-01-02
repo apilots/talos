@@ -303,8 +303,21 @@ pub trait RouteActivitySource: Send + Sync {
 
     /// Called after a `route-state` response is verified and before readiness
     /// is published, with the lease clipped to the verified response deadline.
+    /// Returns `true` iff the registry accepted this authority with a live lease.
     /// Serialized with wake notification. Do not re-enter the supervisor.
-    fn on_authority_accepted(&self, _authority: crate::remote_sessions::HostAuthorityContext) {}
+    fn on_authority_accepted(
+        &self,
+        _authority: crate::remote_sessions::HostAuthorityContext,
+    ) -> bool {
+        true
+    }
+
+    /// Returns `true` when the remote session registry has fenced `host_incarnation`
+    /// (for example after expiry or wake) and requires a fresh Host incarnation
+    /// before accepting further admissions.
+    fn requires_fresh_incarnation_for(&self, _host_incarnation: &str) -> bool {
+        false
+    }
 
     /// Called immediately on lease loss, lease replacement, or supervisor
     /// shutdown so the session registry cancels all pending/live sessions.

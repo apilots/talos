@@ -46,9 +46,21 @@ pub(crate) async fn run_supervisor_loop(
 
         let current_lease = leases.borrow_and_update().clone();
         let now_unix = deps.clock.now_unix_secs();
+        let current_incarnation = {
+            let guard = shared.lock().expect("connector supervisor state lock");
+            guard.host_incarnation().map(ToOwned::to_owned)
+        };
+        let registry_requires_fresh = current_incarnation
+            .as_deref()
+            .is_some_and(|inc| deps.activity_source.requires_fresh_incarnation_for(inc));
         let sync_result = {
             let mut guard = shared.lock().expect("connector supervisor state lock");
-            guard.sync_lease(current_lease.as_ref(), now_unix, config.clock_uncertainty)
+            guard.sync_lease(
+                current_lease.as_ref(),
+                now_unix,
+                config.clock_uncertainty,
+                registry_requires_fresh,
+            )
         };
 
         match sync_result {
@@ -140,7 +152,11 @@ pub(crate) async fn run_supervisor_loop(
             continue;
         };
 
-        if config.keep_restricted_listener_for_direct {
+        let authority_accepted = {
+            let guard = shared.lock().expect("connector supervisor state lock");
+            guard.is_authority_accepted()
+        };
+        if config.keep_restricted_listener_for_direct && authority_accepted {
             if let Err(error) = deps
                 .restricted_listener
                 .ensure_running(&host_incarnation, effective_expires_at)
@@ -150,12 +166,15 @@ pub(crate) async fn run_supervisor_loop(
             }
         }
 
-        let direct_endpoint = deps
-            .restricted_listener
-            .status()
-            .await
-            .and_then(|status| status.direct_endpoint)
-            .filter(|direct| direct.expires_at > now_unix && direct.validate().is_ok());
+        let direct_endpoint = if authority_accepted {
+            deps.restricted_listener
+                .status()
+                .await
+                .and_then(|status| status.direct_endpoint)
+                .filter(|direct| direct.expires_at > now_unix && direct.validate().is_ok())
+        } else {
+            None
+        };
 
         let activities =
             collect_reported_activities(&config, &deps, active_tunnel_binding.as_ref()).await;
@@ -272,37 +291,43 @@ pub(crate) async fn run_supervisor_loop(
                     }
                     AppliedResponseOutcome::Apply(transition) => {
                         consecutive_failures = 0;
-                        let clipped_expires_at = {
-                            let mut guard = shared.lock().expect("connector supervisor state lock");
-                            if guard.wake_generation != wake_generation
-                                || guard.host_incarnation() != Some(host_incarnation.as_str())
-                            {
+                        let (clipped_expires_at, became_accepted) = match accept_verified_authority(
+                            &deps,
+                            &shared,
+                            &lease,
+                            &host_incarnation,
+                            wake_generation,
+                        ) {
+                            AuthoritySyncOutcome::Stale => continue,
+                            AuthoritySyncOutcome::Accepted {
+                                clipped_expires_at,
+                                became_accepted,
+                            } => (clipped_expires_at, became_accepted),
+                            AuthoritySyncOutcome::NeedsFreshIncarnation => {
+                                tracing::warn!(
+                                    host_incarnation = %host_incarnation,
+                                    "Remote session registry fenced current Host incarnation; forcing fresh incarnation before advertising readiness"
+                                );
+                                deps.activity_source.on_lease_invalidated();
+                                teardown_all(&deps).await;
+                                follow_up_publish_needed = false;
+                                publish_snapshot(&shared, &snapshot_tx);
                                 continue;
                             }
-                            guard.clear_wake_pending();
-                            let clipped = guard
-                                .effective_lease_expires_at()
-                                .unwrap_or(lease.lease_expires_at)
-                                .min(lease.lease_expires_at);
-                            let authority = guard
-                                .authority_epoch()
-                                .zip(guard.deployment_revision())
-                                .map(|(epoch, deployment_revision)| HostAuthorityContext {
-                                    computer_id: lease.auth.node_id.clone(),
-                                    host_incarnation: host_incarnation.clone(),
-                                    authority_epoch: epoch.to_owned(),
-                                    deployment_revision,
-                                    lease: Some(ConnectionLeaseUpdate {
-                                        auth: lease.auth.clone(),
-                                        owner_user_id: lease.owner_user_id.clone(),
-                                        lease_expires_at: clipped,
-                                    }),
-                                });
-                            // Serialize authority publication with the synchronous wake fence.
-                            if let Some(authority) = authority {
-                                deps.activity_source.on_authority_accepted(authority);
+                            AuthoritySyncOutcome::LeaseRejected => {
+                                tracing::warn!(
+                                    host_incarnation = %host_incarnation,
+                                    "Remote session registry rejected authority lease; failing closed until fresh lease"
+                                );
+                                deps.activity_source.on_lease_invalidated();
+                                teardown_all(&deps).await;
+                                follow_up_publish_needed = false;
+                                publish_snapshot(&shared, &snapshot_tx);
+                                if !wait_for_lease_change(&mut leases, &stop).await {
+                                    break;
+                                }
+                                continue;
                             }
-                            clipped
                         };
                         execute_transition(
                             &config,
@@ -321,43 +346,53 @@ pub(crate) async fn run_supervisor_loop(
                                 guard.acknowledged_desired_revision(),
                             )
                         };
-                        if !follow_up_publish_needed
-                            && (new_readiness != prev_readiness || new_ack != prev_ack)
+                        if (became_accepted && config.keep_restricted_listener_for_direct)
+                            || (!follow_up_publish_needed
+                                && (new_readiness != prev_readiness || new_ack != prev_ack))
                         {
                             next_follow_up = true;
                         }
                     }
                     AppliedResponseOutcome::ApplyFenced(fenced_transition) => {
-                        let clipped_expires_at = {
-                            let mut guard = shared.lock().expect("connector supervisor state lock");
-                            if guard.wake_generation != wake_generation
-                                || guard.host_incarnation() != Some(host_incarnation.as_str())
-                            {
+                        let (clipped_expires_at, became_accepted) = match accept_verified_authority(
+                            &deps,
+                            &shared,
+                            &lease,
+                            &host_incarnation,
+                            wake_generation,
+                        ) {
+                            AuthoritySyncOutcome::Stale => continue,
+                            AuthoritySyncOutcome::Accepted {
+                                clipped_expires_at,
+                                became_accepted,
+                            } => (clipped_expires_at, became_accepted),
+                            AuthoritySyncOutcome::NeedsFreshIncarnation => {
+                                tracing::warn!(
+                                    host_incarnation = %host_incarnation,
+                                    "Remote session registry fenced current Host incarnation; forcing fresh incarnation before advertising readiness"
+                                );
+                                deps.activity_source.on_lease_invalidated();
+                                teardown_all(&deps).await;
+                                consecutive_failures = 0;
+                                follow_up_publish_needed = false;
+                                publish_snapshot(&shared, &snapshot_tx);
                                 continue;
                             }
-                            guard.clear_wake_pending();
-                            let clipped = guard
-                                .effective_lease_expires_at()
-                                .unwrap_or(lease.lease_expires_at)
-                                .min(lease.lease_expires_at);
-                            let authority = guard
-                                .authority_epoch()
-                                .zip(guard.deployment_revision())
-                                .map(|(epoch, deployment_revision)| HostAuthorityContext {
-                                    computer_id: lease.auth.node_id.clone(),
-                                    host_incarnation: host_incarnation.clone(),
-                                    authority_epoch: epoch.to_owned(),
-                                    deployment_revision,
-                                    lease: Some(ConnectionLeaseUpdate {
-                                        auth: lease.auth.clone(),
-                                        owner_user_id: lease.owner_user_id.clone(),
-                                        lease_expires_at: clipped,
-                                    }),
-                                });
-                            if let Some(authority) = authority {
-                                deps.activity_source.on_authority_accepted(authority);
+                            AuthoritySyncOutcome::LeaseRejected => {
+                                tracing::warn!(
+                                    host_incarnation = %host_incarnation,
+                                    "Remote session registry rejected authority lease; failing closed until fresh lease"
+                                );
+                                deps.activity_source.on_lease_invalidated();
+                                teardown_all(&deps).await;
+                                consecutive_failures = 0;
+                                follow_up_publish_needed = false;
+                                publish_snapshot(&shared, &snapshot_tx);
+                                if !wait_for_lease_change(&mut leases, &stop).await {
+                                    break;
+                                }
+                                continue;
                             }
-                            clipped
                         };
                         let retry_needed = execute_fenced_transition(
                             &config,
@@ -385,6 +420,7 @@ pub(crate) async fn run_supervisor_loop(
                         let ack_changed =
                             new_command_ack.is_some() && new_command_ack != prev_command_ack;
                         if ack_changed
+                            || (became_accepted && config.keep_restricted_listener_for_direct)
                             || (!follow_up_publish_needed
                                 && (new_readiness != prev_readiness || new_ack != prev_ack))
                         {
@@ -518,149 +554,73 @@ pub(crate) async fn run_supervisor_loop(
     publish_snapshot(&shared, &snapshot_tx);
 }
 
-async fn execute_transition(
-    config: &ConnectorSupervisorConfig,
+mod transition;
+use transition::execute_transition;
+
+enum AuthoritySyncOutcome {
+    Stale,
+    Accepted {
+        clipped_expires_at: i64,
+        became_accepted: bool,
+    },
+    NeedsFreshIncarnation,
+    LeaseRejected,
+}
+
+fn accept_verified_authority(
     deps: &ConnectorSupervisorDeps,
     shared: &Arc<Mutex<SupervisorState>>,
+    lease: &ConnectionLeaseUpdate,
     host_incarnation: &str,
-    lease_expires_at: i64,
-    transition: DesiredStateTransition,
-) {
-    match transition {
-        DesiredStateTransition::StopConnector { desired_revision } => {
-            if let Err(error) = deps.managed_connector.stop().await {
-                tracing::warn!(%error, "Failed to stop managed connector");
-            }
-            if let Err(error) = deps.restricted_listener.stop_tunnel().await {
-                tracing::warn!(%error, "Failed to stop tunnel restricted listener");
-            }
-            if !config.keep_restricted_listener_for_direct {
-                if let Err(error) = deps.restricted_listener.stop().await {
-                    tracing::warn!(%error, "Failed to stop restricted listener");
-                }
-            }
-            let mut guard = shared.lock().expect("connector supervisor state lock");
-            guard.record_stopped(desired_revision);
+    wake_generation: u64,
+) -> AuthoritySyncOutcome {
+    let mut guard = shared.lock().expect("connector supervisor state lock");
+    if guard.wake_generation != wake_generation
+        || guard.host_incarnation() != Some(host_incarnation)
+    {
+        return AuthoritySyncOutcome::Stale;
+    }
+    let clipped = guard
+        .effective_lease_expires_at()
+        .unwrap_or(lease.lease_expires_at)
+        .min(lease.lease_expires_at);
+    let authority = guard
+        .authority_epoch()
+        .zip(guard.deployment_revision())
+        .map(|(epoch, deployment_revision)| HostAuthorityContext {
+            computer_id: lease.auth.node_id.clone(),
+            host_incarnation: host_incarnation.to_owned(),
+            authority_epoch: epoch.to_owned(),
+            deployment_revision,
+            lease: Some(ConnectionLeaseUpdate {
+                auth: lease.auth.clone(),
+                owner_user_id: lease.owner_user_id.clone(),
+                lease_expires_at: clipped,
+            }),
+        });
+    let was_accepted = guard.is_authority_accepted();
+    // Serialize authority publication with the synchronous wake fence.
+    let accepted = authority.is_some_and(|ctx| deps.activity_source.on_authority_accepted(ctx));
+    if accepted {
+        guard.clear_wake_pending();
+        guard.mark_authority_accepted();
+        AuthoritySyncOutcome::Accepted {
+            clipped_expires_at: clipped,
+            became_accepted: !was_accepted,
         }
-        DesiredStateTransition::EnsureTunnel {
-            desired_revision,
-            allocation_id,
-            allocation_generation,
-            binding_revision,
-            origin,
-            connector_token,
-            epoch_changed,
-        } => {
-            let listener_status = match deps
-                .restricted_listener
-                .ensure_tunnel_running(TunnelListenerTarget {
-                    host_incarnation: host_incarnation.to_owned(),
-                    allocation_id: allocation_id.clone(),
-                    binding_revision,
-                    origin: origin.clone(),
-                    lease_expires_at,
-                })
-                .await
-            {
-                Ok(status) => status,
-                Err(error) => {
-                    tracing::warn!(%error, "Failed to start restricted tunnel listener");
-                    let _ = deps.restricted_listener.stop_tunnel().await;
-                    let mut guard = shared.lock().expect("connector supervisor state lock");
-                    guard.record_error(error.to_string());
-                    guard.record_tunnel_status(
-                        desired_revision,
-                        &allocation_id,
-                        allocation_generation,
-                        binding_revision,
-                        &origin,
-                        None,
-                    );
-                    return;
-                }
-            };
-
-            let current_status = deps.managed_connector.status().await;
-            let already_matching = !epoch_changed
-                && current_status.as_ref().is_some_and(|status| {
-                    status.allocation_id == allocation_id
-                        && status.allocation_generation == allocation_generation
-                        && status.binding_revision == binding_revision
-                        && matches!(
-                            status.health,
-                            ConnectorHealth::Ready | ConnectorHealth::Starting
-                        )
-                });
-
-            let observed_status = if already_matching {
-                current_status
-            } else {
-                if current_status.is_some() {
-                    if let Err(error) = deps.managed_connector.stop().await {
-                        tracing::warn!(%error, "Failed to stop previous managed connector");
-                    }
-                }
-                match deps
-                    .managed_connector
-                    .start(ManagedConnectorTarget {
-                        host_incarnation: host_incarnation.to_owned(),
-                        allocation_id: allocation_id.clone(),
-                        allocation_generation,
-                        binding_revision,
-                        origin: origin.clone(),
-                        connector_token,
-                        local_target: listener_status.local_target,
-                    })
-                    .await
-                {
-                    Ok(status) => Some(status),
-                    Err(error) => {
-                        tracing::warn!(%error, allocation_id = %allocation_id, allocation_generation, "Failed to start managed connector");
-                        let _ = deps.restricted_listener.stop_tunnel().await;
-                        let mut guard = shared.lock().expect("connector supervisor state lock");
-                        guard.record_error(error.to_string());
-                        None
-                    }
-                }
-            };
-
-            let mut guard = shared.lock().expect("connector supervisor state lock");
-            guard.record_tunnel_status(
-                desired_revision,
-                &allocation_id,
-                allocation_generation,
-                binding_revision,
-                &origin,
-                observed_status.as_ref(),
-            );
-        }
-        DesiredStateTransition::DrainTunnel {
-            desired_revision,
-            allocation_id,
-            allocation_generation,
-            binding_revision,
-        } => {
-            let activities = deps.activity_source.binding_activities();
-            if has_blocking_tunnel_activity(&activities, &allocation_id, binding_revision) {
-                let mut guard = shared.lock().expect("connector supervisor state lock");
-                guard.record_draining(&allocation_id, allocation_generation, binding_revision);
-                return;
-            }
-
-            if let Err(error) = deps.managed_connector.stop().await {
-                tracing::warn!(%error, "Failed to stop managed connector during drain");
-            }
-            if let Err(error) = deps.restricted_listener.stop_tunnel().await {
-                tracing::warn!(%error, "Failed to stop tunnel restricted listener during drain");
-            }
-            if !config.keep_restricted_listener_for_direct {
-                if let Err(error) = deps.restricted_listener.stop().await {
-                    tracing::warn!(%error, "Failed to stop restricted listener during drain");
-                }
-            }
-            let mut guard = shared.lock().expect("connector supervisor state lock");
-            guard.record_drain_completed(desired_revision, allocation_generation);
-        }
+    } else if was_accepted {
+        // The registry fenced this incarnation (for example after expiry or wake)
+        // while a refresh was in flight. Clear local incarnation state without
+        // invalidating the watch lease so the next iteration establishes a fresh
+        // Host incarnation and confirms registry acceptance before advertising readiness.
+        guard.clear_lease();
+        AuthoritySyncOutcome::NeedsFreshIncarnation
+    } else {
+        // Even a fresh Host incarnation was rejected by the registry (for example
+        // because the lease deadline itself already expired under the registry's
+        // clock uncertainty). Fail closed until a newer lease update arrives.
+        guard.invalidate_current_lease();
+        AuthoritySyncOutcome::LeaseRejected
     }
 }
 

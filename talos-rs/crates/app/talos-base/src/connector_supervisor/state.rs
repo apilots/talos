@@ -44,6 +44,7 @@ pub(crate) struct SupervisorState {
     last_watch_lease_expires_at: Option<i64>,
     invalidated_lease: Option<(LeaseIdentity, i64)>,
     host_incarnation: Option<String>,
+    authority_accepted: bool,
     authority_epoch: Option<String>,
     deployment_revision: Option<u64>,
     desired_revision: Option<u64>,
@@ -71,6 +72,7 @@ impl SupervisorState {
             last_watch_lease_expires_at: None,
             invalidated_lease: None,
             host_incarnation: None,
+            authority_accepted: false,
             authority_epoch: None,
             deployment_revision: None,
             desired_revision: None,
@@ -110,6 +112,14 @@ impl SupervisorState {
 
     pub(crate) fn host_incarnation(&self) -> Option<&str> {
         self.host_incarnation.as_deref()
+    }
+
+    pub(crate) fn is_authority_accepted(&self) -> bool {
+        self.authority_accepted
+    }
+
+    pub(crate) fn mark_authority_accepted(&mut self) {
+        self.authority_accepted = true;
     }
 
     pub(crate) fn authority_epoch(&self) -> Option<&str> {
@@ -200,6 +210,7 @@ impl SupervisorState {
         lease: Option<&ConnectionLeaseUpdate>,
         now_unix_secs: i64,
         clock_uncertainty: Duration,
+        registry_requires_fresh_incarnation: bool,
     ) -> LeaseSyncResult {
         let Some(update) = lease else {
             self.invalidated_lease = None;
@@ -229,38 +240,49 @@ impl SupervisorState {
             return LeaseSyncResult::NoLease;
         }
 
-        if self.lease_identity.as_ref() == Some(&incoming) {
-            // Never advance the same lease across an already-expired effective deadline.
+        if self.lease_identity.as_ref() == Some(&incoming) && !registry_requires_fresh_incarnation {
+            // Never advance the same incarnation across an already-expired effective deadline.
             let current_effective = self.lease_expires_at.unwrap_or(update.lease_expires_at);
+            let prev_watch = self
+                .last_watch_lease_expires_at
+                .unwrap_or(current_effective);
             if !lease_is_valid(current_effective, now_unix_secs, clock_uncertainty) {
-                self.invalidated_lease = Some((incoming, update.lease_expires_at));
-                self.clear_lease();
-                return LeaseSyncResult::LostOrExpired;
-            }
-            // Advance on newer watch renewal, clamp when watch expiry shortens,
-            // and preserve any server-shortened deadline when watch is unchanged.
-            match self.last_watch_lease_expires_at {
-                Some(prev) if update.lease_expires_at > prev => {
-                    self.last_watch_lease_expires_at = Some(update.lease_expires_at);
-                    self.lease_expires_at = Some(update.lease_expires_at);
+                if update.lease_expires_at <= prev_watch {
+                    self.invalidated_lease = Some((incoming, update.lease_expires_at));
+                    self.clear_lease();
+                    return LeaseSyncResult::LostOrExpired;
                 }
-                Some(prev) if update.lease_expires_at < prev => {
-                    self.last_watch_lease_expires_at = Some(update.lease_expires_at);
-                    self.lease_expires_at = Some(current_effective.min(update.lease_expires_at));
+                // A delayed same-auth renewal arrived after the old deadline expired:
+                // fall through to establish a fresh Host incarnation instead of
+                // retaining the expired incarnation or dropping the new renewal.
+            } else {
+                // Advance on newer watch renewal, clamp when watch expiry shortens,
+                // and preserve any server-shortened deadline when watch is unchanged.
+                match self.last_watch_lease_expires_at {
+                    Some(prev) if update.lease_expires_at > prev => {
+                        self.last_watch_lease_expires_at = Some(update.lease_expires_at);
+                        self.lease_expires_at = Some(update.lease_expires_at);
+                    }
+                    Some(prev) if update.lease_expires_at < prev => {
+                        self.last_watch_lease_expires_at = Some(update.lease_expires_at);
+                        self.lease_expires_at =
+                            Some(current_effective.min(update.lease_expires_at));
+                    }
+                    None => {
+                        self.last_watch_lease_expires_at = Some(update.lease_expires_at);
+                        self.lease_expires_at =
+                            Some(current_effective.min(update.lease_expires_at));
+                    }
+                    Some(_) => {}
                 }
-                None => {
-                    self.last_watch_lease_expires_at = Some(update.lease_expires_at);
-                    self.lease_expires_at = Some(current_effective.min(update.lease_expires_at));
+                let effective = self.lease_expires_at.unwrap_or(update.lease_expires_at);
+                if !lease_is_valid(effective, now_unix_secs, clock_uncertainty) {
+                    self.invalidated_lease = Some((incoming, update.lease_expires_at));
+                    self.clear_lease();
+                    return LeaseSyncResult::LostOrExpired;
                 }
-                Some(_) => {}
+                return LeaseSyncResult::Renewed;
             }
-            let effective = self.lease_expires_at.unwrap_or(update.lease_expires_at);
-            if !lease_is_valid(effective, now_unix_secs, clock_uncertainty) {
-                self.invalidated_lease = Some((incoming, update.lease_expires_at));
-                self.clear_lease();
-                return LeaseSyncResult::LostOrExpired;
-            }
-            return LeaseSyncResult::Renewed;
         }
 
         // Brand-new or replaced lease incarnation: assign a fresh random UUID
@@ -301,6 +323,7 @@ impl SupervisorState {
         self.lease_expires_at = None;
         self.last_watch_lease_expires_at = None;
         self.host_incarnation = None;
+        self.authority_accepted = false;
         self.authority_epoch = None;
         self.deployment_revision = None;
         self.desired_revision = None;

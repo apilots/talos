@@ -89,9 +89,18 @@ impl RouteActivitySource for ConnectorActivity {
         self.host.binding_activities()
     }
 
-    fn on_authority_accepted(&self, authority: HostAuthorityContext) {
-        self.host.update_authority(authority.clone());
-        let _ = self.accepted.send_replace(Some(authority));
+    fn on_authority_accepted(&self, authority: HostAuthorityContext) -> bool {
+        if self.host.update_authority(authority.clone()) {
+            let _ = self.accepted.send_replace(Some(authority));
+            true
+        } else {
+            let _ = self.accepted.send_replace(None);
+            false
+        }
+    }
+
+    fn requires_fresh_incarnation_for(&self, host_incarnation: &str) -> bool {
+        self.host.requires_fresh_incarnation_for(host_incarnation)
     }
 
     fn on_lease_invalidated(&self) {

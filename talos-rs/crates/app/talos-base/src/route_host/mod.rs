@@ -180,8 +180,13 @@ impl RouteHostHandle {
         self.state_transport.post_route_state(lease, request).await
     }
 
-    pub fn update_authority(&self, authority: HostAuthorityContext) {
-        self.registry.update_authority(authority);
+    pub fn update_authority(&self, authority: HostAuthorityContext) -> bool {
+        self.registry.update_authority(authority)
+    }
+
+    pub fn requires_fresh_incarnation_for(&self, host_incarnation: &str) -> bool {
+        self.registry
+            .requires_fresh_incarnation_for(host_incarnation)
     }
 
     pub fn update_lease(&self, lease: Option<ConnectionLeaseUpdate>) {
@@ -347,8 +352,12 @@ impl RouteActivitySource for RouteHostHandle {
         RouteHostHandle::binding_activities(self)
     }
 
-    fn on_authority_accepted(&self, authority: HostAuthorityContext) {
-        self.update_authority(authority);
+    fn on_authority_accepted(&self, authority: HostAuthorityContext) -> bool {
+        self.update_authority(authority)
+    }
+
+    fn requires_fresh_incarnation_for(&self, host_incarnation: &str) -> bool {
+        RouteHostHandle::requires_fresh_incarnation_for(self, host_incarnation)
     }
 
     fn on_lease_invalidated(&self) {

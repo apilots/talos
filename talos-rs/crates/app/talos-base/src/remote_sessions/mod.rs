@@ -145,13 +145,26 @@ impl RemoteSessionRegistry {
     /// Changing incarnation, epoch or deployment revision immediately cancels all
     /// pending and live sessions and clears watermarks. Renewing the lease within the
     /// same incarnation advances only the lease bound.
-    pub fn update_authority(&self, authority: HostAuthorityContext) {
+    ///
+    /// Returns `true` iff the registry accepted the authority with a live lease.
+    pub fn update_authority(&self, authority: HostAuthorityContext) -> bool {
         let now_mono = self.clock.now_monotonic();
         let now_unix = self.clock.now_unix_secs();
         let mut guard = self.state.lock().expect("remote session state poisoned");
-        guard.update_authority(authority, now_mono, now_unix);
+        let accepted = guard.update_authority(authority, now_mono, now_unix);
         drop(guard);
         self.expiry_notify.notify_one();
+        accepted
+    }
+
+    /// Returns `true` when the registry has fenced `host_incarnation` (for example
+    /// after lease expiry or wake) and requires a fresh Host incarnation before
+    /// accepting further admissions.
+    pub fn requires_fresh_incarnation_for(&self, host_incarnation: &str) -> bool {
+        let now_mono = self.clock.now_monotonic();
+        let mut guard = self.state.lock().expect("remote session state poisoned");
+        guard.evict_expired(now_mono);
+        guard.requires_fresh_authority && guard.host_incarnation == host_incarnation
     }
 
     /// Update the active lease for the current incarnation without changing epoch.
@@ -446,8 +459,12 @@ impl crate::connector_supervisor::RouteActivitySource for RemoteSessionRegistry 
         RemoteSessionRegistry::binding_activities(self)
     }
 
-    fn on_authority_accepted(&self, authority: HostAuthorityContext) {
-        self.update_authority(authority);
+    fn on_authority_accepted(&self, authority: HostAuthorityContext) -> bool {
+        self.update_authority(authority)
+    }
+
+    fn requires_fresh_incarnation_for(&self, host_incarnation: &str) -> bool {
+        RemoteSessionRegistry::requires_fresh_incarnation_for(self, host_incarnation)
     }
 
     fn on_lease_invalidated(&self) {

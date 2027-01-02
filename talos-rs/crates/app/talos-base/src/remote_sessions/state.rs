@@ -166,7 +166,7 @@ impl RegistryState {
         authority: HostAuthorityContext,
         now_mono: Instant,
         now_unix: i64,
-    ) {
+    ) -> bool {
         let incarnation_changed = self.computer_id != authority.computer_id
             || self.host_incarnation != authority.host_incarnation;
         let changed = incarnation_changed
@@ -176,7 +176,7 @@ impl RegistryState {
         if self.requires_fresh_authority && !incarnation_changed {
             // Fence revival until a fresh Host incarnation is established.
             self.lease = None;
-            return;
+            return false;
         }
 
         if changed || self.requires_fresh_authority {
@@ -196,10 +196,11 @@ impl RegistryState {
             });
             self.requires_fresh_authority = next_lease.is_none();
             self.lease = next_lease;
-            return;
+            return !self.requires_fresh_authority && self.lease.is_some();
         }
 
         self.update_lease(authority.lease, now_mono, now_unix);
+        !self.requires_fresh_authority && self.lease.is_some()
     }
 
     pub(super) fn update_lease(
