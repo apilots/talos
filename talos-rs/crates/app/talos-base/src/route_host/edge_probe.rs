@@ -15,6 +15,7 @@ use talos_types::ApiResponse;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout, Instant};
 
+use super::listener_limits::register_local_edge_probe;
 use super::{verify_host_challenge_proof, HostChallengeTranscript, DEFAULT_CHALLENGE_TTL};
 use crate::connector_supervisor::ManagedConnectorTarget;
 
@@ -199,17 +200,24 @@ impl EdgeProbe {
     }
 
     async fn challenge(&self, client: &reqwest::Client) -> Option<()> {
+        let hostname = self.identity.hostname(&self.binding.intended_origin).ok()?;
+        let probe_registration = register_local_edge_probe(hostname, CHECK_TIMEOUT)?;
         let mut request = self.binding.clone();
         request.client_nonce = uuid::Uuid::new_v4().to_string();
-        let mut response = client
+        let send_result = client
             .post(format!(
                 "{}{PATH_ROUTE_SESSION_CHALLENGE}",
                 request.intended_origin
             ))
+            .header(
+                probe_registration.header_name(),
+                probe_registration.header_value(),
+            )
             .json(&request)
             .send()
-            .await
-            .ok()?;
+            .await;
+        drop(probe_registration);
+        let mut response = send_result.ok()?;
         if response.status() != reqwest::StatusCode::OK {
             return None;
         }
