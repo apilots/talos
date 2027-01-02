@@ -770,10 +770,8 @@ async fn cold_refresh_preserves_missing_observations_and_replaces_verified_ones(
 
     // Discover the snapshot path without warming the inactive model's cache entry.
     let mut seed = catalog(false).await.unwrap().unwrap();
-    assert!(fixture
-        .requests()
-        .iter()
-        .any(|call| call["event"] == "stdin_eof"));
+    // Catalog discovery can return before the background probe finishes shutting down.
+    wait_for_exit(&fixture, 1).await;
     let path = std::fs::read_dir(fixture._home.path().join("native-bindings/acp/fixture"))
         .unwrap()
         .next()

@@ -11,22 +11,6 @@ async fn fixture(script: &str, idle_timeout_secs: u64, max_idle_processes: usize
     .await
 }
 
-async fn wait_for_exit(fixture: &Fixture, count: usize) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while fixture
-            .requests()
-            .iter()
-            .filter(|c| c["event"] == "stdin_eof")
-            .count()
-            < count
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-}
-
 #[tokio::test]
 async fn capacity_releases_the_oldest_idle_session_and_resumes_its_binding() {
     let fixture = fixture("agent.py", 60, 1).await;
