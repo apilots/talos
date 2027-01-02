@@ -4,6 +4,7 @@ pub(super) mod devices;
 
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reqwest::{header, Method, Request, Response, Url};
@@ -23,6 +24,7 @@ pub(super) struct RoutedComputer {
     manager: ComputerConnectionManager,
     transport: Arc<ReqwestRouteTransport>,
     pending: Mutex<HashMap<String, PendingDesktop>>,
+    network_watcher_started: AtomicBool,
 }
 
 // Scoped to a single enrolled client and its HTTP clones. Never expose an
@@ -64,13 +66,17 @@ impl AppServerClient {
             }
             manager.control.automatic_device = Some(device);
         }
+        let control_client = transport.control_client();
+        let routes = Arc::new(RoutedComputer {
+            manager,
+            transport,
+            pending: Default::default(),
+            network_watcher_started: AtomicBool::new(false),
+        });
+        routes.ensure_network_watcher();
         Ok(Self::from_http(ComputerHttpTransport {
-            client: transport.control_client(),
-            routes: Some(Arc::new(RoutedComputer {
-                manager,
-                transport,
-                pending: Default::default(),
-            })),
+            client: control_client,
+            routes: Some(routes),
             origin,
             access_token: token,
             computer_id: Some(computer),
@@ -138,6 +144,20 @@ impl AppServerClient {
         }
     }
 
+    /// Drop cached LAN routes and fence active Direct streams even while a
+    /// caller holds the client lock.
+    pub fn computer_network_invalidator(&self) -> impl Fn() + Send + Sync + 'static {
+        let routes = self
+            .computer_http
+            .as_ref()
+            .and_then(|http| http.routes.clone());
+        move || {
+            if let Some(routes) = &routes {
+                routes.invalidate_network();
+            }
+        }
+    }
+
     /// Drop cached LAN routes after an interface change.
     pub fn on_computer_network_change(&self) {
         if let Some(routes) = self
@@ -145,8 +165,7 @@ impl AppServerClient {
             .as_ref()
             .and_then(|http| http.routes.as_ref())
         {
-            routes.manager.on_network_change();
-            routes.pending.lock().expect("desktop grants").clear();
+            routes.invalidate_network();
         }
     }
 }
@@ -214,7 +233,7 @@ impl StreamFence {
 }
 
 impl RoutedComputer {
-    fn stream_fence(self: &Arc<Self>) -> StreamFence {
+    pub(super) fn stream_fence(self: &Arc<Self>) -> StreamFence {
         StreamFence {
             lifecycle: Some(self.manager.subscribe_lifecycle()),
             network: Some(self.manager.subscribe_network()),
@@ -228,11 +247,94 @@ impl RoutedComputer {
         self.pending.lock().expect("desktop grants").clear();
     }
 
+    fn invalidate_network(&self) {
+        self.manager.on_network_change();
+        self.transport.on_network_change();
+        self.pending.lock().expect("desktop grants").clear();
+    }
+
+    fn sync_network(&self) {
+        if self.manager.refresh_network_state() {
+            self.transport.on_network_change();
+            self.pending.lock().expect("desktop grants").clear();
+        }
+    }
+
+    fn ensure_network_watcher(self: &Arc<Self>) {
+        if !self.manager.has_network_watcher() {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if self
+            .network_watcher_started
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let mut lifecycle = self.manager.subscribe_lifecycle();
+        let mut external_watch = self.manager.clone_external_network_watch();
+        let poll_interval = self.manager.network_poll_interval();
+        handle.spawn(async move {
+            let mut interval = poll_interval.map(|period| {
+                let mut ticker = tokio::time::interval(period);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                ticker
+            });
+            if let Some(ticker) = interval.as_mut() {
+                ticker.tick().await;
+            }
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = lifecycle.changed() => break,
+                    changed = async {
+                        match external_watch.as_mut() {
+                            Some(rx) => rx.changed().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let Some(routes) = weak.upgrade() else { break };
+                        routes.sync_network();
+                        if changed.is_err() {
+                            external_watch = None;
+                            if interval.is_none() {
+                                break;
+                            }
+                        }
+                    }
+                    _ = async {
+                        match interval.as_mut() {
+                            Some(ticker) => {
+                                ticker.tick().await;
+                            }
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let Some(routes) = weak.upgrade() else { break };
+                        routes.sync_network();
+                        if !routes.manager.has_snapshot_probe() {
+                            interval = None;
+                            if external_watch.is_none() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     pub(super) async fn send(
         self: &Arc<Self>,
         original: Request,
         scope: ProductScope<'_>,
     ) -> TalosResult<Response> {
+        self.ensure_network_watcher();
+        self.sync_network();
         let fence = self.stream_fence();
         let network = self.manager.network_generation();
         let desktop = original.url().path() == "/v1/desktop/open";
@@ -395,6 +497,8 @@ impl RoutedComputer {
         stream_id: &str,
         generation: Option<&str>,
     ) -> TalosResult<(Response, String, StreamFence)> {
+        self.ensure_network_watcher();
+        self.sync_network();
         let fence = self.stream_fence();
         let issuer = {
             let mut pending = self.pending.lock().expect("desktop grants");

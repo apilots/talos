@@ -29,7 +29,7 @@ mod contract;
 mod login;
 pub use computer_routes::{
     ComputerConnectionManager, ComputerRouteConfig, ComputerScopeKey,
-    DefaultFailClosedPlatformAdapter, RemotePlatformAdapter, RemoteRouteTransport,
+    DefaultFailClosedPlatformAdapter, NetworkObserver, RemotePlatformAdapter, RemoteRouteTransport,
     ReqwestRouteTransport, RouteError,
 };
 pub use connection::{

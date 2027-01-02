@@ -2,7 +2,10 @@
 //! HTTPS clients share one durable signing identity per issuer and account.
 //! An explicit profile remains authoritative when configured.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use talos_config::ConnectionsConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_sdk::computer_routes::{
@@ -12,6 +15,19 @@ use talos_sdk::AppServerClient;
 use talos_service::Actor;
 
 pub(crate) const PROFILE_ENV: &str = "TALOS_CONNECTIONS_ROUTE_CLIENT_FILE";
+
+fn network_generation_sender() -> &'static tokio::sync::watch::Sender<u64> {
+    static NETWORK_GENERATION: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
+    NETWORK_GENERATION.get_or_init(|| tokio::sync::watch::channel(1u64).0)
+}
+
+/// Notify all enrolled Rust Computer route clients of a host network change
+/// (Wi-Fi switch, VPN change, or power suspend/resume).
+pub fn notify_network_change() {
+    network_generation_sender().send_modify(|generation| {
+        *generation = generation.saturating_add(1);
+    });
+}
 
 fn invalid() -> TalosError {
     TalosError::new(
@@ -117,13 +133,17 @@ impl Enrollment {
         }))
     }
 
-    pub(crate) fn connect(self) -> TalosResult<AppServerClient> {
+    pub(crate) fn connect(mut self) -> TalosResult<AppServerClient> {
         let transport = ReqwestRouteTransport::new(
             self.ca.as_deref(),
             self.direct_ca.as_deref(),
             None,
             Duration::from_secs(10),
         )?;
+        self.config.network_observer = self
+            .config
+            .network_observer
+            .with_external_trigger(network_generation_sender().subscribe());
         AppServerClient::connect_computer_routes(
             self.config,
             Arc::new(self.device),

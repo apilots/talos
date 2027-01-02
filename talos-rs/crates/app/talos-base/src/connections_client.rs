@@ -1,7 +1,7 @@
 //! JSON-over-HTTPS Computer connection lifecycle client for Talos Connections.
 
 mod enrolled;
-pub use enrolled::computer_client;
+pub use enrolled::{computer_client, notify_network_change};
 pub(crate) use enrolled::{Enrollment, EnrollmentScope};
 
 use std::{path::Path, time::Duration};

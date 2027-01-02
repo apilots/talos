@@ -11,6 +11,7 @@ pub(super) struct Remote {
     pub computer: String,
     pub client: tokio::sync::Mutex<AppServerClient>,
     invalidate: Box<dyn Fn() + Send + Sync>,
+    notify_network_change: Box<dyn Fn() + Send + Sync>,
 }
 
 pub(super) struct Account {
@@ -41,6 +42,7 @@ impl Account {
         let remote = Arc::new(Remote {
             computer: computer.into(),
             invalidate: Box::new(client.computer_session_invalidator()),
+            notify_network_change: Box::new(client.computer_network_invalidator()),
             client: tokio::sync::Mutex::new(client),
         });
         let mut remotes = self.remotes.lock().expect("account selections");
@@ -48,6 +50,21 @@ impl Account {
         remotes.retain(|item| item.strong_count() != 0);
         remotes.push(Arc::downgrade(&remote));
         Ok(remote)
+    }
+
+    pub fn on_network_change(&self) {
+        let remotes = {
+            let mut remotes = self.remotes.lock().expect("account selections");
+            remotes.retain(|item| item.strong_count() != 0);
+            remotes
+                .iter()
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        // Never wait for the client mutex. It may be held by a blocked request or stream.
+        for remote in remotes {
+            (remote.notify_network_change)();
+        }
     }
 
     pub fn revoke(&self) -> TalosResult<()> {

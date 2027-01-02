@@ -15,12 +15,16 @@ mod device;
 pub use device::EnrolledDevice;
 mod discovery;
 mod handshake;
+mod network;
 mod pilot;
 pub mod proof;
 mod selection;
 mod transport;
 
 pub use discovery::{validate_cloud_access_token, validate_control_origin, DiscoveredCapabilities};
+pub use network::{
+    capture_os_network_snapshot, NetworkObserver, NetworkSnapshotFn, DEFAULT_NETWORK_POLL_INTERVAL,
+};
 pub(crate) use pilot::{ProductPayload, ProductScope, SessionRead};
 pub(crate) use selection::SelectedRoute;
 pub use selection::{

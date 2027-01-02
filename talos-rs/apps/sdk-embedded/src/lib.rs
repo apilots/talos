@@ -91,6 +91,21 @@ impl EmbeddedRuntime {
         }
     }
 
+    fn notify_network_change(&self) {
+        let accounts = {
+            let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+            registry.accounts.retain(|item| item.strong_count() != 0);
+            registry
+                .accounts
+                .iter()
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        for account in accounts {
+            account.on_network_change();
+        }
+    }
+
     fn resume_account_host(&self, actor: &Actor) {
         if self.execution.is_some() {
             self.gateway.resume_account_host(actor);
@@ -274,6 +289,13 @@ impl EmbeddedServerClient {
         )?;
         self.remote = Some(self.account.bind(computer_id, client)?);
         Ok(())
+    }
+
+    /// Drop cached Direct LAN routes and fence active Direct streams across
+    /// all remote Computer selections after a host network interface change.
+    pub fn on_network_change(&self) {
+        self.runtime.notify_network_change();
+        talos_base::connections_client::notify_network_change();
     }
 
     /// Take an independent request handle with the current authenticated identity.

@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use talos_types::computer_routes::{ClientNegotiationPolicy, MAX_DEMAND_RESERVATION_SECS};
 
+use super::super::network::NetworkObserver;
 use super::{
     ComputerScopeKey, DEFAULT_COLD_LAN_PROBE_BUDGET, DEFAULT_CONTROL_TIMEOUT,
     DEFAULT_LAN_SUPPRESSION_TTL, DEFAULT_OPERATION_TIMEOUT,
@@ -22,6 +23,7 @@ pub struct ComputerRouteConfig {
     pub control_timeout: Duration,
     pub operation_timeout: Duration,
     pub demand_max_wait: Duration,
+    pub network_observer: NetworkObserver,
 }
 
 impl std::fmt::Debug for ComputerRouteConfig {
@@ -36,6 +38,7 @@ impl std::fmt::Debug for ComputerRouteConfig {
             .field("negotiation_policy", &self.negotiation_policy)
             .field("cold_lan_probe_budget", &self.cold_lan_probe_budget)
             .field("lan_suppression_ttl", &self.lan_suppression_ttl)
+            .field("network_observer", &self.network_observer)
             .finish()
     }
 }
@@ -62,7 +65,18 @@ impl ComputerRouteConfig {
             control_timeout: DEFAULT_CONTROL_TIMEOUT,
             operation_timeout: DEFAULT_OPERATION_TIMEOUT,
             demand_max_wait: Duration::from_secs(MAX_DEMAND_RESERVATION_SECS as u64),
+            network_observer: NetworkObserver::os_default(),
         }
+    }
+
+    pub fn with_network_observer(mut self, observer: NetworkObserver) -> Self {
+        self.network_observer = observer;
+        self
+    }
+
+    pub fn without_network_observation(mut self) -> Self {
+        self.network_observer = NetworkObserver::unobservable();
+        self
     }
 
     pub fn scope_key(&self) -> ComputerScopeKey {

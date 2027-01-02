@@ -1,6 +1,7 @@
 //! HTTP client pools, connected peer checks and transport error classification.
 
 use std::collections::BTreeMap;
+use std::sync::RwLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -16,7 +17,9 @@ use super::{
 /// pools, `redirect::Policy::none()`, no cookie store, and explicit timeouts.
 pub struct ReqwestRouteTransport {
     control_client: reqwest::Client,
-    direct_client: reqwest::Client,
+    direct_client: RwLock<reqwest::Client>,
+    direct_ca_pem: Option<Vec<u8>>,
+    connect_timeout: Duration,
     tunnel_client: reqwest::Client,
 }
 
@@ -32,16 +35,28 @@ impl ReqwestRouteTransport {
         let tunnel_client = build_client(tunnel_ca_pem, connect_timeout, false)?;
         Ok(Self {
             control_client,
-            direct_client,
+            direct_client: RwLock::new(direct_client),
+            direct_ca_pem: direct_ca_pem.map(<[u8]>::to_vec),
+            connect_timeout,
             tunnel_client,
         })
     }
 
-    fn client_for(&self, role: RemoteTransportRole) -> &reqwest::Client {
+    /// Drop pooled Direct sockets after an OS or host network change so
+    /// subsequent LAN probes never reuse stale keep-alive connections.
+    pub fn on_network_change(&self) {
+        if let Ok(fresh) = build_client(self.direct_ca_pem.as_deref(), self.connect_timeout, true) {
+            if let Ok(mut guard) = self.direct_client.write() {
+                *guard = fresh;
+            }
+        }
+    }
+
+    fn client_for(&self, role: RemoteTransportRole) -> reqwest::Client {
         match role {
             RemoteTransportRole::Discovery
             | RemoteTransportRole::Control
-            | RemoteTransportRole::NativeProduct => &self.control_client,
+            | RemoteTransportRole::NativeProduct => self.control_client.clone(),
             RemoteTransportRole::AlternateChallenge {
                 route_kind: RouteKind::Direct,
             }
@@ -50,10 +65,14 @@ impl ReqwestRouteTransport {
             }
             | RemoteTransportRole::AlternateProduct {
                 route_kind: RouteKind::Direct,
-            } => &self.direct_client,
+            } => self
+                .direct_client
+                .read()
+                .expect("direct http client")
+                .clone(),
             RemoteTransportRole::AlternateChallenge { .. }
             | RemoteTransportRole::AlternateSessionCreate { .. }
-            | RemoteTransportRole::AlternateProduct { .. } => &self.tunnel_client,
+            | RemoteTransportRole::AlternateProduct { .. } => self.tunnel_client.clone(),
         }
     }
 }

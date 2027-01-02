@@ -85,16 +85,31 @@ impl ComputerConnectionManager {
         };
         let mut route = match scope {
             ProductScope::Desktop(issuer) => {
+                self.refresh_network_state();
                 if let SelectedRoute::Alternate(session) = issuer {
-                    let state = self.state.lock().expect("manager state");
-                    if !state.session_cache.values().any(|cached| {
-                        cached.route_session_id == session.route_session_id
-                            && cached.session_token == session.session_token
-                    }) {
+                    self.ensure_active(session.lifecycle_generation)?;
+                    if (session.route_kind == RouteKind::Direct
+                        && self.network_generation() != session.network_generation)
+                        || session.expires_at <= self.now_secs()
+                        || session.monotonic_expires_at <= Instant::now()
+                    {
                         return Err(RouteError::new(
                             RouteFailureKind::AccessRevoked,
                             "Desktop route expired.",
                         ));
+                    }
+                    if session.route_kind != RouteKind::Direct || self.network_changes_observable()
+                    {
+                        let state = self.state.lock().expect("manager state");
+                        if !state.session_cache.values().any(|cached| {
+                            cached.route_session_id == session.route_session_id
+                                && cached.session_token == session.session_token
+                        }) {
+                            return Err(RouteError::new(
+                                RouteFailureKind::AccessRevoked,
+                                "Desktop route expired.",
+                            ));
+                        }
                     }
                 }
                 issuer.clone()
@@ -272,6 +287,9 @@ impl ComputerConnectionManager {
             }
             SelectedRoute::Alternate(session) => {
                 let _ = self.ensure_active(session.lifecycle_generation)?;
+                if session.route_kind == RouteKind::Direct {
+                    self.refresh_network_state();
+                }
                 if session.route_kind == RouteKind::Direct
                     && self.network_generation() != session.network_generation
                 {
@@ -328,6 +346,9 @@ impl ComputerConnectionManager {
                 // Recheck account, Direct network generation, and session expiry after async signing
                 // and before dispatch so stale credentials can never be transmitted.
                 let cloud_token = self.ensure_active(session.lifecycle_generation)?;
+                if session.route_kind == RouteKind::Direct {
+                    self.refresh_network_state();
+                }
                 if session.route_kind == RouteKind::Direct
                     && self.network_generation() != session.network_generation
                 {

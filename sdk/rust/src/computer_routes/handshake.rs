@@ -61,15 +61,18 @@ impl ComputerConnectionManager {
             network_generation: network_gen,
         };
 
+        let cache_allowed = lan_direct_version.is_none() || self.network_changes_observable();
         let leader = {
             let mut state = self.state.lock().expect("manager state");
-            if let Some(cached) = state.resolve_cache.get(&key) {
-                if cached.monotonic_expires_at > Instant::now()
-                    && cached.response.expires_at > self.now_secs()
-                {
-                    return Ok(cached.response.clone());
+            if cache_allowed {
+                if let Some(cached) = state.resolve_cache.get(&key) {
+                    if cached.monotonic_expires_at > Instant::now()
+                        && cached.response.expires_at > self.now_secs()
+                    {
+                        return Ok(cached.response.clone());
+                    }
+                    state.resolve_cache.remove(&key);
                 }
-                state.resolve_cache.remove(&key);
             }
             if state
                 .in_flight_resolves
@@ -105,8 +108,10 @@ impl ComputerConnectionManager {
             .await;
 
         if let Ok(resp) = &result {
+            let cache_allowed = lan_direct_version.is_none() || self.network_changes_observable();
             let mut state = self.state.lock().expect("manager state");
-            if self.lifecycle_generation() == lifecycle_gen
+            if cache_allowed
+                && self.lifecycle_generation() == lifecycle_gen
                 && self.network_generation() == network_gen
                 && !self.disposed.load(Ordering::SeqCst)
             {
@@ -675,12 +680,14 @@ impl ComputerConnectionManager {
             )
             .with_route_kind(RouteKind::Direct));
         }
-        cache_binding(
-            &mut state.session_cache,
-            cache_key,
-            session.clone(),
-            |entry| entry.monotonic_expires_at,
-        );
+        if descriptor.kind != RouteKind::Direct || self.network_changes_observable() {
+            cache_binding(
+                &mut state.session_cache,
+                cache_key,
+                session.clone(),
+                |entry| entry.monotonic_expires_at,
+            );
+        }
 
         Ok(session)
     }

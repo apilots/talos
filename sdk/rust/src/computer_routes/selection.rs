@@ -19,6 +19,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::discovery::{validate_cloud_access_token, validate_control_origin, RouteControlClient};
+use super::network::NetworkObserverState;
 use super::transport::{RemotePlatformAdapter, RemoteRouteTransport, RouteError};
 
 pub const DEFAULT_COLD_LAN_PROBE_BUDGET: Duration = Duration::from_millis(150);
@@ -198,6 +199,7 @@ pub struct ComputerConnectionManager {
     lifecycle_tx: watch::Sender<u64>,
     network_generation: AtomicU64,
     network_tx: watch::Sender<u64>,
+    network_observer: NetworkObserverState,
     pub(super) disposed: AtomicBool,
     clock_origin_wall: Duration,
     clock_origin_instant: Instant,
@@ -257,6 +259,7 @@ impl ComputerConnectionManager {
             lifecycle_tx,
             network_generation: AtomicU64::new(1),
             network_tx,
+            network_observer: config.network_observer.into_runtime(),
             disposed: AtomicBool::new(false),
             clock_origin_wall,
             clock_origin_instant,
@@ -281,6 +284,38 @@ impl ComputerConnectionManager {
 
     pub fn network_generation(&self) -> u64 {
         self.network_generation.load(Ordering::SeqCst)
+    }
+
+    pub fn network_changes_observable(&self) -> bool {
+        self.network_observer.is_observable()
+    }
+
+    /// Poll the configured network observer and invalidate Direct routes when
+    /// OS network interfaces or external network generations changed (or when
+    /// observation became unavailable).
+    pub fn refresh_network_state(&self) -> bool {
+        if self.network_observer.poll_changed() {
+            self.on_network_change();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn has_network_watcher(&self) -> bool {
+        self.network_observer.has_watcher_sources()
+    }
+
+    pub(crate) fn has_snapshot_probe(&self) -> bool {
+        self.network_observer.has_snapshot_probe()
+    }
+
+    pub(crate) fn network_poll_interval(&self) -> Option<Duration> {
+        self.network_observer.poll_interval()
+    }
+
+    pub(crate) fn clone_external_network_watch(&self) -> Option<watch::Receiver<u64>> {
+        self.network_observer.clone_watch()
     }
 
     pub fn subscribe_lifecycle(&self) -> watch::Receiver<u64> {
@@ -478,6 +513,7 @@ impl ComputerConnectionManager {
                 "Target session ID must not be empty.",
             ));
         }
+        self.refresh_network_state();
         let lifecycle_gen = self.lifecycle_generation();
         let network_gen = self.network_generation();
         let cloud_token = self.ensure_active(lifecycle_gen)?;
@@ -641,6 +677,9 @@ impl ComputerConnectionManager {
             &str,
         )>,
     ) -> Option<ActiveAlternateSession> {
+        if route_kind == RouteKind::Direct && !self.network_changes_observable() {
+            return None;
+        }
         let now_instant = Instant::now();
         let now_wall = self.now_secs();
         let mut state = self.state.lock().expect("manager state");
@@ -665,6 +704,9 @@ impl ComputerConnectionManager {
     }
 
     pub(super) fn is_lan_suppressed(&self, key: &SuppressionKey) -> bool {
+        if !self.network_changes_observable() {
+            return false;
+        }
         let mut state = self.state.lock().expect("manager state");
         let now = Instant::now();
         state.lan_suppression.retain(|_, until| *until > now);
@@ -672,6 +714,9 @@ impl ComputerConnectionManager {
     }
 
     pub(super) fn record_lan_suppression(&self, key: SuppressionKey) {
+        if !self.network_changes_observable() {
+            return;
+        }
         let mut state = self.state.lock().expect("manager state");
         state
             .lan_suppression
