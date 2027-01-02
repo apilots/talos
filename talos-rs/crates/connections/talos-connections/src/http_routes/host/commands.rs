@@ -470,7 +470,7 @@ pub(super) async fn sync_tunnel_state_from_host(
 }
 
 async fn ack_host_drain(
-    mgr: &crate::provisioning::TunnelLifecycleManager,
+    mgr: &crate::provisioning::ConnectorManager,
     binding: &crate::store::StoredRouteBinding,
     activity_generation: u64,
     remaining_work: u64,

@@ -26,11 +26,10 @@ use crate::control::{
     ResolvedRouteBinding,
 };
 use crate::http::{extract_bearer_token, ConnectionsConfig, ConnectionsServer};
-use crate::provisioning::{TunnelLifecycleManager, TunnelReadiness};
+use crate::provisioning::{ConnectorManager, TunnelReadiness};
 use tokio_util::sync::CancellationToken;
 
-/// Explicit opt-in header marking a negotiated Native request after a LAN Direct miss.
-/// Legacy P9 Native requests omit this header and remain unaffected.
+/// Required on signed Native requests, whether selected directly or after a LAN miss.
 pub const HEADER_NEGOTIATED_NATIVE_FALLBACK: &str = "x-talos-route-fallback";
 
 /// Explicit device key identifier header used for negotiated Native fallback and
@@ -106,7 +105,7 @@ pub struct RouteControl {
     audience: String,
     authority: GrantAuthority,
     commands: Arc<std::sync::Mutex<talos_types::computer_routes::ServerCommandFenceTable>>,
-    tunnel_lifecycle: Option<Arc<TunnelLifecycleManager>>,
+    tunnel_lifecycle: Option<Arc<ConnectorManager>>,
     host_states: RwLock<HashMap<String, PublishedHostState>>,
 }
 
@@ -145,7 +144,7 @@ impl RouteControl {
     }
 
     #[must_use]
-    pub fn with_tunnel_lifecycle(mut self, manager: Arc<TunnelLifecycleManager>) -> Self {
+    pub fn with_tunnel_lifecycle(mut self, manager: Arc<ConnectorManager>) -> Self {
         self.tunnel_lifecycle = Some(manager);
         self
     }
@@ -174,7 +173,7 @@ impl RouteControl {
         self.authority.deployment_revision()
     }
 
-    pub fn tunnel_lifecycle(&self) -> Option<&Arc<TunnelLifecycleManager>> {
+    pub fn tunnel_lifecycle(&self) -> Option<&Arc<ConnectorManager>> {
         self.tunnel_lifecycle.as_ref()
     }
 
@@ -570,7 +569,7 @@ impl ConnectionsServer {
     }
 
     #[must_use]
-    pub fn with_tunnel_lifecycle(self, manager: Arc<TunnelLifecycleManager>) -> Self {
+    pub fn with_tunnel_lifecycle(self, manager: Arc<ConnectorManager>) -> Self {
         let current = self.route_control();
         let next = RouteControl {
             public_forwarder: current.public_forwarder,

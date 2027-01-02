@@ -192,8 +192,8 @@ pub async fn run_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
     Ok(())
 }
 
-/// Add the shared Control tables for signed routes only. Legacy deployments
-/// retain the original directory schema and Native needs no tunnel journal.
+/// Install the directory and device tables shared by both providers.
+/// Only Cloudflare needs the additional Tunnel journal.
 pub async fn run_device_migrations(pool: &sqlx::SqlitePool) -> TalosResult<()> {
     run_migrations(pool).await?;
     let mut conn = pool

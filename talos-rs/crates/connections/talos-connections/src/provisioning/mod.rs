@@ -16,8 +16,6 @@ mod types;
 pub use allocation::deterministic_allocation_name;
 pub use cloudflare::{CloudflareConfig, CloudflareProvider};
 pub use demand::ConnectorManager;
-/// Existing pilot API.
-pub type TunnelLifecycleManager = ConnectorManager;
 pub use provider::{
     DeleteTunnelOutcome, EnsureTunnelRequest, InspectTunnelQuery, LifecycleClock, ProviderError,
     ProviderTunnelStatus, ProvisionedTunnel, SystemLifecycleClock, TunnelProvisioner,
