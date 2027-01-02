@@ -170,7 +170,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     let (leases_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
         auth: ConnectionAuth {
             node_id: credential.node_id.clone(),
-            token: registration.lease_token,
+            token: registration.lease_token.clone(),
         },
         owner_user_id: actor.user_id.clone(),
         lease_expires_at: registration.lease_expires_at,
@@ -425,6 +425,19 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     )
     .await;
     assert!(descriptor.resource_base_url.is_none());
+    // First LAN publication must not invalidate a preview on the same live lease.
+    let publication = reqwest::Client::new()
+        .post(format!("{endpoint}/v1/connections/route-state"))
+        .bearer_auth(&registration.lease_token)
+        .header("x-talos-node-id", &credential.node_id)
+        .json(&serde_json::json!({
+            "hostIncarnation": "first-publication", "hostKeyRef": "local",
+            "hostVerificationKey": "fixture", "recoveryCapable": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(publication.status(), reqwest::StatusCode::OK);
     let preview = |id: &str, path: &str| {
         server_router.clone().oneshot(
             Request::builder()
