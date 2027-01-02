@@ -661,7 +661,7 @@ pub(crate) fn decode_envelope<T: DeserializeOwned>(
     Err(err)
 }
 
-fn classify_api_error(
+pub(crate) fn classify_api_error(
     status: u16,
     code: ErrorCode,
     message: &str,

@@ -326,16 +326,25 @@ impl ComputerConnectionManager {
             RouteKind::Direct => remaining_budget(deadline)?.min(self.cold_lan_probe_budget),
             _ => remaining_budget(deadline)?,
         };
-        let challenge = match self
-            .execute_challenge(
-                descriptor,
-                origin,
-                descriptor.kind,
-                lifecycle_gen,
-                challenge_timeout,
-            )
+        // Only the transport can distinguish pre-header reachability loss
+        // from a stalled response. Guard custom transports at the operation
+        // deadline without treating an ambiguous timeout as a fallback signal.
+        let probe = self.execute_challenge(
+            descriptor,
+            origin,
+            descriptor.kind,
+            lifecycle_gen,
+            challenge_timeout,
+        );
+        let challenge = match tokio::time::timeout_at(deadline, probe)
             .await
-        {
+            .map_err(|_| {
+                RouteError::new(
+                    RouteFailureKind::AmbiguousPlatformError,
+                    "Route operation deadline exceeded.",
+                )
+                .with_route_kind(descriptor.kind)
+            })? {
             Ok(challenge) => challenge,
             Err(err)
                 if descriptor.kind == RouteKind::Direct && err.kind.permits_public_fallback() =>
@@ -399,19 +408,10 @@ impl ComputerConnectionManager {
             binding_revision: descriptor.revision,
         };
 
-        let response = tokio::time::timeout(
-            timeout,
-            self.control
-                .send_host_challenge(origin, route_kind, &request, timeout),
-        )
-        .await
-        .map_err(|_| {
-            RouteError::new(
-                RouteFailureKind::ReachabilityTimeout,
-                "Host challenge timed out within probe budget.",
-            )
-            .with_route_kind(route_kind)
-        })??;
+        let response = self
+            .control
+            .send_host_challenge(origin, route_kind, &request, timeout)
+            .await?;
 
         self.ensure_active(lifecycle_gen)?;
 

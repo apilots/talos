@@ -5,13 +5,18 @@ use std::sync::RwLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, COOKIE};
 use talos_types::computer_routes::{RouteFailureKind, RouteKind};
+use talos_types::ApiResponse;
 
+use super::super::discovery::classify_api_error;
 use super::{
-    validate_request_credentials, RemoteHttpRequest, RemoteHttpResponse, RemoteRouteTransport,
-    RemoteTransportRole, RouteError, SYSTEM_TOKEN_PREFIX,
+    status_to_failure_kind, validate_request_credentials, RemoteHttpRequest, RemoteHttpResponse,
+    RemoteRouteTransport, RemoteTransportRole, RouteError, SYSTEM_TOKEN_PREFIX,
 };
+
+const MAX_HANDSHAKE_BYTES: usize = 64 * 1024;
 
 /// Real `reqwest`-based transport with separate Control/Native and Alternate
 /// pools, `redirect::Policy::none()`, no cookie store, and explicit timeouts.
@@ -254,18 +259,22 @@ fn validate_direct_remote_addr(
     .with_route_kind(RouteKind::Direct))
 }
 
-fn classify_reqwest_error(
-    error: &reqwest::Error,
-    role: RemoteTransportRole,
-    post_response: bool,
-) -> RouteError {
-    let route_kind = match role {
+fn route_kind_for(role: RemoteTransportRole) -> Option<RouteKind> {
+    match role {
         RemoteTransportRole::AlternateChallenge { route_kind }
         | RemoteTransportRole::AlternateSessionCreate { route_kind }
         | RemoteTransportRole::AlternateProduct { route_kind } => Some(route_kind),
         RemoteTransportRole::NativeProduct => Some(RouteKind::Native),
         RemoteTransportRole::Discovery | RemoteTransportRole::Control => None,
-    };
+    }
+}
+
+fn classify_reqwest_error(
+    error: &reqwest::Error,
+    role: RemoteTransportRole,
+    post_response: bool,
+) -> RouteError {
+    let route_kind = route_kind_for(role);
 
     // Walk the full Error::source() chain so rustls and concrete std::io::ErrorKind
     // failures are never hidden behind reqwest's outer Display message.
@@ -374,13 +383,68 @@ impl ReqwestRouteTransport {
             .map_err(|error| classify_reqwest_error(&error, request.role, false))?;
         validate_direct_remote_addr(&response, request.role)?;
         if response.status().is_redirection() {
-            return Err(RouteError::new(
+            let mut err = RouteError::new(
                 RouteFailureKind::RedirectRejected,
                 "HTTP redirects are rejected on remote routes.",
-            ));
+            );
+            if let Some(rk) = route_kind_for(request.role) {
+                err = err.with_route_kind(rk);
+            }
+            return Err(err);
         }
         Ok(response)
     }
+}
+
+fn classify_non_success_body_error(
+    status: reqwest::StatusCode,
+    partial_body: &[u8],
+    error: &reqwest::Error,
+    role: RemoteTransportRole,
+) -> RouteError {
+    let transport_err = classify_reqwest_error(error, role, true);
+    if matches!(
+        transport_err.kind,
+        RouteFailureKind::TlsVerificationFailed | RouteFailureKind::RedirectRejected
+    ) {
+        return transport_err;
+    }
+
+    let route_kind = route_kind_for(role);
+    if !partial_body.is_empty() && partial_body.len() <= MAX_HANDSHAKE_BYTES {
+        if let Ok(ApiResponse::Error { error: api_err }) =
+            serde_json::from_slice::<ApiResponse<serde_json::Value>>(partial_body)
+        {
+            let kind = classify_api_error(
+                status.as_u16(),
+                api_err.code,
+                &api_err.message,
+                RouteFailureKind::AmbiguousPlatformError,
+            );
+            let mut err = RouteError::new(kind, api_err.message).with_api_code(api_err.code);
+            if let Some(rk) = route_kind {
+                err = err.with_route_kind(rk);
+            }
+            return err;
+        }
+    }
+
+    let kind = status_to_failure_kind(
+        status.as_u16(),
+        None,
+        RouteFailureKind::AmbiguousPlatformError,
+    );
+    let mut err = RouteError::new(
+        kind,
+        format!(
+            "Remote HTTP {} response body failed: {error}",
+            status.as_u16()
+        ),
+    );
+    if let Some(rk) = route_kind {
+        err = err.with_route_kind(rk);
+    }
+    err
 }
 
 #[async_trait]
@@ -391,13 +455,51 @@ impl RemoteRouteTransport for ReqwestRouteTransport {
     ) -> Result<RemoteHttpResponse, RouteError> {
         let role = request.role;
         let timeout = request.timeout;
-        let response = self.send_prepared(request, Some(timeout), None).await?;
+        let mut response = self.send_prepared(request, Some(timeout), None).await?;
         let status = response.status();
         let response_headers = extract_headers(response.headers());
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| classify_reqwest_error(&error, role, true))?;
+        let handshake = matches!(
+            role,
+            RemoteTransportRole::AlternateChallenge { .. }
+                | RemoteTransportRole::AlternateSessionCreate { .. }
+        );
+        let body = if !handshake && status.is_success() {
+            response
+                .bytes()
+                .await
+                .map_err(|error| classify_reqwest_error(&error, role, true))?
+        } else {
+            let mut buffered = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) if chunk.len() <= MAX_HANDSHAKE_BYTES - buffered.len() => {
+                        buffered.extend_from_slice(&chunk)
+                    }
+                    Ok(Some(_)) => {
+                        let kind = status_to_failure_kind(
+                            status.as_u16(),
+                            None,
+                            RouteFailureKind::AmbiguousPlatformError,
+                        );
+                        let mut err =
+                            RouteError::new(kind, "Oversized handshake or error response.");
+                        if let Some(kind) = route_kind_for(role) {
+                            err = err.with_route_kind(kind);
+                        }
+                        return Err(err);
+                    }
+                    Ok(None) => break Bytes::from(buffered),
+                    Err(error) if status.is_success() => {
+                        return Err(classify_reqwest_error(&error, role, true))
+                    }
+                    Err(error) => {
+                        return Err(classify_non_success_body_error(
+                            status, &buffered, &error, role,
+                        ));
+                    }
+                }
+            }
+        };
         Ok(RemoteHttpResponse {
             status: status.as_u16(),
             headers: response_headers,
