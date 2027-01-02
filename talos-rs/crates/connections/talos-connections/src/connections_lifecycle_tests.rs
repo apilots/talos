@@ -736,3 +736,57 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
     ));
     assert_eq!(row_count().await, 1);
 }
+
+#[tokio::test]
+async fn replacement_host_restarts_only_uncommitted_idle_drains() {
+    let db = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    run_route_migrations(db.pool()).await.unwrap();
+    let store = ConnectionsStore::new(db.pool().clone());
+    sqlx::raw_sql(
+        "INSERT INTO computer_route_bindings
+         (node_id,owner_user_id,revision,allocation_id,allocation_name,state,connector_incarnation,activity_generation,created_at,updated_at)
+         VALUES ('mac','alice',1,'a','test','draining','old',30,1,1);
+         INSERT INTO computer_route_cleanup_jobs
+         (job_id,node_id,owner_user_id,revision,allocation_id,allocation_name,reason,state,cutoff_at,created_at,updated_at)
+         VALUES ('j','mac','alice',1,'a','test','planned_shutdown','draining_host',1,1,1);"
+    ).execute(db.pool()).await.unwrap();
+    let binding = store.get_route_binding("mac").await.unwrap().unwrap();
+    assert!(!store.restart_idle_drain(&binding, 2).await.unwrap());
+    sqlx::query("UPDATE computer_route_cleanup_jobs SET reason='idle_experiment'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(store.restart_idle_drain(&binding, 3).await.unwrap());
+    assert!(!store.restart_idle_drain(&binding, 4).await.unwrap());
+    assert_eq!(
+        store.get_route_binding("mac").await.unwrap().unwrap().state,
+        RouteBindingState::Starting
+    );
+    assert!(store
+        .get_active_cleanup_job("mac", 1)
+        .await
+        .unwrap()
+        .is_none());
+    for (instance, generation, expected) in [
+        ("new", 1, true),
+        ("new", 30, true),
+        ("new", 1, false),
+        ("next", 1, true),
+    ] {
+        let ready = store
+            .publish_route_binding_readiness("alice", "mac", 1, "a", instance, true, 5)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.last_activity_at, Some(5));
+        assert_eq!(
+            store
+                .update_route_binding_activity("alice", "mac", 1, generation, 0, 0, 5)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+}
