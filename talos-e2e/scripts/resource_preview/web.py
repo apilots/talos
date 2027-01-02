@@ -242,15 +242,23 @@ def run(cluster):
             node = cluster.nodes['preview']['node_id']
             info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
             root = workspace_files(info['userWorkspaceDir'])
+            with (root / 'reports/report.html').open('a') as report_file:
+                report_file.write('<a id="outside" href="https://outside.invalid/">Outside</a>'
+                                  '<script>document.body.dataset.inline = "ran"</script>')
             (root / 'assets/100%.png').write_bytes(PNG)
             (root / 'assets/100% done.png').write_bytes(PNG)
             (root / 'reports/citations.md').write_text(f'# Computer citations\n\n[Absolute source](<{root / "large.txt"}#L27>)\n\n![Literal percent](../assets/100%.png)\n\n![Encoded percent](../assets/100%25%20done.png)')
             remote = cluster.session('Computer file preview\n\n[Computer report](reports/report.html)\n\n[Large source](./large.txt:54000)\n\n[Encoded source](encoded.txt)\n\n[Citations](reports/citations.md)')
             page.goto(url + '/sessions/' + remote)
             page.get_by_role('link', name='Computer report', exact=True).click()
-            report = workspace.frame_locator('iframe[title="report.html"]:visible')
+            outer = workspace.frame_locator('iframe[title="report.html"]:visible')
+            report = outer.frame_locator('iframe[title="Preview document"]')
             expect(report.get_by_role('heading', name='Computer file report')).to_have_css('color', 'rgb(17, 102, 51)')
             expect(report.locator('#script')).to_have_text('Computer script loaded')
+            require(report.locator('body').evaluate("""body => window.origin === 'null' &&
+                    typeof window.talos === 'undefined' && !body.dataset.inline &&
+                    !document.querySelector('#outside').hasAttribute('href')"""),
+                    'HTML preview exposed host access, inline scripts or external links')
             expect(report.get_by_alt_text('Computer asset')).to_be_visible()
             require(report.get_by_alt_text('Computer asset').evaluate('img => img.complete && img.naturalWidth === 20'), 'Root-relative Computer image did not load')
             settle_workspace(workspace)
