@@ -100,8 +100,13 @@ enum class RouteFailureKind(val failureClass: RouteFailureClass) {
             this == TRANSPORT_LOST_BEFORE_DISPATCH
 }
 
-internal fun RouteFailureKind.toTalosReason(): TalosException.Reason = when (this) {
-    RouteFailureKind.UNAUTHENTICATED -> TalosException.Reason.UNAUTHORIZED
+internal fun RouteFailureKind.toTalosReason(routeKind: RouteKind? = null): TalosException.Reason = when (this) {
+    RouteFailureKind.UNAUTHENTICATED ->
+        if (routeKind == RouteKind.DIRECT || routeKind == RouteKind.TUNNEL) {
+            TalosException.Reason.UNAVAILABLE
+        } else {
+            TalosException.Reason.UNAUTHORIZED
+        }
     RouteFailureKind.ACCESS_DENIED,
     RouteFailureKind.ACCESS_REVOKED,
     RouteFailureKind.OPERATION_NOT_ALLOWED,
@@ -123,8 +128,9 @@ class TalosRouteException(
     code: String? = null,
     val routeDraining: Boolean = false,
     val retryAfterMs: Long? = null,
+    reason: TalosException.Reason = failureKind.toTalosReason(routeKind),
 ) : TalosException(
-    reason = failureKind.toTalosReason(),
+    reason = reason,
     code = code ?: failureKind.name,
     message = failureKind.name,
 ) {

@@ -354,14 +354,26 @@ internal class Transport(
             request.method(method, Mutation(payload))
         }
         return exchange(request.build(), stream, range, detectRouteDraining).retryWhen { error, attempt ->
+            val externalModelList = method == "GET" &&
+                path == GatewayOperation.MODEL_LIST.route.path.removePrefix("/") &&
+                (query["agentId"] != null || query["providerKind"]?.let { it != "kernel" } == true)
+            if (credential != null && externalModelList &&
+                error is TalosRouteException &&
+                error.failureKind == RouteFailureKind.UNAUTHENTICATED &&
+                (error.routeKind == RouteKind.DIRECT || error.routeKind == RouteKind.TUNNEL) &&
+                error.reason != UNAUTHORIZED
+            ) {
+                // Verify the Talos account with Control before mapping an alternate-route 401 to external provider auth.
+                scoped(credential).verifyAccount(credential)
+                throw TalosException(UNAVAILABLE, "providerAuthenticationRequired")
+            }
             // Connections may have lost its actor cache. Reverify before retrying a read only.
             if (credential == null || method != "GET" || path == GatewayOperation.USER_CURRENT.route.path.removePrefix("/") ||
                 error is TalosRouteException || (error as? TalosException)?.reason != UNAUTHORIZED
             ) return@retryWhen false
             if (attempt > 0) {
                 // Only a verified Talos account can distinguish an external provider login failure.
-                if (path == GatewayOperation.MODEL_LIST.route.path.removePrefix("/") && (query["agentId"] != null ||
-                    query["providerKind"]?.let { it != "kernel" } == true)) {
+                if (externalModelList) {
                     throw TalosException(UNAVAILABLE, "providerAuthenticationRequired")
                 }
                 return@retryWhen false

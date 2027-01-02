@@ -1299,7 +1299,12 @@ internal class ComputerConnectionManager(
         if (e is TalosRouteException) return e
         return when {
             e.code == "accessRevoked" -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, kind, e.code)
-            e.reason == TalosException.Reason.UNAUTHORIZED -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, e.code)
+            e.reason == TalosException.Reason.UNAUTHORIZED -> TalosRouteException(
+                RouteFailureKind.UNAUTHENTICATED,
+                kind,
+                e.code,
+                reason = TalosException.Reason.UNAUTHORIZED,
+            )
             e.reason == TalosException.Reason.FORBIDDEN -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, e.code)
             e.reason == TalosException.Reason.UNAVAILABLE -> TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, kind, e.code)
             e.reason == TalosException.Reason.NETWORK -> TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, kind, e.code)
