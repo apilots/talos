@@ -41,14 +41,14 @@ final class SideChats {
     private(set) var available = false
     private(set) var unread = Set<String>()
     private var seen: [String: String] = [:]
-    private var checking = Set<String>()
+    private var checksLeft: [String: Int] = [:]
     private var root: SideRoot?
-    private var baseline = false
+    private var initialCompletion: [String: Int64]?
     var destination: SideDestination?
     var revision = 0
 
     func admitted(_ id: String) {
-        checking.insert(id)
+        checksLeft[id] = 3
         revision += 1
     }
 
@@ -63,7 +63,7 @@ final class SideChats {
         guard let owner = parent.sideRoot, let service = parent.scope.service as? any SideChatServing else { return }
         repeat {
             await refresh(owner, parent: parent, service: service)
-            let busy = destination != nil || !checking.isEmpty || rows.contains { $0.status.active }
+            let busy = destination != nil || !checksLeft.isEmpty || rows.contains { $0.status.active }
             do { try await Task.sleep(for: .seconds(busy ? 2 : 10)) } catch { return }
         } while !Task.isCancelled && parent.sideRoot == owner
     }
@@ -72,12 +72,12 @@ final class SideChats {
         guard root != owner else { return }
         root = owner
         destination = nil
-        baseline = false
+        initialCompletion = nil
         available = false
         rows = []
         seen = [:]
         unread = []
-        checking = []
+        checksLeft = [:]
     }
 
     func refresh(_ owner: SideRoot, parent: ConversationStore, service: any SideChatServing) async {
@@ -92,8 +92,9 @@ final class SideChats {
             let values = page.filter { ids.insert($0.id).inserted }
             rows = values
             unread.formIntersection(ids)
-            checking.formIntersection(ids)
+            checksLeft = checksLeft.filter { ids.contains($0.key) }
             seen = seen.filter { ids.contains($0.key) }
+            initialCompletion = initialCompletion?.filter { ids.contains($0.key) }
             for row in values {
                 let changed = previous[row.id]?.status != row.status || previous[row.id]?.statusAt != row.statusAt
                 if changed, let open = destination?.store, open.sessionID == row.id,
@@ -102,21 +103,30 @@ final class SideChats {
                     open.refresh()
                 }
                 if row.status.active {
-                    checking.insert(row.id)
+                    checksLeft[row.id] = 3
                 } else if row.status != .completed {
-                    checking.remove(row.id)
-                } else if baseline && changed {
-                    checking.insert(row.id)
+                    checksLeft[row.id] = nil
+                } else if initialCompletion != nil && changed {
+                    checksLeft[row.id] = 3
                 }
             }
-            baseline = true
+            if initialCompletion == nil {
+                initialCompletion = Dictionary(uniqueKeysWithValues: values.filter { $0.status == .completed }.map { ($0.id, $0.statusAt) })
+            }
             // A completed Turn alone does not imply that a reply was delivered.
-            for row in values where row.status == .completed && checking.contains(row.id) {
+            for row in values where row.status == .completed && checksLeft[row.id] != nil {
                 guard valid() else { return }
                 guard let snapshot = try? await service.snapshot(sessionID: row.id), valid(),
                       snapshot.activeTurnID == nil, let turn = snapshot.completedTurnIDs.last else { continue }
-                checking.remove(row.id)
+                // History may lag the directory. Bound retries for unchanged replies.
+                let remaining = checksLeft[row.id] ?? 0
+                checksLeft[row.id] = remaining > 1 ? remaining - 1 : nil
+                if let baseline = initialCompletion?[row.id], seen[row.id] == nil {
+                    let time = snapshot.messages.last { $0.turnID == turn && $0.isFinalAnswer }?.completedAt
+                    guard let time, time.timeIntervalSince1970 > Double(baseline) else { continue }
+                }
                 if snapshot.sideAnswer != nil, seen[row.id] != turn {
+                    checksLeft[row.id] = nil
                     unread.insert(row.id)
                 }
             }

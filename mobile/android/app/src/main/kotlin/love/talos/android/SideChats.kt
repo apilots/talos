@@ -11,7 +11,8 @@ import love.talos.sdk.*
 import love.talos.sessions.*
 
 internal data class SideParent(val root: String, val generation: Long?, val projectId: String?) {
-    fun key(id: String?) = "/side/${conversationKey(projectId, root)}/$generation/" +
+    val prefix get() = requireNotNull(conversationKey(projectId, root)).let { "/side/${it.length}:$it/" }
+    fun key(id: String?) = "$prefix$generation/" +
         (id?.let { "session/$it" } ?: "draft")
 }
 
@@ -38,13 +39,14 @@ internal class SideDirectory(private val gateway: Gateway, private val root: Str
     var unread by mutableStateOf(emptySet<String>())
         private set
     private val seen = mutableMapOf<String, String>()
+    private val initialCompletion = mutableMapOf<String, Long>()
     val ordered get() = rows.orEmpty().sortedWith(
         compareByDescending<SideChat> { it.status == SessionChild.Status.WAITING }
             .thenByDescending { it.id in unread }
             .thenByDescending { it.status.active }
             .thenByDescending { it.statusAt }
     )
-    private val changed = mutableSetOf<String>()
+    private val checksLeft = mutableMapOf<String, Int>()
 
     fun observed(id: String, snapshot: Snapshot) {
         seen[id] = snapshot.completedTurnIds.lastOrNull() ?: return
@@ -61,7 +63,8 @@ internal class SideDirectory(private val gateway: Gateway, private val root: Str
                 rows = null
                 unread = emptySet()
                 seen.clear()
-                changed.clear()
+                initialCompletion.clear()
+                checksLeft.clear()
                 return false
             }
             return true
@@ -73,16 +76,20 @@ internal class SideDirectory(private val gateway: Gateway, private val root: Str
         val ids = fresh.map { it.id }.toSet()
         unread = unread.intersect(ids)
         seen.keys.removeAll(previous.orEmpty().keys - ids)
-        changed.retainAll(ids)
-        if (previous == null) return true
+        checksLeft.keys.retainAll(ids)
+        initialCompletion.keys.retainAll(ids)
+        if (previous == null) {
+            for (row in fresh) if (row.status == SessionChild.Status.COMPLETED) initialCompletion[row.id] = row.statusAt
+            return true
+        }
         for (row in fresh) {
             if (row.status != SessionChild.Status.COMPLETED) {
-                changed -= row.id
+                checksLeft.remove(row.id)
                 continue
             }
             val old = previous[row.id]
-            if (old?.status != row.status || old.statusAt != row.statusAt) changed += row.id
-            if (row.id !in changed) continue
+            if (old?.status != row.status || old.statusAt != row.statusAt) checksLeft[row.id] = 3
+            val remaining = checksLeft[row.id] ?: continue
             val snapshot = try {
                 gateway.snapshot(row.id)
             } catch (_: TalosException) {
@@ -90,9 +97,16 @@ internal class SideDirectory(private val gateway: Gateway, private val root: Str
             }
             currentCoroutineContext().ensureActive()
             if (snapshot.activeTurnId != null || snapshot.completedTurnIds.isEmpty()) continue
-            changed -= row.id
+            if (remaining > 1) checksLeft[row.id] = remaining - 1 else checksLeft.remove(row.id)
             val answer = snapshot.finalAnswer() ?: continue
-            if (answer.turnId != seen[row.id]) unread += row.id
+            // An idle-to-idle update can race a history read of the previous Turn.
+            val baseline = initialCompletion[row.id]
+            if (baseline != null && row.id !in seen &&
+                (answer.reply?.completedAtMs?.div(1000) ?: 0) <= baseline) continue
+            if (answer.turnId != seen[row.id]) {
+                checksLeft.remove(row.id)
+                unread += row.id
+            }
         }
         return true
     }
@@ -116,9 +130,10 @@ internal fun rememberSides(detail: Conversation, view: Chat, online: Boolean, co
                     val before = directory.rows.orEmpty()
                     val allowed = directory.refresh()
                     val id = selected?.chat?.value?.sessionId
-                    if (!allowed || (before.any { it.id == id } && directory.rows.orEmpty().none { it.id == id })) {
-                        selected = null
-                    }
+                    val old = before.find { it.id == id }
+                    val current = directory.rows?.find { it.id == id }
+                    if (!allowed || (old != null && current == null)) selected = null
+                    else selected?.refreshSide(old, current)
                     delay(if (directory.rows.orEmpty().any { it.status.active } || selected != null) 2000 else 10000)
                 }
             }

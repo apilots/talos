@@ -4,7 +4,7 @@ import TalosModels
 import Testing
 @testable import SessionsFeature
 
-private actor RunningChat: SessionServing, SideChatServing, SteeringServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
+private actor RunningChat: SessionServing, SessionPreferencesServing, SideChatServing, SteeringServing, FollowUpServing, SessionHistoryServing, UserQueueControlling {
     var route: FollowUpRoute = .steer
     var attempts = [FollowUpRoute]()
     var fail = false
@@ -42,6 +42,19 @@ private actor RunningChat: SessionServing, SideChatServing, SteeringServing, Fol
         childState = snapshot
     }
 
+    func sessionPreferences(sessionID: String, provider: String) async throws -> SessionPreferences {
+        if fail { fail = false; throw ServiceError.network }
+        return SessionPreferences(userID: "actor", nodeID: "mac", sessionID: sessionID, title: "Chat",
+                                  provider: provider, models: [], selected: SessionModel(provider: "p", modelID: "m", name: "M"),
+                                  effort: nil, permissionModes: [.askForApproval, .fullAccess], defaultMode: .fullAccess,
+                                  overrideMode: nil)
+    }
+
+    func updateSessionPreferences(_ change: SessionPreferenceChange, expected: SessionPreferences,
+                                  confirmedAccess: Bool) async throws -> SessionPreferences {
+        throw ServiceError.invalidRequest
+    }
+
     func sideChats(rootID: String) async throws -> [SideChat] {
         if fail { throw ServiceError.network }
         return sides
@@ -50,6 +63,7 @@ private actor RunningChat: SessionServing, SideChatServing, SteeringServing, Fol
     func followUpSide(rootID: String, submission: TurnSubmission, route: FollowUpRoute) async throws -> FollowUpReceipt {
         #expect(rootID == "chat" && submission.sessionID == "child")
         #expect(submission.followUpTurnID == "side-turn")
+        #expect(submission.model == nil && submission.permissionMode == nil)
         #expect(submission.text == "next")
         return .queued([])
     }
@@ -194,9 +208,16 @@ struct ChatFollowUpTests {
         defer { observer.cancel() }
         try await waitForUpdate { side.snapshot?.activeTurnID != nil }
         await side.refreshFollowUps()
+        await service.loseReceipt()
+        await side.loadSidePreferences(service)
+        #expect(side.catalogFailure != nil)
+        await side.loadSidePreferences(service)
+        #expect(side.catalogFailure == nil)
+        side.selectPermission(.askForApproval)
+        #expect(side.draft.permissionMode == .askForApproval)
         side.setText("next")
         await side.send()
-        #expect(side.draft.text.isEmpty)
+        #expect(side.draft.text.isEmpty && side.draft.permissionMode == .askForApproval)
         #expect(await service.attempts.isEmpty)
         await side.stop()
         #expect(await service.stops == ["child/side-turn"])
@@ -248,8 +269,9 @@ struct ChatFollowUpTests {
         }
         for time: Int64 in [1, 2, 3] {
             let reply = SessionMessage(id: "r", role: .assistant, text: "/goal data", turnID: String(time),
-                                       isFinalAnswer: time != 2)
-            await service.updateSides([row(time), row(time)], snapshot: .init(messages: [reply], completedTurnIDs: [String(time)]))
+                                       isFinalAnswer: true, completedAt: Date(timeIntervalSince1970: time == 2 ? 1 : Double(time)))
+            let current = row(time == 2 ? 3 : time)
+            await service.updateSides([current, current], snapshot: .init(messages: [reply], completedTurnIDs: [String(time)]))
             await chat.sides.refresh(owner, parent: chat, service: service)
             #expect(chat.sides.rows.count == 1)
             #expect(chat.sides.unread.contains("child") == (time == 3))

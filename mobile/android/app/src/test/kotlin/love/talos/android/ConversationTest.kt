@@ -22,6 +22,9 @@ internal class MemoryVault : Vault {
         check(!failReceipt || draft != Draft())
         drafts[Triple(user, computer, session)] = draft
     }
+    override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) {
+        drafts.keys.removeAll { (u, c, k) -> u == user && c == computer && (k == rootKey || k?.startsWith(sidePrefix) == true) }
+    }
     override suspend fun clear() { drafts.clear(); saved = null }
 }
 
@@ -161,11 +164,38 @@ class ConversationTest {
         child = child.copy(activeTurnId = null)
         restored.retry()
         runCurrent()
+        val saved = SideChat("discussion", "Plan", SessionChild.Status.COMPLETED, 1, "model", "demo", null, "askForApproval")
+        child = child.copy(activeTurnId = "remote")
+        restored.refreshSide(saved, saved.copy(status = SessionChild.Status.RUNNING, statusAt = 2))
+        runCurrent()
+        assertEquals("remote", restored.chat.value.snapshot?.activeTurnId)
+        child = child.copy(activeTurnId = null)
+        restored.retry()
+        runCurrent()
+        restored.changeOptions(ProviderOptions(permission = "askForApproval"))
         restored.edit("again")
         restored.send()
         runCurrent()
         assertEquals("discussion", calls.last().second)
+        assertNull(restored.chat.value.options)
         assertTrue(gateway.requests.isEmpty())
+    }
+
+    @Test fun deletingRootClearsOnlyItsSideDraftsAcrossGenerations() = runTest {
+        val parent = Conversation(backgroundScope, gateway, vault, "user", "mac",
+            SessionSummary("root", "chat", 0, false, "kernel")) { fail() }
+        runCurrent()
+        val draft = SideParent("root", 1, null).key(null)
+        val reply = SideParent("root", 2, null).key("reply")
+        val other = SideParent("root/1", 1, null).key("other")
+        for (key in listOf(draft, reply, other)) vault.write("user", "mac", key, Draft("keep"))
+        vault.write("user", "pc", draft, Draft("pc"))
+        parent.deleted()
+        runCurrent()
+        assertEquals(Draft(), vault.read("user", "mac", draft))
+        assertEquals(Draft(), vault.read("user", "mac", reply))
+        assertEquals("keep", vault.read("user", "mac", other).text)
+        assertEquals("pc", vault.read("user", "pc", draft).text)
     }
 
     @Test fun onlyFreshFinalAnswersMarkRepliesAndAppendIsExplicit() = runTest {
@@ -185,6 +215,10 @@ class ConversationTest {
         history = history.copy(messages = listOf(Message("done", "t", false, "answer",
             reply = ReplyInfo(null, null, null, null, null, null))))
         rows = listOf(saved.copy(statusAt = 3))
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        history = history.copy(messages = listOf(Message("new", "t2", false, "answer",
+            reply = ReplyInfo(3000, null, null, null, null, null))), completedTurnIds = setOf("t", "t2"))
         directory.refresh()
         assertEquals(setOf(saved.id), directory.unread)
         directory.observed(saved.id, history)

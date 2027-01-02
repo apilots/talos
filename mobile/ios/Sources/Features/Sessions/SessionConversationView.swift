@@ -150,12 +150,15 @@ struct SessionConversationView: View {
                 SessionModelSheet(store: store)
             }
         }
-        .task(id: key.background ? nil : (store.root?.id ?? store.sessionID)) {
-            guard store.child == nil, !key.background, let id = store.root?.id ?? store.sessionID,
+        .task(id: SideObservation(root: key.background ? nil : store.root, revision: store.refreshID)) {
+            guard store.isSide, !key.background, let service = store.scope.service as? any SessionPreferencesServing else { return }
+            await store.loadSidePreferences(service)
+        }
+        .task(id: key.background ? nil : store.sessionID) {
+            guard store.child == nil, !store.isSide, !key.background, let id = store.sessionID,
                   let service = store.scope.service as? any SessionPreferencesServing else { return }
             let current = try? await store.preferenceReader.read(service, sessionID: id, provider: store.provider)
-            if !Task.isCancelled, (store.root?.id ?? store.sessionID) == id, let current {
-                if store.isSide { store.configureSide(current); return }
+            if !Task.isCancelled, store.sessionID == id, let current {
                 preferences = current
                 store.updateAttachmentKinds(current.selected.attachmentKinds)
             }

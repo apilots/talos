@@ -196,7 +196,7 @@ fun ProviderSheet(
                                 draft = draft.copy(model = null, effort = null)
                                 onOptions(draft)
                             } else if (choice != null) change(ProviderChange.Model(choice, choice.defaultEffort))
-                        }) { value -> if (selected != null) change(ProviderChange.Model(selected, value)) }
+                        }, allowReset = !creating) { value -> if (selected != null) change(ProviderChange.Model(selected, value)) }
                         if (agentId == null) {
                             val override = if (creating) draft.permission else current?.permission
                             val effective = override ?: inheritedAccess ?: available.defaultPermission

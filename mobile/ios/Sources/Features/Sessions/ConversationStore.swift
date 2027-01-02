@@ -422,6 +422,23 @@ final class ConversationStore {
             approval.acknowledged || snapshot?.cancellationRequested == true)
     }
 
+    func loadSidePreferences(_ service: any SessionPreferencesServing) async {
+        guard let root, scope.drafts.isCurrent else { return }
+        catalogRevision += 1
+        let revision = catalogRevision
+        catalogLoading = true
+        catalogFailure = nil
+        defer { if revision == catalogRevision { catalogLoading = false } }
+        do {
+            let current = try await preferenceReader.read(service, sessionID: root.id, provider: provider)
+            guard revision == catalogRevision, !Task.isCancelled else { return }
+            configureSide(current)
+        } catch {
+            guard revision == catalogRevision, !Task.isCancelled, scope.drafts.isCurrent else { return }
+            catalogFailure = scope.explain(error, fallback: "暂时无法读取模型列表。")
+        }
+    }
+
     func configureSide(_ preferences: SessionPreferences) {
         guard let root, preferences.sessionID == root.id, scope.drafts.isCurrent else { return }
         let saved = parent?.sides.rows.first { $0.id == sessionID }
@@ -438,8 +455,8 @@ final class ConversationStore {
     var canSend: Bool {
         if Self.sideQuestion(draft.text) != nil { return canOpenSide }
         if let root {
-            guard parent?.sideRoot == root, !needsAccessConfirmation, !hasUnavailablePermission else { return false }
-            if snapshot?.activeTurnID != nil && (draft.model != nil || draft.permissionMode != nil) { return false }
+            guard parent?.sideRoot == root else { return false }
+            if snapshot?.activeTurnID == nil && (needsAccessConfirmation || hasUnavailablePermission) { return false }
         }
         guard child == nil, !teamInputLocked, snapshot?.runningCompaction == nil else { return false }
         let hasText = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -785,13 +802,14 @@ final class ConversationStore {
                     return
                 }
             }
+            let applySettings = usesDraftSettings && activeTurn == nil
             request = TurnSubmission(
                 sessionID: destination ?? root?.id ?? UUID().uuidString.lowercased(),
                 requestID: UUID().uuidString.lowercased(), text: text,
                 providerKind: creating ? provider : nil,
-                model: usesDraftSettings ? draft.model : nil, effort: usesDraftSettings ? draft.effort : nil,
+                model: applySettings ? draft.model : nil, effort: applySettings ? draft.effort : nil,
                 projectID: projectID, gitPlacement: creating ? draft.gitPlacement : nil,
-                activation: activation, permissionMode: usesDraftSettings ? draft.permissionMode : nil,
+                activation: activation, permissionMode: applySettings ? draft.permissionMode : nil,
                 attachments: draft.attachments, followUpTurnID: activeTurn
             )
             draft.pending = request
@@ -812,7 +830,13 @@ final class ConversationStore {
                 }
                 guard scope.drafts.isCurrent else { return }
                 guard consumeReceipt(request) else { return }
-                draft = SessionDraft()
+                var next = SessionDraft()
+                if isSide {
+                    next.model = draft.model
+                    next.effort = draft.effort
+                    next.permissionMode = draft.permissionMode
+                }
+                draft = next
                 if case .queued = receipt {
                     // A queue receipt can contain scheduled messages without their source.
                     // Keep the live timeline attached and read back only the user queue.

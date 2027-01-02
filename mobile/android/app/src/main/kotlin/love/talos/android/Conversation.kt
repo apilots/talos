@@ -210,7 +210,17 @@ internal class Conversation(
     fun deleted() {
         if (!scope.isActive) return
         draftJob?.cancel()
-        write(state.value.sessionId, Draft())
+        val root = state.value.sessionId ?: return
+        val key = draftKey(root) ?: return
+        val prefix = SideParent(root, null, projectId).prefix
+        draftScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                vault.removeSession(user, computer, key, prefix)
+            } catch (_: Exception) {
+                ensureActive()
+                state.update { it.copy(problem = Problem.STORAGE) }
+            }
+        }
     }
 
     fun close() {
@@ -327,7 +337,8 @@ internal class Conversation(
                 val confirmed = request.copy(acceptedTurn = admission.turnId)
                 // An accepted receipt binds the destination even before the history catches up.
                 pending = confirmed
-                state.update { it.copy(sessionId = child?.sessionId ?: id, gitPlacement = null, revision = it.revision + 1) }
+                state.update { it.copy(sessionId = child?.sessionId ?: id, gitPlacement = null,
+                    options = if (child != null) null else it.options, revision = it.revision + 1) }
                 vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)
                 ensureActive()
                 state.update { it.copy(sending = false) }
@@ -455,6 +466,14 @@ internal class Conversation(
             delay(3500)
             state.update { if (it.withdrawalFeedback === feedback) it.copy(withdrawalFeedback = null) else it }
         }
+    }
+
+    fun refreshSide(previous: SideChat?, current: SideChat?) {
+        val now = state.value
+        if (side == null || current == null || current.id != now.sessionId || !visible ||
+            now.snapshot == null || now.snapshot.activeTurnId != null || now.problem != null ||
+            now.loading || now.sending || now.stopping || now.submitting || pending != null) return
+        if (previous?.status != current.status || previous.statusAt != current.statusAt) observe(refresh = true)
     }
 
     private fun observe(refresh: Boolean = false, preserveError: Boolean = false) {
