@@ -24,6 +24,19 @@ pub struct RelayAttachment {
 }
 
 impl RelayAttachment {
+    fn from_connection(connection: &Connection, principal: &crate::RelayLeasePrincipal) -> Self {
+        Self {
+            id: connection.id,
+            disconnected: connection.cancel.clone(),
+            revoked: principal.cancellation.clone(),
+            deadline: principal.deadline.clone(),
+        }
+    }
+
+    pub fn id(&self) -> uuid::Uuid {
+        self.id
+    }
+
     pub fn active(&self) -> bool {
         !self.disconnected.is_cancelled()
             && !self.revoked.is_cancelled()
@@ -101,6 +114,58 @@ impl RelayServer {
         }
         self.forward_on_connection(&actor, computer_id, connection, request)
             .await
+    }
+
+    /// Return the active host attachment authorized for `actor` on `computer_id`.
+    /// Returns `Ok(None)` when no live connection matches the current lease.
+    pub async fn attachment(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+    ) -> TalosResult<Option<RelayAttachment>> {
+        let connection = self
+            .inner
+            .connections
+            .read()
+            .await
+            .get(computer_id)
+            .cloned();
+        let Some(connection) = connection.filter(|c| !c.cancel.is_cancelled()) else {
+            self.inner
+                .authority
+                .authorize_target(actor, computer_id)
+                .await?;
+            return Ok(None);
+        };
+        let principal = match self
+            .inner
+            .authority
+            .authorize_attached(actor, &connection.auth)
+            .await
+        {
+            Ok(principal) => principal,
+            // Lease retirement can precede socket teardown. Never report
+            // absence to a caller who cannot see this target.
+            Err(error)
+                if matches!(
+                    error.error_code(),
+                    talos_error::ErrorCode::Unauthenticated
+                        | talos_error::ErrorCode::ResourceExpired
+                ) =>
+            {
+                self.inner
+                    .authority
+                    .authorize_target(actor, computer_id)
+                    .await?;
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        self.inner
+            .authority
+            .admit_delivery(actor, computer_id, &principal)?;
+        let attachment = RelayAttachment::from_connection(&connection, &principal);
+        Ok(attachment.active().then_some(attachment))
     }
 
     /// Forward an authorized personal product request through its attached host.
@@ -259,12 +324,7 @@ impl ResponseRegistration<'_> {
         context: &mut axum::http::Extensions,
         principal: &crate::RelayLeasePrincipal,
     ) -> TalosResult<()> {
-        context.insert(RelayAttachment {
-            id: connection.id,
-            disconnected: connection.cancel.clone(),
-            revoked: principal.cancellation.clone(),
-            deadline: principal.deadline.clone(),
-        });
+        context.insert(RelayAttachment::from_connection(connection, principal));
         self.authority
             .register_response_route_with_context(
                 self.actor,

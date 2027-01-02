@@ -90,17 +90,39 @@ pub(super) async fn route_readiness_handler(
         }
         let live_lease = server
             .directory()
-            .live_lease_snapshot(&computer_id, &actor.user_id)
+            .demand_lease(&computer_id, &actor.user_id)
             .await;
+        let native_attachment =
+            if control.public_forwarder() == PublicForwarderKind::Native && live_lease.is_some() {
+                match crate::control::device_proof::native_attachment(&server, &actor, &computer_id)
+                    .await
+                {
+                    Ok(attachment) => attachment,
+                    Err(err)
+                        if matches!(
+                            err.error_code(),
+                            ErrorCode::ServiceUnavailable | ErrorCode::ResourceNotFound
+                        ) =>
+                    {
+                        None
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            } else {
+                None
+            };
         let host_state = control.host_state_snapshot(&computer_id);
 
         let public_readiness = match control.public_forwarder() {
             PublicForwarderKind::Native => {
-                if live_lease.is_some()
-                    && server.directory().presence().is_connected(&computer_id)
-                    && host_state
-                        .as_ref()
-                        .is_some_and(|s| !s.host_incarnation.trim().is_empty())
+                let published_valid = host_state
+                    .as_ref()
+                    .is_none_or(|s| !s.host_incarnation.trim().is_empty());
+                if live_lease
+                    .as_ref()
+                    .is_some_and(|(_, cancel)| !cancel.is_cancelled())
+                    && native_attachment.as_ref().is_some_and(|att| att.active())
+                    && published_valid
                 {
                     RouteReadiness::Ready
                 } else {
@@ -206,57 +228,68 @@ pub(super) async fn resolve_route_handler(
         .into());
     }
 
-    let live_lease_expires = if healthy_and_recent {
+    let live_lease = if healthy_and_recent {
         server
             .directory()
-            .live_lease_snapshot(&node_id, &actor.user_id)
+            .demand_lease(&node_id, &actor.user_id)
             .await
     } else {
         None
     };
+    let live_lease_expires = live_lease.as_ref().map(|(exp, _)| *exp);
+    let native_attachment =
+        if control.public_forwarder() == PublicForwarderKind::Native && live_lease.is_some() {
+            crate::control::device_proof::native_attachment(&server, &actor, &node_id).await?
+        } else {
+            None
+        };
     let host_state = healthy_and_recent
         .then(|| control.host_state_snapshot(&node_id))
         .flatten();
 
     let public_forwarder = match control.public_forwarder() {
         PublicForwarderKind::Native => {
-            if let Some((lease_exp, state)) = live_lease_expires
-                .filter(|_| server.directory().presence().is_connected(&node_id))
-                .zip(
-                    host_state
-                        .as_ref()
-                        .filter(|s| !s.host_incarnation.trim().is_empty()),
-                )
-            {
-                let descriptor_exp = max_resolve_expiry.min(lease_exp);
-                if descriptor_exp > now {
-                    PublicRouteState {
-                        provider: PublicForwarderKind::Native,
-                        readiness: RouteReadiness::Ready,
-                        descriptor: Some(RouteEndpointDescriptor {
+            let native_descriptor = if let Some((lease_exp, lease_cancel)) = live_lease.as_ref() {
+                let active_attachment = native_attachment.as_ref().filter(|att| att.active());
+                let incarnation = match &host_state {
+                    Some(state) if !state.host_incarnation.trim().is_empty() => {
+                        Some(state.host_incarnation.clone())
+                    }
+                    Some(_) => None,
+                    None => active_attachment
+                        .map(crate::control::device_proof::native_attachment_incarnation),
+                };
+                if !lease_cancel.is_cancelled() && active_attachment.is_some() {
+                    incarnation.and_then(|host_incarnation| {
+                        let descriptor_exp = max_resolve_expiry.min(*lease_exp);
+                        (descriptor_exp > now).then(|| RouteEndpointDescriptor {
                             route_id: format!("native:{node_id}"),
                             kind: RouteKind::Native,
                             revision: 1,
-                            host_incarnation: state.host_incarnation.clone(),
+                            host_incarnation,
                             capabilities: req.operations.clone(),
                             expires_at: descriptor_exp,
                             origin: None,
                             host_key_ref: None,
-                        }),
-                    }
+                        })
+                    })
                 } else {
-                    PublicRouteState {
-                        provider: PublicForwarderKind::Native,
-                        readiness: RouteReadiness::Unavailable,
-                        descriptor: None,
-                    }
+                    None
                 }
             } else {
-                PublicRouteState {
+                None
+            };
+            match native_descriptor {
+                Some(descriptor) => PublicRouteState {
+                    provider: PublicForwarderKind::Native,
+                    readiness: RouteReadiness::Ready,
+                    descriptor: Some(descriptor),
+                },
+                None => PublicRouteState {
                     provider: PublicForwarderKind::Native,
                     readiness: RouteReadiness::Unavailable,
                     descriptor: None,
-                }
+                },
             }
         }
         PublicForwarderKind::Cloudflare => match control.tunnel_lifecycle() {

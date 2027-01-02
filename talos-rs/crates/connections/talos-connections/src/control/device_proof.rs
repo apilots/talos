@@ -12,8 +12,8 @@ use futures_util::StreamExt;
 use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_relay_server::RelayAuthority;
-use talos_types::{computer_request_binding, native_request_transcript};
+use talos_relay_server::{RelayAttachment, RelayAuthority};
+use talos_types::{computer_request_binding, native_request_transcript, PublicForwarderKind};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -86,6 +86,38 @@ impl Default for DeviceProofs {
     }
 }
 
+/// An unattached or expired Host may still have a usable Direct endpoint.
+/// Keep account authorization and the offline projection in Control.
+pub(crate) async fn native_attachment(
+    server: &ConnectionsServer,
+    actor: &Actor,
+    computer: &str,
+) -> TalosResult<Option<RelayAttachment>> {
+    match server.relay().attachment(actor, computer).await {
+        Err(error) if error.error_code() == ErrorCode::ServiceUnavailable => {
+            server.directory().authorize_target(actor, computer).await?;
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
+pub(crate) fn native_attachment_incarnation(attachment: &RelayAttachment) -> String {
+    format!("relay:{}", attachment.id())
+}
+
+#[derive(Clone)]
+enum TargetFence {
+    Published {
+        lease_cancel: CancellationToken,
+        incarnation_cancel: CancellationToken,
+    },
+    Attached {
+        attachment: RelayAttachment,
+        lease_cancel: CancellationToken,
+    },
+}
+
 #[derive(Clone)]
 pub(crate) struct Admission {
     control: Arc<RouteControl>,
@@ -96,8 +128,7 @@ pub(crate) struct Admission {
     deployment: u64,
     computer: String,
     incarnation: String,
-    lease_cancel: CancellationToken,
-    incarnation_cancel: CancellationToken,
+    target: TargetFence,
     proof: CurrentProofRef,
 }
 
@@ -140,12 +171,28 @@ pub(super) fn access_scope(
 impl Admission {
     pub(crate) fn valid(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
-        !self.lease_cancel.is_cancelled()
-            && !self.incarnation_cancel.is_cancelled()
-            && self
-                .control
-                .host_state_snapshot(&self.computer)
-                .is_some_and(|host| host.host_incarnation == self.incarnation)
+        let target_valid = match &self.target {
+            TargetFence::Published {
+                lease_cancel,
+                incarnation_cancel,
+            } => {
+                !lease_cancel.is_cancelled()
+                    && !incarnation_cancel.is_cancelled()
+                    && self
+                        .control
+                        .host_state_snapshot(&self.computer)
+                        .is_some_and(|host| host.host_incarnation == self.incarnation)
+            }
+            TargetFence::Attached {
+                attachment,
+                lease_cancel,
+            } => {
+                !lease_cancel.is_cancelled()
+                    && attachment.active()
+                    && self.control.host_state_snapshot(&self.computer).is_none()
+            }
+        };
+        target_valid
             && self.deployment == self.control.deployment_revision()
             && self.epoch == self.control.authority_epoch()
             && self.proof.verify_current(now, &self.account).is_ok()
@@ -167,12 +214,31 @@ impl Admission {
             return;
         };
         while self.valid() {
-            tokio::select! {
-                () = self.lease_cancel.cancelled() => return,
-                () = self.incarnation_cancel.cancelled() => return,
-                changed = changes.changed() => if changed.is_err() { return; },
-                // The account token can expire without a control-plane event.
-                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            match &self.target {
+                TargetFence::Published {
+                    lease_cancel,
+                    incarnation_cancel,
+                } => {
+                    tokio::select! {
+                        () = lease_cancel.cancelled() => return,
+                        () = incarnation_cancel.cancelled() => return,
+                        changed = changes.changed() => if changed.is_err() { return; },
+                        // The account token can expire without a control-plane event.
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                }
+                TargetFence::Attached {
+                    attachment,
+                    lease_cancel,
+                } => {
+                    tokio::select! {
+                        () = lease_cancel.cancelled() => return,
+                        () = attachment.cancelled() => return,
+                        changed = changes.changed() => if changed.is_err() { return; },
+                        // The account token can expire or host route-state can be published.
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                }
             }
         }
     }
@@ -274,19 +340,50 @@ impl RouteControl {
         if !principal_valid {
             return Err(denied());
         }
-        let Some(host) = self
-            .host_state_snapshot(computer)
-            .filter(|host| !host.host_incarnation.trim().is_empty())
-        else {
-            server
-                .directory()
-                .authorize_target(&actor, computer)
-                .await?;
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Host route-state has not been published for this Computer.",
-            ));
-        };
+        // Prefer the shared Host identity across Direct and Native. A Native-only
+        // Host needs no LAN listener or additional route-state publication.
+        let published = self.host_state_snapshot(computer);
+        let (incarnation, target) =
+            if let Some(host) = published.filter(|h| !h.host_incarnation.trim().is_empty()) {
+                (
+                    host.host_incarnation,
+                    TargetFence::Published {
+                        lease_cancel: host.lease_cancel,
+                        incarnation_cancel: host.incarnation_cancel,
+                    },
+                )
+            } else if self.public_forwarder() == PublicForwarderKind::Native {
+                let attachment = native_attachment(server, &actor, computer).await?;
+                let lease = server
+                    .directory()
+                    .demand_lease(computer, &actor.user_id)
+                    .await;
+                let Some((attachment, (_, lease_cancel))) = attachment
+                    .zip(lease)
+                    .filter(|(a, (_, cancel))| a.active() && !cancel.is_cancelled())
+                else {
+                    return Err(TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Personal computer product connection is unavailable.",
+                    ));
+                };
+                (
+                    native_attachment_incarnation(&attachment),
+                    TargetFence::Attached {
+                        attachment,
+                        lease_cancel,
+                    },
+                )
+            } else {
+                server
+                    .directory()
+                    .authorize_target(&actor, computer)
+                    .await?;
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Host route-state has not been published for this Computer.",
+                ));
+            };
         let admission = Admission {
             control,
             account: actor.user_id.clone(),
@@ -295,13 +392,15 @@ impl RouteControl {
             epoch,
             deployment,
             computer: computer.to_owned(),
-            incarnation: host.host_incarnation,
-            lease_cancel: host.lease_cancel,
-            incarnation_cancel: host.incarnation_cancel,
+            incarnation,
+            target,
             proof: proof_ref,
         };
         if !admission.valid() {
             return Err(denied());
+        }
+        if let TargetFence::Attached { attachment, .. } = &admission.target {
+            request.extensions_mut().insert(attachment.clone());
         }
         for header in [
             PROOF,
