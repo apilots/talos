@@ -62,7 +62,11 @@ afterEach(() => {
 });
 
 it("opens the empty remote Session and only submits the objective", async () => {
-  api.read.mockResolvedValue({ relay: true, swarm: false });
+  api.read.mockResolvedValue({
+    relay: true,
+    swarm: false,
+    computerRoutes: { versions: [1], lanDirectVersions: [1] },
+  });
   await openWorkspace();
   fireEvent.change(await screen.findByLabelText("Swarm objective"), { target: { value: "Audit docs" } });
   expect(screen.queryByRole("spinbutton")).toBeNull();

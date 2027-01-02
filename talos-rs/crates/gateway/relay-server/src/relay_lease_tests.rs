@@ -253,6 +253,14 @@ impl SlowRevalidationAuthority {
 
 #[async_trait::async_trait]
 impl RelayAuthority for SlowRevalidationAuthority {
+    fn admit_delivery(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+        principal: &RelayLeasePrincipal,
+    ) -> TalosResult<talos_app_protocol::relay::RelayRequestIdentity> {
+        self.inner.admit_delivery(actor, computer_id, principal)
+    }
     async fn authenticate_lease(&self, auth: &ConnectionAuth) -> TalosResult<RelayLeasePrincipal> {
         self.inner.authenticate_lease(auth).await
     }

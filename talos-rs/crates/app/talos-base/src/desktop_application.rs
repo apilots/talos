@@ -1,5 +1,5 @@
 //! Desktop identity and enrollment over the existing management runtime.
-use super::desktop_cloud::{CloudCall, DesktopCloud, SERVER_TICKET};
+use super::desktop_cloud::{CloudCall, DesktopCloud, ViewerConsumer, SERVER_TICKET};
 use async_trait::async_trait;
 use serde::Serialize;
 use std::{sync::Arc, time::Duration};
@@ -65,7 +65,13 @@ impl DesktopApplication {
 
     async fn cloud(&self) -> TalosResult<&DesktopCloud> {
         self.cloud
-            .get_or_try_init(|| async { DesktopCloud::new(&self.config.connections) })
+            .get_or_try_init(|| async {
+                DesktopCloud::for_host(
+                    &self.host,
+                    &self.config.connections,
+                    ViewerConsumer::DesktopIpc,
+                )
+            })
             .await
     }
 
@@ -174,6 +180,7 @@ impl AppServerApplication for DesktopApplication {
 
     fn close_connection(&self) {
         self.media.close_all();
+        self.host.invalidate_computer_clients();
     }
 
     fn subscribe_registration_failures(
@@ -259,6 +266,12 @@ impl AppServerApplication for DesktopApplication {
                 ClientRequestParams::AuthLogout(_) | ClientRequestParams::AuthSessionClear(_)
             ) {
                 let _media_suspension = self.media.suspend();
+                if matches!(request.params, ClientRequestParams::AuthSessionClear(_)) {
+                    self.host.invalidate_computer_clients();
+                } else {
+                    self.host
+                        .invalidate_account_computer_clients(&actor.user_id);
+                }
                 // Enrollment may hold the connections lock while the server is unavailable.
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))
@@ -373,40 +386,42 @@ impl AppServerApplication for DesktopApplication {
                 .await;
         }
         use futures_util::StreamExt;
-        use talos_sdk::GatewayClient;
-        let token = actor.access_token.clone().ok_or_else(|| {
-            project_error(TalosError::new(
-                ErrorCode::Unauthenticated,
-                "Sign in to view a remote Computer.",
-            ))
-        })?;
-        let ca = talos_gateway::read_trusted_ca(self.config.connections.trusted_ca_file.as_deref())
+        let cloud = self.cloud().await.map_err(project_error)?;
+        let selection = if cloud.uses_routes() {
+            cloud.select(actor, &target).await.map_err(project_error)?
+        } else {
+            let client = crate::connections_client::computer_client(
+                &self.config.connections,
+                actor,
+                &target,
+            )
             .map_err(project_error)?;
-        let mut client = talos_sdk::AppServerClient::connect_computer_http(
-            &self.config.connections.base_url,
-            token,
-            target,
-            ca.as_deref(),
-        )
-        .map_err(project_error)?;
-        let (response, messages) = client
-            .open_remote_timeline_messages(params)
-            .await
-            .map_err(project_error)?;
+            crate::desktop_cloud::Selection::standalone(client, target)
+        };
+        let cancelled = selection.cancellation();
+        let (response, messages) = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return Err(project_error(TalosError::authorization_denied())),
+            result = selection.client.open_remote_timeline_messages(params) => result.map_err(project_error)?,
+        };
         let (sender, events) = tokio::sync::mpsc::channel(256);
         tokio::spawn(async move {
-            let mut messages = std::pin::pin!(messages);
-            loop {
-                tokio::select! {
-                    _ = sender.closed() => break,
-                    message = messages.next() => {
-                        let Some(message) = message else { break };
-                        if sender.send(message).await.is_err() { break; }
+            // This API returns an owned response stream. Drop it on disconnect,
+            // without shutting down readers on other handles of the same client.
+            let _selection = selection;
+            let pump = async {
+                let mut messages = std::pin::pin!(messages);
+                while let Some(message) = messages.next().await {
+                    if sender.send(message).await.is_err() {
+                        break;
                     }
                 }
-            }
-            if let Err(error) = client.shutdown().await {
-                talos_logging::report_error(&error);
+            };
+            tokio::select! {
+                biased;
+                _ = cancelled.cancelled() => (),
+                _ = sender.closed() => (),
+                _ = pump => (),
             }
         });
         Ok(TimelineSubscription {

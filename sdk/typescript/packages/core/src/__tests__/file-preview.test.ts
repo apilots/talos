@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { createFilePreviewClient, resolvePreviewResourcePath } from "../file-preview";
+import { createFilePreviewClient, decodePreviewPath, resolvePreviewResourcePath } from "../file-preview";
+import { bindPreviewReader, scopedPreviewReader } from "../computer-routes/preview";
 import { TalosClient } from "../client";
 import { AppServerClient } from "../app-server";
 import type { FilePreviewDescriptor } from "../types";
@@ -78,4 +79,22 @@ it("normalizes source citations against their document directory", async () => {
   expect(isLocalFileReference("https://example.test:8080/page")).toBe(false);
   expect(isLocalFileReference("#section")).toBe(false);
   expect(isLocalFileReference("//example.test/page")).toBe(false);
+});
+
+it("decodes valid preview resource paths and rejects empty, malformed or traversal segments", async () => {
+  expect(decodePreviewPath("folder/a%20b/100%25.png")).toBe("folder/a b/100%.png");
+  for (const invalid of ["", "/a", "a/", "a//b", ".", "..", "a/%2e%2e/b", "a%2fb", "a%5cb", "a%00b", "100%"]) {
+    expect(decodePreviewPath(invalid)).toBeUndefined();
+  }
+  const request = vi.fn();
+  const grant = { ...descriptor, expiresAt: Math.floor(Date.now() / 1000) + 60 };
+  bindPreviewReader(grant, "/resources", { request });
+  const read = scopedPreviewReader(grant)!;
+  const options = { method: "GET" as const, signal: new AbortController().signal };
+  await read({ ...options, path: "assets/100% done.png" });
+  expect(request).toHaveBeenCalledWith("/resources/p/assets/100%25%20done.png", expect.anything());
+  for (const path of ["../private", "a/%2e%2e/b", "a%2fb", "a%5cb", "a\0b"]) {
+    await expect(read({ ...options, path })).rejects.toThrow("Invalid preview request");
+  }
+  expect(request).toHaveBeenCalledTimes(1);
 });

@@ -166,6 +166,9 @@ pub struct ServerCapabilities {
     pub session_artifacts: bool,
     #[serde(default)]
     pub swarm: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub computer_routes: Option<talos_types::ComputerRouteCapabilities>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

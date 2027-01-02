@@ -126,3 +126,23 @@ async fn with_file_lock_runs_operation() {
 
     assert_eq!(value, 42);
 }
+
+#[cfg(unix)]
+#[test]
+fn bounded_owned_files_enforce_size_mode_and_single_link() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("identity");
+    write_bytes(&path, b"key").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(read_bounded_owned_file(&path, 3, true).unwrap(), b"key");
+    assert!(read_bounded_owned_file(&path, 2, true).is_err());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(read_bounded_owned_file(&path, 3, true).is_err());
+    assert!(read_bounded_owned_file(&path, 3, false).is_ok());
+    let link = dir.path().join("link");
+    symlink(&path, &link).unwrap();
+    assert!(read_bounded_owned_file(&link, 3, false).is_err());
+    std::fs::hard_link(&path, dir.path().join("other")).unwrap();
+    assert!(read_bounded_owned_file(&path, 3, false).is_err());
+}

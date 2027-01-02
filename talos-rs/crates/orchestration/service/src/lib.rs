@@ -35,7 +35,7 @@ pub use computer::{
 };
 pub use desktop::DesktopIngress;
 pub use file::FileGateway;
-pub use plugins::McpPersonalCallback;
+pub use plugins::{McpCallbackBinding, McpCallbackListener, McpPersonalCallback};
 pub use profile::ProfileUsageRetention;
 pub use service::{ServiceResult, TalosService};
 pub use sessions::{DreamMemoryMaintenance, DreamMemoryMaintenanceReport};

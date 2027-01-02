@@ -1,9 +1,15 @@
+import { connectDesktopSocket, prepareDesktopSocket } from "./desktop-route";
+export { prepareDesktopSocket, connectDesktopSocket } from "./desktop-route";
+import { readProductResponse } from "./response";
+import { abortError, reportBufferedUpload, signedRequest } from "./signed-request";
+export { signedRequest, computerRequestBinding } from "./signed-request";
 import {
   EventStreamContentType,
   fetchEventSource,
 } from "@microsoft/fetch-event-source";
 import {
   AppProtocol,
+  RouteSelectionError,
   TalosClient,
   TalosApiError,
   type HttpAdapter,
@@ -17,8 +23,13 @@ import {
   type StreamRequestOptions,
   unwrapTalosApiResponse,
 } from "@talos/sdk-core";
+import {
+  createBrowserComputerConnectionRegistry,
+  type BrowserComputerRoutesOptions,
+} from "./computer-routes";
 
 export * from "@talos/sdk-core";
+export type { BrowserComputerRoutesOptions } from "./computer-routes";
 
 export interface BrowserClientOptions {
   baseUrl: string;
@@ -27,6 +38,8 @@ export interface BrowserClientOptions {
   getUserId?: () => string | null | undefined;
   /** Use the same host transport for JSON, multipart uploads and event streams. */
   fetch?: typeof globalThis.fetch;
+  /** Opt-in feat-075 ComputerConnectionManager routing for scoped Computer clients. */
+  computerRoutes?: BrowserComputerRoutesOptions;
 }
 
 type HttpResponse = Pick<Response, "ok" | "status" | "statusText" | "text">;
@@ -53,7 +66,20 @@ class BrowserServerSession {
     this.fetchServer = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
 
-  async fetch(url: string, init: RequestInit, onUploadProgress?: HttpRequestOptions["onUploadProgress"]) {
+  async fetch(url: string, init: RequestInit, onUploadProgress?: HttpRequestOptions["onUploadProgress"],
+    sign?: HttpRequestOptions["signNativeRequest"]) {
+    if (sign) {
+      this.assertSameActor();
+      const signed = await signedRequest(url, init, sign, onUploadProgress);
+      this.assertSameActor();
+      const response = await this.fetchServer(url, { ...signed, redirect: "error", credentials: "omit" });
+      this.assertSameActor();
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        throw new RouteSelectionError("redirectRejected", "HTTP redirect is forbidden.");
+      }
+      reportBufferedUpload(signed.body, onUploadProgress);
+      return response;
+    }
     const send = () => this.fetchServer(url, {
       ...(init.body instanceof FormData && onUploadProgress ? uploadRequest(url, init, onUploadProgress) : init),
       redirect: "error",
@@ -73,7 +99,7 @@ class BrowserServerSession {
     return send();
   }
 
-  private assertSameActor(matches = true) {
+  assertSameActor(matches = true) {
     if (!matches || this.options.getToken?.() !== this.token || this.options.getUserId?.() !== this.userId) {
       throw new TalosApiError({ code: AppProtocol.ErrorCode.PermissionDenied, message: "The signed-in account has changed.", localization: null });
     }
@@ -89,7 +115,7 @@ class BrowserHttpAdapter implements HttpAdapter {
       : this.options);
     const isMultipart = options?.body instanceof FormData;
     const method = options?.method ?? "GET";
-    if (isMultipart && options?.onUploadProgress && !this.options.fetch) {
+    if (isMultipart && options?.onUploadProgress && !this.options.fetch && !options.signNativeRequest && typeof XMLHttpRequest === "function") {
       return readJson<T>(await xhrRequest(url, options, session.token), url, method);
     }
     const response = await session.fetch(url, {
@@ -103,22 +129,18 @@ class BrowserHttpAdapter implements HttpAdapter {
         ...(options?.headers ?? {}),
       },
       body: options?.body,
-    }, options?.onUploadProgress);
-    if (response.ok && options?.responseType === "json") return parseTalosJson(await response.text()) as T;
-    if (response.ok && options?.responseType === "partialBytes") {
-      const range = /^bytes=(\d+)-(\d+)$/.exec(new Headers(options.headers).get("Range") ?? "");
-      const returned = response.headers.get("Content-Range");
-      const size = Number(returned?.split("/")[1]);
-      const start = Number(range?.[1]);
-      const last = Math.min(Number(range?.[2]), size - 1);
-      if (response.status !== 206 || !Number.isSafeInteger(size) || start > last || returned !== `bytes ${start}-${last}/${size}`) {
-        throw new Error("Expected a matching partial preview response.");
-      }
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength !== last - start + 1) throw new Error("Incomplete preview response.");
-      return bytes as T;
+    }, options?.onUploadProgress, options?.signNativeRequest);
+    if (options?.signNativeRequest && method === "POST" && new URL(url).pathname === "/v1/desktop/open") {
+      const grant = await readJson<DesktopViewGrant>(response, url, method);
+      const signal = options.signal ?? new AbortController().signal;
+      if (!session.token) throw new Error("Missing desktop credentials.");
+      return await prepareDesktopSocket(grant, {
+        origin: this.options.baseUrl.replace(/\/$/, ""), accessToken: session.token,
+        signRequestProof: options.signNativeRequest, scopeSignal: signal,
+        assertActive: () => { signal.throwIfAborted(); session.assertSameActor(); },
+      }) as T;
     }
-    return readJson<T>(response, url, method);
+    return readProductResponse(response, options, () => readJson<T>(response, url, method));
   }
 }
 
@@ -196,12 +218,6 @@ function xhrRequest(
   });
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error
-    ? signal.reason
-    : new DOMException("The operation was aborted.", "AbortError");
-}
-
 class BrowserStreamAdapter implements StreamAdapter {
   constructor(private readonly options: BrowserClientOptions) {}
 
@@ -220,7 +236,7 @@ class BrowserStreamAdapter implements StreamAdapter {
           const lastEventId = new Headers(init?.headers).get("last-event-id");
           // The gateway prefers the query cursor over Last-Event-ID on reconnect.
           if (lastEventId) requestUrl.searchParams.set("after_event_id", lastEventId);
-          return session.fetch(requestUrl.toString(), init ?? {});
+          return session.fetch(requestUrl.toString(), init ?? {}, undefined, options.signNativeRequest);
         },
         method: options.method ?? "GET",
         body: options.body,
@@ -265,11 +281,17 @@ class BrowserStreamAdapter implements StreamAdapter {
 }
 
 export function createBrowserTalosClient(options: BrowserClientOptions) {
+  const computerRoutes = options.computerRoutes
+    ? createBrowserComputerConnectionRegistry(options, options.computerRoutes)
+    : undefined;
   return new TalosClient(
     new BrowserHttpAdapter(options),
     new BrowserStreamAdapter(options),
     options.baseUrl,
     new BrowserDesktopStreamAdapter(options),
+    undefined,
+    undefined,
+    computerRoutes ? { computerRoutes } : undefined,
   );
 }
 
@@ -291,9 +313,11 @@ function httpFailure(payload: {
 class BrowserDesktopStreamAdapter implements DesktopStreamAdapter {
   constructor(private readonly options: BrowserClientOptions) {}
   connect(grant: DesktopViewGrant): WebSocket {
+    if (grant.ticket.startsWith("route:")) return connectDesktopSocket(grant);
     const url = `${this.options.baseUrl.replace(/\/$/, "")}/v1/desktop/stream`.replace(/^http/, "ws");
     const socket = new WebSocket(`${url}?streamId=${encodeURIComponent(grant.streamId)}`);
     socket.addEventListener("open", () => socket.send(JSON.stringify({ ticket: grant.ticket, accessToken: this.options.getToken?.() })), { once: true });
     return socket;
   }
 }
+export { createWebCryptoComputerRoutes, deferredWebCryptoRoutes, type TrustedComputerRoutes } from "./computer-routes-crypto";

@@ -75,7 +75,7 @@ struct AllComputersTests {
     init() {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [AggregationProtocol.self]
-        client = ConnectionClient(http: HTTPClient(origin: URL(string: "https://aggregation.invalid")!, configuration: config))
+        client = ConnectionClient(http: HTTPClient(origin: URL(string: "https://aggregation.invalid")!, configuration: config), automaticDevice: false)
     }
 
     @Test func projectsPageAcrossMixedEpochUnitsAndPartialFailure() async throws {

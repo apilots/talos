@@ -67,6 +67,7 @@ async fn discovers_health_and_capabilities_without_computer_scope() {
     assert_eq!(
         caps,
         ServerCapabilities {
+            computer_routes: None,
             relay: false,
             session_artifacts: false,
             swarm: false,

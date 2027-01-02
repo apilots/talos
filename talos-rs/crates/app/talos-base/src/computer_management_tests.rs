@@ -5,7 +5,9 @@ use std::{path::Path, sync::Arc};
 use axum::{routing::post, Json, Router};
 use talos_auth::{AuthService, RequestIdentity, UserRole, UserType};
 use talos_config::{Config, TalosPaths};
-use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
+use talos_connections::{
+    run_device_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+};
 use talos_service::{Actor, ComputerManagement};
 use talos_storage::SqliteStorage;
 use talos_types::{
@@ -77,7 +79,7 @@ async fn gateway_create_computer_validates_endpoint_trimmed_display_name_conflic
     let home = tempfile::tempdir().unwrap();
     let conn_db = home.path().join("connections.db");
     let conn_storage = SqliteStorage::new(conn_db.to_str().unwrap()).await.unwrap();
-    run_migrations(conn_storage.pool()).await.unwrap();
+    run_device_migrations(conn_storage.pool()).await.unwrap();
     let connections = ConnectionsServer::new(
         ConnectionsStore::new(conn_storage.pool().clone()),
         Arc::new(TestAuth),

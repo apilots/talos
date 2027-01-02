@@ -1,4 +1,5 @@
 //! The same public commands and durable observations for all four transports.
+use std::sync::Arc;
 use std::{env, fs, path::PathBuf, time::Duration};
 
 use anyhow::{ensure, Context, Result};
@@ -34,12 +35,40 @@ pub(super) async fn run() -> Result<()> {
             .await?;
             exercise(client).await
         }
-        "http" | "relay" => {
+        "http" => {
             let client = AppServerClient::connect_computer_http(
                 &env::var("GATEWAY_ENDPOINT")?,
                 env::var("GATEWAY_TOKEN")?,
                 env::var("GATEWAY_NODE")?,
                 None,
+            )?;
+            exercise(client).await
+        }
+        "relay" => {
+            use talos_sdk::computer_routes::{
+                ComputerRouteConfig, EnrolledDevice, ReqwestRouteTransport,
+            };
+
+            let endpoint = env::var("GATEWAY_ENDPOINT")?;
+            let node = env::var("GATEWAY_NODE")?;
+            let key = fs::read(env::var("GATEWAY_DEVICE_KEY_FILE")?)?;
+            let device = EnrolledDevice::automatic(&key, node.clone())
+                .map_err(|_| anyhow::anyhow!("Invalid gateway device key"))?;
+            let config = ComputerRouteConfig::new(
+                &endpoint,
+                &endpoint,
+                env::var("GATEWAY_ACCOUNT_ID")?,
+                node,
+                device.device_key_id(),
+                env::var("GATEWAY_TOKEN")?,
+            );
+            let ca = fs::read(env::var("GATEWAY_CA_FILE")?)?;
+            let transport =
+                ReqwestRouteTransport::new(Some(&ca), None, None, Duration::from_secs(10))?;
+            let client = AppServerClient::connect_computer_routes(
+                config,
+                Arc::new(device),
+                Arc::new(transport),
             )?;
             exercise(client).await
         }

@@ -47,6 +47,8 @@ pub mod connections_client;
 #[cfg(all(test, feature = "relay-client"))]
 mod connections_e2e_tests;
 pub mod connections_session;
+#[cfg(feature = "relay-client")]
+pub mod connector_supervisor;
 mod desktop_application;
 mod desktop_cloud;
 mod desktop_enrollment;
@@ -59,11 +61,17 @@ mod dream_memory_maintenance_tests;
 mod host_identity;
 mod llm_provider;
 mod local_gateway;
+#[cfg(unix)]
+mod owned_file;
 const SESSION_ARTIFACTS: bool = true;
 mod management_host;
 mod native_job_controls;
 #[cfg(feature = "relay-client")]
 pub mod relay_host;
+#[cfg(feature = "relay-client")]
+pub mod remote_sessions;
+#[cfg(feature = "relay-client")]
+pub mod route_host;
 mod startup;
 
 #[cfg(test)]
@@ -390,6 +398,7 @@ async fn serve_stdio(
                 relay: false,
                 session_artifacts: SESSION_ARTIFACTS,
                 swarm: true,
+                computer_routes: None,
             },
             auth_enabled: config.gateway.auth,
             cloud_auth_url: Some(config.cloud.web_base_url.clone()),
@@ -417,6 +426,7 @@ pub(crate) fn product_capability_routes(_policy: talos_types::RuntimePolicy) -> 
                     relay: false,
                     session_artifacts: SESSION_ARTIFACTS,
                     swarm: true,
+                    computer_routes: None,
                 },
             ))
         }),

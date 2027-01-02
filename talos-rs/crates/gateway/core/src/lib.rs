@@ -16,8 +16,9 @@ use talos_error::TalosResult;
 use talos_service::TalosService;
 
 pub use talos_service::{
-    read_trusted_ca, FileByteStream, McpOAuthCallbackOutcome, TimelineSubscription,
-    TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
+    read_trusted_ca, FileByteStream, McpCallbackBinding, McpCallbackListener,
+    McpOAuthCallbackOutcome, TimelineSubscription, TimelineSubscriptionCloseReason,
+    TimelineSubscriptionClosed, TimelineSubscriptionMessage,
 };
 
 pub struct Gateway {

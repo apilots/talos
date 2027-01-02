@@ -496,6 +496,16 @@ extension GatewaySchema {
             self.total = total
         }
     }
+    public struct ComputerRouteCapabilities: Codable, Sendable {
+        public var lanDirectVersions: [UInt32]?
+        public var nativeControlVersions: [UInt32]?
+        public var versions: [UInt32]
+        public init(lanDirectVersions: [UInt32]? = nil, nativeControlVersions: [UInt32]? = nil, versions: [UInt32]) {
+            self.lanDirectVersions = lanDirectVersions
+            self.nativeControlVersions = nativeControlVersions
+            self.versions = versions
+        }
+    }
     public enum ConfigPath: String, Codable, Sendable {
         case llm, webSearch, sessionMessageSendPolicy, agentProviders, browser, git, worktree
     }

@@ -41,6 +41,14 @@ pub struct Cloud {
     pub auth: CloudAuthConfig,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicForwarder {
+    #[default]
+    Native,
+    Cloudflare,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Connections {
@@ -50,6 +58,30 @@ pub struct Connections {
     pub allowed_origins: Vec<String>,
     #[serde(default)]
     pub trust_forwarded_proto: bool,
+    #[serde(default)]
+    pub public_forwarder: PublicForwarder,
+    #[serde(default)]
+    pub cloudflare_tunnel_quota: CloudflareTunnelQuota,
+}
+
+/// Slots count allocated Tunnels, including retained idle resources, not users or streams.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CloudflareTunnelQuota {
+    pub deployment_max_slots: usize,
+    pub deployment_headroom_slots: usize,
+    pub per_owner_max_slots: usize,
+}
+
+impl Default for CloudflareTunnelQuota {
+    fn default() -> Self {
+        // An upgrade must not silently increase the previous single-slot allowance.
+        Self {
+            deployment_max_slots: 1,
+            deployment_headroom_slots: 0,
+            per_owner_max_slots: 1,
+        }
+    }
 }
 
 impl ServiceConfig {
@@ -121,6 +153,20 @@ impl ServiceConfig {
         origin(&config.cloud.api_base_url)?;
         origin(&config.cloud.web_base_url)?;
         let connections = &mut config.connections;
+        let quota = connections.cloudflare_tunnel_quota;
+        if quota.deployment_headroom_slots >= quota.deployment_max_slots {
+            return Err(invalid(
+                "connections.cloudflare_tunnel_quota.deployment_max_slots must exceed deployment_headroom_slots",
+            ));
+        }
+        if quota.per_owner_max_slots == 0
+            || quota.per_owner_max_slots
+                > quota.deployment_max_slots - quota.deployment_headroom_slots
+        {
+            return Err(invalid(
+                "connections.cloudflare_tunnel_quota.per_owner_max_slots must be positive and fit within the unreserved slots",
+            ));
+        }
         let preview = connections
             .preview_base_url
             .as_deref()
@@ -128,6 +174,11 @@ impl ServiceConfig {
             .transpose()?;
         if preview.as_ref().is_some_and(|url| url.domain().is_none()) {
             return Err(invalid("Connections preview requires a dedicated domain"));
+        }
+        if connections.public_forwarder == PublicForwarder::Cloudflare && preview.is_some() {
+            return Err(invalid(
+                "Cloudflare public forwarder cannot be combined with Native preview_base_url",
+            ));
         }
         for raw in
             std::iter::once(&mut connections.base_url).chain(&mut connections.allowed_origins)

@@ -1,3 +1,4 @@
+import { usePreviewImageRecovery } from "@/shared/ui/usePreviewImageRecovery";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { CodeXml, FileSpreadsheet, FileText, Image, Film } from "lucide-react";
@@ -7,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { classifyFile, getFileExtension, formatFileSize } from "@/features/files/file-format";
 import { fileDisplay } from "@/features/files/file-preview";
 import { useFilePreview, usePreviewContent } from "@/features/files/hooks/useFilePreview";
+import { ImageCover } from "./ImageCover";
 import type { Owner } from "./collection";
 
 const PdfCover = lazy(() => import("@/features/files/components/PdfPreview").then(m => ({ default: m.PdfCover })));
@@ -43,7 +45,8 @@ function CoverContent({ file, owner }: Props) {
   const [failed, setFailed] = useState(false);
   const scope = useConnectionKey();
   const instance = useId();
-  const { grant } = useFilePreview({ kind: "file", fileId: file.fileId }, scope, instance, owner);
+  const { grant, refresh } = useFilePreview({ kind: "file", fileId: file.fileId }, scope, instance, owner);
+  const imageFailed = usePreviewImageRecovery(refresh, () => setFailed(true));
   const display = fileDisplay(file);
   const html = display.kind === "browser" && display.mimeType === "text/html";
   const text = usePreviewContent(grant, html || display.kind === "markdown" || display.kind === "text");
@@ -53,7 +56,9 @@ function CoverContent({ file, owner }: Props) {
   if (display.kind === "browser" && display.mimeType === "application/pdf") {
     return <Suspense fallback={fallback}><PdfCover url={url} fallback={fallback} /></Suspense>;
   }
-  if (display.kind === "browser" && display.mimeType.startsWith("image/")) return <img src={url} alt="" onError={() => setFailed(true)} />;
+  if (display.kind === "browser" && display.mimeType.startsWith("image/")) {
+    return <ImageCover key={grant.key} url={url} fallback={fallback} onFailure={imageFailed} />;
+  }
   if (!text.data) return fallback;
   const excerpt = new TextDecoder().decode(text.data);
   if (html) return <img src={htmlImage(excerpt)} alt="" onError={() => setFailed(true)} />;

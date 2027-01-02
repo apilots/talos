@@ -1,18 +1,22 @@
 //! HTTP, WebSocket, Preview, and Relay edge adapter for `talos-connections`.
 
+#[path = "control/continuations.rs"]
+mod continuations;
 #[path = "http_edge.rs"]
 mod edge;
-
+#[path = "control/relay_authority.rs"]
+mod relay_authority;
 use crate::directory::ConnectionsDirectory;
+pub(crate) use crate::http_routes::response::{api_success, no_store_success, ApiError};
 use crate::store::ConnectionsStore;
 use crate::tickets::{DesktopTicketRouter, OAuthCallbackRouter, TicketRouterLimits};
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, patch, post, put};
 use axum::Router;
-use serde::Serialize;
+use relay_authority::ConnectionsRelayAuthority;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,19 +29,16 @@ use talos_auth::{
     CloudLoginStatusResponse, OpenModeUserService, RequestIdentity, RequestOrigin, UserService,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_relay_server::{RelayPresence, RelayServer};
+use talos_relay_server::{RelayAuthority, RelayPresence, RelayServer};
 use talos_types::{
     ApiResponse, AuthLogoutResponse, CloudLoginCancelResponse, ComputerListRequest, ConnectionAuth,
     ConnectionHeartbeatRequest, ConnectionRegisterRequest, CreateNodeRequest,
-    RenameComputerRequest, RotateCredentialRequest, SetComputerStatusRequest, UserCurrentResponse,
-    HEADER_CONNECTION_NODE_ID, PATH_CONNECTION_VERIFY,
+    DeploymentRouteConfig, PublicForwarderKind, RenameComputerRequest, RotateCredentialRequest,
+    SetComputerStatusRequest, UserCurrentResponse, HEADER_CONNECTION_NODE_ID,
+    PATH_CONNECTION_VERIFY,
 };
 use tokio_util::sync::CancellationToken;
 
-const MAX_DESKTOP_FRAME_BYTES: usize = 64 * 1024;
-const MAX_DESKTOP_TICKET_BYTES: usize = 8 * 1024;
-const MAX_OAUTH_QUERY_BYTES: usize = 8 * 1024;
-const MAX_OAUTH_STATE_BYTES: usize = 4 * 1024;
 const COMPUTER_HEADER: &str = "x-talos-computer";
 const RETIRED_SOURCE_PEER_HEADER: &str = "x-talos-source-peer";
 
@@ -48,9 +49,11 @@ pub struct ConnectionsConfig {
     pub public_origin: Option<String>,
     pub trust_forwarded_proto: bool,
     pub listener_tls: bool,
+    pub auth_issuer: Option<String>,
     pub cloud_auth_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub ticket_limits: TicketRouterLimits,
+    pub public_forwarder: PublicForwarderKind,
 }
 
 #[cfg(test)]
@@ -79,102 +82,9 @@ pub struct ConnectionsServer {
     allowed_origins: Arc<HashSet<String>>,
     public_origin: Option<edge::NormalizedOrigin>,
     callback_origin: Option<edge::NormalizedOrigin>,
+    pub(crate) route_control: Arc<std::sync::RwLock<Arc<crate::http_routes::RouteControl>>>,
     #[cfg(test)]
     route_test_hooks: Arc<tokio::sync::Mutex<Option<RouteTestHooks>>>,
-}
-
-struct ConnectionsRelayAuthority {
-    directory: Arc<ConnectionsDirectory>,
-    desktop_tickets: Arc<DesktopTicketRouter>,
-    oauth_callbacks: Arc<OAuthCallbackRouter>,
-    #[cfg(test)]
-    route_test_hooks: Arc<tokio::sync::Mutex<Option<RouteTestHooks>>>,
-}
-
-#[async_trait::async_trait]
-impl talos_relay_server::RelayAuthority for ConnectionsRelayAuthority {
-    async fn authenticate_lease(
-        &self,
-        auth: &ConnectionAuth,
-    ) -> TalosResult<talos_relay_server::RelayLeasePrincipal> {
-        self.directory.authenticate_lease(auth).await
-    }
-
-    async fn revalidate_connection(
-        &self,
-        auth: &ConnectionAuth,
-    ) -> TalosResult<talos_relay_server::RelayLeasePrincipal> {
-        self.directory.revalidate_connection(auth).await
-    }
-
-    async fn lock_lifecycle(&self, node_id: &str) -> Box<dyn Send + Sync> {
-        self.directory.lock_lifecycle(node_id).await
-    }
-
-    async fn authorize_target(&self, actor: &Actor, computer_id: &str) -> TalosResult<()> {
-        self.directory.authorize_target(actor, computer_id).await
-    }
-
-    async fn register_response_route(
-        &self,
-        actor: &Actor,
-        auth: &ConnectionAuth,
-        registration: &talos_app_protocol::relay::RelayRouteRegistration,
-    ) -> TalosResult<()> {
-        #[cfg(test)]
-        let hooks = self.route_test_hooks.lock().await.clone();
-        #[cfg(test)]
-        if let Some(before) = hooks.as_ref().and_then(|h| h.before_lock.as_ref()) {
-            before().await;
-        }
-        let _guard = self.directory.lock_lifecycle(&auth.node_id).await;
-        let principal = self.directory.authenticate_lease(auth).await?;
-        if principal.node_id != auth.node_id
-            || principal.cancellation.is_cancelled()
-            || *principal.deadline.borrow() <= tokio::time::Instant::now()
-        {
-            return Err(TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Personal computer product connection is unavailable.",
-            ));
-        }
-        if principal.owner_user_id != actor.user_id {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Only the Computer owner may access this Computer.",
-            ));
-        }
-        self.directory
-            .authorize_target(actor, &auth.node_id)
-            .await?;
-        match registration {
-            talos_app_protocol::relay::RelayRouteRegistration::McpOAuthCallback {
-                state_digest,
-                expires_at,
-            } => self.oauth_callbacks.remember_digest(
-                &auth.node_id,
-                &actor.user_id,
-                state_digest,
-                *expires_at,
-            )?,
-            talos_app_protocol::relay::RelayRouteRegistration::DesktopMedia {
-                ticket_digest,
-                media_stream_id,
-                expires_at,
-            } => self.desktop_tickets.remember_digest(
-                &auth.node_id,
-                &actor.user_id,
-                ticket_digest,
-                media_stream_id,
-                *expires_at,
-            )?,
-        }
-        #[cfg(test)]
-        if let Some(after) = hooks.as_ref().and_then(|h| h.after_insert.as_ref()) {
-            after().await;
-        }
-        Ok(())
-    }
 }
 
 impl ConnectionsServer {
@@ -187,14 +97,23 @@ impl ConnectionsServer {
         let oauth_callbacks = Arc::new(OAuthCallbackRouter::with_limits(config.ticket_limits));
         let tickets = Arc::clone(&desktop_tickets);
         let callbacks = Arc::clone(&oauth_callbacks);
+        let route_control = Arc::new(std::sync::RwLock::new(
+            crate::http_routes::initial_route_control(&config),
+        ));
+        let route_control_revoker = Arc::clone(&route_control);
+        let route_control_availability = Arc::clone(&route_control);
         let presence = RelayPresence::new();
         let directory = Arc::new(
-            ConnectionsDirectory::new(store, presence.clone()).with_revocation_callback(Arc::new(
-                move |computer_id| {
+            ConnectionsDirectory::new(store, presence.clone())
+                .with_route_availability(config.public_forwarder, route_control_availability)
+                .with_revocation_callback(Arc::new(move |computer_id| {
                     tickets.revoke_computer(computer_id);
                     callbacks.revoke_computer(computer_id);
-                },
-            )),
+                    route_control_revoker
+                        .read()
+                        .expect("route control lock")
+                        .invalidate_computer(computer_id);
+                })),
         );
         #[cfg(test)]
         let route_test_hooks = Arc::new(tokio::sync::Mutex::new(None));
@@ -234,6 +153,7 @@ impl ConnectionsServer {
             allowed_origins,
             public_origin,
             callback_origin,
+            route_control,
             #[cfg(test)]
             route_test_hooks,
         }
@@ -280,9 +200,52 @@ impl ConnectionsServer {
     pub fn oauth_callbacks(&self) -> &Arc<OAuthCallbackRouter> {
         &self.oauth_callbacks
     }
+    pub(crate) fn auth(&self) -> &Arc<dyn AuthService> {
+        &self.auth
+    }
+    pub(crate) fn config(&self) -> &ConnectionsConfig {
+        &self.config
+    }
+
+    pub fn native_forwarding_enabled(&self) -> bool {
+        self.config.public_forwarder == PublicForwarderKind::Native
+    }
+
+    pub fn capabilities(&self) -> ServerCapabilities {
+        let public_forwarder = self.config.public_forwarder;
+        let relay_advertised = matches!(public_forwarder, PublicForwarderKind::Native);
+        let route_config = DeploymentRouteConfig {
+            public_forwarder,
+            relay_advertised,
+            lan_direct_enabled: true,
+            native_control_enabled: false,
+        };
+        let computer_routes = route_config
+            .to_capabilities()
+            .expect("validated static deployment route config");
+        ServerCapabilities {
+            relay: relay_advertised,
+            session_artifacts: false,
+            swarm: false,
+            computer_routes: Some(computer_routes),
+        }
+    }
 
     pub fn router(&self, shutdown: CancellationToken) -> Router {
-        Router::new()
+        // Axum clones state in the middleware and each extractor.
+        // Share a single immutable configuration snapshot across the router.
+        let server = Arc::new(self.clone());
+        let control_plane = self.route_control();
+        if control_plane.public_forwarder() == PublicForwarderKind::Cloudflare {
+            if let Some(mgr) = control_plane.tunnel_lifecycle() {
+                mgr.start_dispatch(
+                    self.directory.clone(),
+                    control_plane.authority().clone(),
+                    shutdown.clone(),
+                );
+            }
+        }
+        let control = Router::new()
             .route("/health", get(health_handler))
             .route("/v1/capabilities", get(capabilities_handler))
             .route("/v1/user", get(current_user_handler))
@@ -314,23 +277,36 @@ impl ConnectionsServer {
             .route(
                 "/v1/computers/:node_id/credential",
                 post(rotate_credential_handler),
-            )
-            .route(
-                "/v1/mcp/oauth/callback",
-                get(edge::mcp_oauth_callback_handler),
-            )
-            .route("/v1/desktop/stream", get(edge::desktop_stream_handler))
-            .fallback(edge::relay_fallback)
-            .with_state(self.clone())
-            .merge(self.relay.routes(shutdown))
-            .layer(axum::middleware::from_fn_with_state(
-                self.clone(),
-                edge::edge_origin_policy,
-            ))
-            .layer(axum::middleware::from_fn_with_state(
-                self.clone(),
-                edge::preview_origin_isolation,
-            ))
+            );
+        let control = crate::http_routes::mount_routes(control);
+        // A literal local identity query is a signed Host operation, never a directory id.
+        let control = if self.config.public_forwarder == PublicForwarderKind::Native {
+            control.route("/v1/computers/local", get(edge::relay_fallback))
+        } else {
+            control
+        };
+        let router = if self.native_forwarding_enabled() {
+            control
+                .route(
+                    "/v1/mcp/oauth/callback",
+                    get(continuations::mcp_oauth_callback_handler),
+                )
+                .route(
+                    "/v1/desktop/stream",
+                    get(continuations::desktop_stream_handler),
+                )
+                .fallback(edge::relay_fallback)
+                .with_state(Arc::clone(&server))
+                .merge(self.relay.routes(shutdown))
+        } else {
+            control
+                .fallback(cloudflare_fallback)
+                .with_state(Arc::clone(&server))
+        };
+        router.layer(axum::middleware::from_fn_with_state(
+            server,
+            edge::origin_policy,
+        ))
     }
 
     pub async fn serve(&self, addr: SocketAddr, shutdown: CancellationToken) -> TalosResult<()> {
@@ -338,6 +314,7 @@ impl ConnectionsServer {
             TalosError::internal_with_source("Failed to bind connections listener.", e)
         })?;
         axum::serve(listener, self.router(shutdown.clone()))
+            .tcp_nodelay(true)
             .with_graceful_shutdown(async move {
                 shutdown.cancelled().await;
             })
@@ -347,15 +324,38 @@ impl ConnectionsServer {
             })
     }
 
-    async fn authenticate_identity(&self, headers: &HeaderMap) -> TalosResult<RequestIdentity> {
-        self.auth
-            .verify_access_token(&extract_bearer_token(headers)?)
+    pub(crate) async fn authenticate_identity(
+        &self,
+        headers: &HeaderMap,
+    ) -> TalosResult<RequestIdentity> {
+        self.authenticate_token(extract_bearer_token(headers)?)
             .await
+    }
+
+    async fn authenticate_token(&self, token: &str) -> TalosResult<RequestIdentity> {
+        let control = self.route_control();
+        let fp = crate::http_routes::proof_fingerprint(token);
+        if control.is_proof_revoked(&fp) {
+            return Err(TalosError::new(
+                ErrorCode::PermissionDenied,
+                "Authentication proof has been revoked.",
+            ));
+        }
+        let identity = self.auth.verify_access_token(token).await?;
+        control
+            .ensure_session_not_revoked(self, &identity.user_id, &fp)
+            .await?;
+        Ok(identity)
     }
 
     async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
         let identity = self.authenticate_identity(headers).await?;
-        Ok(actor_from_identity(&identity))
+        if headers.contains_key(crate::http_routes::HEADER_NEGOTIATED_NATIVE_FALLBACK) {
+            self.route_control()
+                .enforce_native_fallback_policy(self, headers, &identity)
+                .await?;
+        }
+        Ok(actor_from_identity(identity))
     }
 
     fn cloud_login(&self) -> TalosResult<&Arc<CloudLoginService>> {
@@ -368,31 +368,13 @@ impl ConnectionsServer {
     }
 }
 
-struct ApiError(TalosError);
-impl From<TalosError> for ApiError {
-    fn from(error: TalosError) -> Self {
-        Self(error)
-    }
-}
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        talos_logging::report_error(&self.0);
-        let status = status_for_error_code(self.0.error_code());
-        (
-            status,
-            Json(ApiResponse::<()>::error(self.0.to_api_error())),
-        )
-            .into_response()
-    }
-}
-
-struct ConnAuth(ConnectionAuth);
+pub(crate) struct ConnAuth(pub(crate) ConnectionAuth);
 #[axum::async_trait]
-impl FromRequestParts<ConnectionsServer> for ConnAuth {
+impl FromRequestParts<Arc<ConnectionsServer>> for ConnAuth {
     type Rejection = ApiError;
     async fn from_request_parts(
         parts: &mut Parts,
-        _: &ConnectionsServer,
+        _: &Arc<ConnectionsServer>,
     ) -> Result<Self, Self::Rejection> {
         let node_id = parts
             .headers
@@ -409,106 +391,49 @@ impl FromRequestParts<ConnectionsServer> for ConnAuth {
             .to_owned();
         Ok(Self(ConnectionAuth {
             node_id,
-            token: extract_bearer_token(&parts.headers)?,
+            token: extract_bearer_token(&parts.headers)?.to_owned(),
         }))
     }
 }
 
 struct AuthActor(Actor);
 #[axum::async_trait]
-impl FromRequestParts<ConnectionsServer> for AuthActor {
+impl FromRequestParts<Arc<ConnectionsServer>> for AuthActor {
     type Rejection = ApiError;
     async fn from_request_parts(
         parts: &mut Parts,
-        server: &ConnectionsServer,
+        server: &Arc<ConnectionsServer>,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(server.authenticate_actor(&parts.headers).await?))
     }
 }
 
-struct AuthIdentity(RequestIdentity);
+pub(crate) struct AuthIdentity(pub(crate) RequestIdentity);
 #[axum::async_trait]
-impl FromRequestParts<ConnectionsServer> for AuthIdentity {
+impl FromRequestParts<Arc<ConnectionsServer>> for AuthIdentity {
     type Rejection = ApiError;
     async fn from_request_parts(
         parts: &mut Parts,
-        server: &ConnectionsServer,
+        server: &Arc<ConnectionsServer>,
     ) -> Result<Self, Self::Rejection> {
         Ok(Self(server.authenticate_identity(&parts.headers).await?))
     }
 }
 
-fn api_success<T: Serialize>(data: T) -> Json<ApiResponse<T>> {
-    Json(ApiResponse::success(data))
-}
-fn no_store_success<T: Serialize>(data: T) -> Response {
-    (
-        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
-        api_success(data),
-    )
-        .into_response()
-}
-
-fn status_for_error_code(code: ErrorCode) -> StatusCode {
-    match code {
-        ErrorCode::InvalidRequest
-        | ErrorCode::InvalidRetryRequest
-        | ErrorCode::InvalidCursor
-        | ErrorCode::InvalidPath
-        | ErrorCode::SymlinkNotSupported
-        | ErrorCode::NotDirectory
-        | ErrorCode::InvalidName
-        | ErrorCode::UnsupportedAttachment
-        | ErrorCode::FileInputRejected
-        | ErrorCode::ContextWindowExceeded => StatusCode::BAD_REQUEST,
-        ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,
-        ErrorCode::PermissionDenied | ErrorCode::FsDisabled | ErrorCode::PathOutsideRoot => {
-            StatusCode::FORBIDDEN
-        }
-        ErrorCode::ResourceNotFound | ErrorCode::SessionNotFound | ErrorCode::PathNotFound => {
-            StatusCode::NOT_FOUND
-        }
-        ErrorCode::ResourceExpired | ErrorCode::EventCursorExpired => StatusCode::GONE,
-        ErrorCode::Conflict
-        | ErrorCode::ActiveTurnRunning
-        | ErrorCode::MessageQueueFull
-        | ErrorCode::MessageQueueBusy
-        | ErrorCode::RetrySourceCompleted
-        | ErrorCode::RetrySourceMismatch
-        | ErrorCode::IdempotencyConflict
-        | ErrorCode::AlreadyExists
-        | ErrorCode::Cancelled
-        | ErrorCode::SessionHeld => StatusCode::CONFLICT,
-        ErrorCode::UploadTooLarge | ErrorCode::AttachmentLimitExceeded => {
-            StatusCode::PAYLOAD_TOO_LARGE
-        }
-        ErrorCode::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        ErrorCode::SessionBudgetExceeded | ErrorCode::UsageLimitExceeded => {
-            StatusCode::TOO_MANY_REQUESTS
-        }
-        ErrorCode::ProviderUnavailable | ErrorCode::ServiceUnavailable => {
-            StatusCode::SERVICE_UNAVAILABLE
-        }
-        ErrorCode::ToolExecutionFailed => StatusCode::BAD_GATEWAY,
-        ErrorCode::Timeout => StatusCode::GATEWAY_TIMEOUT,
-        _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-fn actor_from_identity(identity: &RequestIdentity) -> Actor {
-    let actor = Actor::regular(identity.user_id.clone())
-        .with_username(identity.username.clone())
+pub(crate) fn actor_from_identity(identity: RequestIdentity) -> Actor {
+    let actor = Actor::regular(identity.user_id)
+        .with_username(identity.username)
         .with_role(identity.role)
         .with_user_type(identity.user_type)
         .with_auth_disabled(identity.auth_disabled)
         .with_request_origin(RequestOrigin::Remote);
-    match identity.access_token.clone() {
+    match identity.access_token {
         Some(token) => actor.with_access_token(token),
         None => actor,
     }
 }
 
-fn extract_bearer_token(headers: &HeaderMap) -> TalosResult<String> {
+pub(crate) fn extract_bearer_token(headers: &HeaderMap) -> TalosResult<&str> {
     let value = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -517,11 +442,10 @@ fn extract_bearer_token(headers: &HeaderMap) -> TalosResult<String> {
         .strip_prefix("Bearer ")
         .map(str::trim)
         .filter(|t| !t.is_empty())
-        .map(str::to_owned)
         .ok_or_else(|| TalosError::new(ErrorCode::Unauthenticated, "Invalid bearer token."))
 }
 
-async fn health_handler(State(server): State<ConnectionsServer>) -> Json<serde_json::Value> {
+async fn health_handler(State(server): State<Arc<ConnectionsServer>>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
         "status": "healthy",
         "service": "talos-connections",
@@ -531,16 +455,49 @@ async fn health_handler(State(server): State<ConnectionsServer>) -> Json<serde_j
     }))
 }
 
-async fn capabilities_handler() -> Json<ApiResponse<ServerCapabilities>> {
-    api_success(ServerCapabilities {
-        relay: true,
-        session_artifacts: false,
-        swarm: false,
-    })
+async fn capabilities_handler(
+    State(server): State<Arc<ConnectionsServer>>,
+) -> Json<ApiResponse<ServerCapabilities>> {
+    api_success(server.capabilities())
+}
+
+async fn cloudflare_fallback(
+    State(server): State<Arc<ConnectionsServer>>,
+    request: axum::http::Request<axum::body::Body>,
+) -> Result<Response, ApiError> {
+    if request.headers().contains_key(RETIRED_SOURCE_PEER_HEADER) {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Retired peer routing header is not supported.",
+        )
+        .into());
+    }
+    if let Some(webui_dir) = server.webui_dir.as_deref() {
+        if edge::should_serve_webui(&request) {
+            return edge::serve_webui_static(webui_dir, request).await;
+        }
+    }
+    let path = request.uri().path();
+    if path == "/talos/product/connect"
+        || path == "/v1/mcp/oauth/callback"
+        || path == "/v1/desktop/stream"
+        || request.headers().contains_key(COMPUTER_HEADER)
+    {
+        return Err(TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            "Native relay forwarding is disabled in Cloudflare forwarder mode.",
+        )
+        .into());
+    }
+    Err(TalosError::new(
+        ErrorCode::ResourceNotFound,
+        "Route is not available in Cloudflare forwarder mode.",
+    )
+    .into())
 }
 
 async fn current_user_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthIdentity(identity): AuthIdentity,
 ) -> Result<Json<ApiResponse<UserCurrentResponse>>, ApiError> {
     let user = match server.user_service.as_ref() {
@@ -551,17 +508,25 @@ async fn current_user_handler(
 }
 
 async fn logout_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthIdentity(identity): AuthIdentity,
+    headers: HeaderMap,
 ) -> Result<Json<ApiResponse<AuthLogoutResponse>>, ApiError> {
-    server.auth.logout(&identity).await?;
+    let raw_token = extract_bearer_token(&headers).ok();
+    if let Some(token) = raw_token.or(identity.access_token.as_deref()) {
+        server.auth.invalidate_access_token(token);
+    }
     server.oauth_callbacks.revoke_owner(&identity.user_id);
     server.desktop_tickets.revoke_owner(&identity.user_id);
+    server
+        .route_control()
+        .invalidate_for_logout(&identity, raw_token);
+    server.auth.logout(&identity).await?;
     Ok(api_success(AuthLogoutResponse { success: true }))
 }
 
 async fn start_cloud_login_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     Json(request): Json<CloudLoginStartRequest>,
 ) -> Result<Json<ApiResponse<CloudLoginStartResponse>>, ApiError> {
     let response = server
@@ -572,7 +537,7 @@ async fn start_cloud_login_handler(
 }
 
 async fn cloud_login_status_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     Query(request): Query<CloudLoginStatusRequest>,
 ) -> Result<Json<ApiResponse<CloudLoginStatusResponse>>, ApiError> {
     let response = server
@@ -583,7 +548,7 @@ async fn cloud_login_status_handler(
 }
 
 async fn cancel_cloud_login_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     Json(request): Json<CloudLoginCancelRequest>,
 ) -> Result<Json<ApiResponse<CloudLoginCancelResponse>>, ApiError> {
     server.cloud_login()?.cancel(request).await?;
@@ -591,7 +556,7 @@ async fn cancel_cloud_login_handler(
 }
 
 async fn register_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     ConnAuth(auth): ConnAuth,
     Json(req): Json<ConnectionRegisterRequest>,
 ) -> Result<Response, ApiError> {
@@ -601,7 +566,7 @@ async fn register_handler(
 }
 
 async fn verify_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     ConnAuth(auth): ConnAuth,
 ) -> Result<Response, ApiError> {
     Ok(no_store_success(
@@ -610,29 +575,40 @@ async fn verify_handler(
 }
 
 async fn renew_lease_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     ConnAuth(auth): ConnAuth,
 ) -> Result<Response, ApiError> {
     Ok(no_store_success(server.directory.renew_lease(&auth).await?))
 }
 
 async fn heartbeat_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     ConnAuth(auth): ConnAuth,
     Json(req): Json<ConnectionHeartbeatRequest>,
 ) -> Result<Response, ApiError> {
-    Ok(api_success(server.directory.heartbeat(&auth, req.health).await?).into_response())
+    let mut response =
+        api_success(server.directory.heartbeat(&auth, req.health).await?).into_response();
+    if let Some(hint) = server
+        .route_control()
+        .tunnel_lifecycle()
+        .and_then(|m| m.take_hint(&auth.node_id))
+    {
+        response
+            .headers_mut()
+            .insert("x-talos-route-state-revision", hint.into());
+    }
+    Ok(response)
 }
 
 async fn unregister_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     ConnAuth(auth): ConnAuth,
 ) -> Result<Response, ApiError> {
     Ok(api_success(server.directory.unregister(&auth).await?).into_response())
 }
 
 async fn list_computers_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Query(req): Query<ComputerListRequest>,
 ) -> Result<Response, ApiError> {
@@ -640,7 +616,7 @@ async fn list_computers_handler(
 }
 
 async fn create_computer_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Json(raw): Json<serde_json::Value>,
 ) -> Result<Response, ApiError> {
@@ -663,7 +639,7 @@ async fn create_computer_handler(
 }
 
 async fn get_computer_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Path(node_id): Path<String>,
 ) -> Result<Response, ApiError> {
@@ -671,7 +647,7 @@ async fn get_computer_handler(
 }
 
 async fn rename_computer_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Path(node_id): Path<String>,
     Json(mut req): Json<RenameComputerRequest>,
@@ -681,7 +657,7 @@ async fn rename_computer_handler(
 }
 
 async fn set_computer_status_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Path(node_id): Path<String>,
     Json(mut req): Json<SetComputerStatusRequest>,
@@ -691,15 +667,21 @@ async fn set_computer_status_handler(
 }
 
 async fn delete_computer_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Path(node_id): Path<String>,
 ) -> Result<Response, ApiError> {
-    Ok(api_success(server.directory.delete_computer(&actor, &node_id).await?).into_response())
+    let deleted = server.directory.delete_computer(&actor, &node_id).await?;
+    let _lifecycle = server.directory.lock_lifecycle(&node_id).await;
+    server
+        .route_control()
+        .unlink_computer(&actor.user_id, &node_id)
+        .await?;
+    Ok(api_success(deleted).into_response())
 }
 
 async fn rotate_credential_handler(
-    State(server): State<ConnectionsServer>,
+    State(server): State<Arc<ConnectionsServer>>,
     AuthActor(actor): AuthActor,
     Path(node_id): Path<String>,
     Json(req): Json<RotateCredentialRequest>,

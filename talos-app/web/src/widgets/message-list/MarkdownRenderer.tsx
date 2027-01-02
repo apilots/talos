@@ -1,3 +1,4 @@
+import { PreviewImage } from "@/shared/ui/PreviewImage";
 import { isRootFileLineCitation } from "@talos/sdk-core";
 import ReactMarkdown, { defaultUrlTransform, type ExtraProps } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
@@ -99,7 +100,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       img({ src, alt, title }: ComponentProps<"img">) {
         if (imageAltOnly) return alt;
         const fileId = typeof src === "string" ? fileReferenceId(src) : undefined;
-        return fileId ? renderFileImage ? renderFileImage(fileId, alt || fileId) : <FileImage fileId={fileId} label={alt || fileId} /> : <img src={typeof src === "string" && resolveImageUrl ? resolveImageUrl(src) : src || undefined} alt={alt ?? ""} title={title} />;
+        return fileId ? renderFileImage ? renderFileImage(fileId, alt || fileId) : <FileImage fileId={fileId} label={alt || fileId} /> : <PreviewImage src={typeof src === "string" && resolveImageUrl ? resolveImageUrl(src) : src || undefined} alt={alt ?? ""} title={title} />;
       },
       table({ node: _node, ...props }: ComponentProps<"table"> & ExtraProps) {
         void _node;

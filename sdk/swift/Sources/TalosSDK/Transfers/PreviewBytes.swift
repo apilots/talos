@@ -79,26 +79,33 @@ extension GatewayClient {
         let end = offset + (limit - 1)
         request.setValue("bytes=\(offset)-\(end)", forHTTPHeaderField: "Range")
         do {
-            let (bytes, response) = try await http.send(request) { try await http.session.bytes(for: request) }
-            defer { bytes.task.cancel() }
+            let (data, response) = try await http.sendProduct(request) { session, req in
+                let (bytes, response) = try await session.bytes(for: req)
+                defer { bytes.task.cancel() }
+                guard let http = response as? HTTPURLResponse, http.statusCode == 206 else {
+                    return (Data(), response)
+                }
+                guard let header = http.value(forHTTPHeaderField: "Content-Range"),
+                      let size = header.split(separator: "/").last.flatMap({ UInt64($0) }), size > offset
+                else { throw ServiceError.invalidResponse }
+                let last = min(end, size - 1)
+                guard header == "bytes \(offset)-\(last)/\(size)" else { throw ServiceError.invalidResponse }
+                let expected = Int(last - offset + 1)
+                var result = Data(capacity: expected)
+                for try await byte in bytes {
+                    try Task.checkCancellation()
+                    guard result.count < expected else { throw ServiceError.invalidResponse }
+                    result.append(byte)
+                }
+                try Task.checkCancellation()
+                guard result.count == expected else { throw ServiceError.invalidResponse }
+                return (result, response)
+            }
             guard (200..<300).contains(response.statusCode) else {
                 throw HTTPClient.statusError(response.statusCode, code: nil)
             }
-            guard response.statusCode == 206,
-                  let header = response.value(forHTTPHeaderField: "Content-Range"),
-                  let size = header.split(separator: "/").last.flatMap({ UInt64($0) }), size > offset
-            else { throw ServiceError.invalidResponse }
-            let last = min(end, size - 1)
-            guard header == "bytes \(offset)-\(last)/\(size)" else { throw ServiceError.invalidResponse }
-            let expected = Int(last - offset + 1)
-            var result = Data(capacity: expected)
-            for try await byte in bytes {
-                guard result.count < expected else { throw ServiceError.invalidResponse }
-                result.append(byte)
-            }
-            try Task.checkCancellation()
-            guard result.count == expected else { throw ServiceError.invalidResponse }
-            return result
+            guard response.statusCode == 206 else { throw ServiceError.invalidResponse }
+            return data
         } catch {
             throw HTTPClient.failure(error)
         }

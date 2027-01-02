@@ -14,6 +14,8 @@ pub(crate) struct ApplicationStores {
 
 #[cfg(feature = "relay-client")]
 pub(crate) struct ProductRelayTask {
+    #[cfg(unix)]
+    pub permission: Option<crate::route_host::configured::HostPermission>,
     pub handle: tokio::task::JoinHandle<()>,
     pub stop: tokio_util::sync::CancellationToken,
 }
@@ -79,7 +81,198 @@ impl crate::TalosApplicationRuntime {
 impl ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub(crate) async fn stop_product_relay(&self) {
-        if let Some(relay) = self.product_relay.lock().await.take() {
+        let mut task = self.product_relay.lock().await;
+        Self::retire_transport(&mut task).await;
+    }
+
+    #[cfg(feature = "relay-client")]
+    pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
+        use crate::connector_supervisor::{
+            is_transient_discovery_error, negotiate_and_pin_capabilities, PinnedCapabilityGuard,
+        };
+        use talos_types::computer_routes::ClientNegotiationPolicy;
+
+        let mut task = self.product_relay.lock().await;
+        let Some((leases, hints, pinned, stop, node_id)) = self
+            .connections_session
+            .lock()
+            .await
+            .as_ref()
+            .map(|registration| {
+                (
+                    registration.lease_updates(),
+                    registration.route_state_hints(),
+                    registration.pinned_route_mode(),
+                    registration.product_stop(),
+                    registration.node_id().to_owned(),
+                )
+            })
+        else {
+            Self::retire_transport(&mut task).await;
+            return Ok(());
+        };
+        let task_running = task
+            .as_ref()
+            .is_some_and(|relay| !relay.stop.is_cancelled() && !relay.handle.is_finished());
+        let (endpoint, tls) = match self.reload_relay_trust(&node_id) {
+            Ok(Some((endpoint, tls))) => (endpoint, tls),
+            Ok(None) => {
+                Self::retire_transport(&mut task).await;
+                return Ok(());
+            }
+            Err(error) => {
+                Self::retire_transport(&mut task).await;
+                return Err(error);
+            }
+        };
+        let route_file =
+            std::env::var_os("TALOS_CONNECTIONS_ROUTE_HOST_FILE").map(std::path::PathBuf::from);
+        #[cfg(unix)]
+        let permission = match relay_recovery::load_host_permission(route_file.as_deref()) {
+            Ok(value) => value,
+            Err(error) => {
+                Self::retire_transport(&mut task).await;
+                return Err(error);
+            }
+        };
+        #[cfg(unix)]
+        let active = task_running
+            && task
+                .as_ref()
+                .is_some_and(|relay| relay.permission == permission);
+        #[cfg(not(unix))]
+        let active = task_running;
+
+        let policy = ClientNegotiationPolicy::v1_remote(true, true);
+        let previous = pinned.lock().expect("pinned route mode lock").clone();
+        let mode = match negotiate_and_pin_capabilities(&endpoint, &tls, &policy, &pinned).await {
+            Ok(mode) => {
+                if active && previous.as_ref() == Some(&mode) {
+                    return Ok(());
+                }
+                self.clear_transient_discovery_failure();
+                mode
+            }
+            Err(error) => {
+                self.report_registration_failure(&error);
+                if is_transient_discovery_error(&error) {
+                    // Preserve an already-running transport or recovery task on
+                    // transient discovery failures; otherwise supervise recovery.
+                    if !task_running && !stop.is_cancelled() {
+                        let recovery_stop = stop.child_token();
+                        let handle = self.spawn_product_relay_recovery(
+                            node_id,
+                            policy,
+                            pinned,
+                            leases,
+                            hints,
+                            route_file,
+                            recovery_stop.clone(),
+                        );
+                        *task = Some(ProductRelayTask {
+                            handle,
+                            stop: recovery_stop,
+                            #[cfg(unix)]
+                            permission,
+                        });
+                    }
+                } else {
+                    // Invalid trust settings, TLS verification failures or
+                    // pinned mode conflicts must always fail closed.
+                    Self::retire_transport(&mut task).await;
+                }
+                return Err(error);
+            }
+        };
+        Self::retire_transport(&mut task).await;
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        let routes = self.start_configured_routes(
+            #[cfg(unix)]
+            permission.clone(),
+            #[cfg(not(unix))]
+            route_file.as_deref(),
+            &mode,
+            &node_id,
+            &endpoint,
+            &tls,
+            hints.clone(),
+        )?;
+        self.ensure_route_provider_configured(&mode, routes.is_some())?;
+        let task_stop = stop.child_token();
+        let handle = self.spawn_supervised_transport(
+            endpoint,
+            tls,
+            node_id,
+            mode,
+            PinnedCapabilityGuard { policy, pinned },
+            leases,
+            hints,
+            #[cfg(unix)]
+            permission.clone(),
+            #[cfg(unix)]
+            routes,
+            task_stop.clone(),
+        );
+        *task = handle.map(|handle| ProductRelayTask {
+            handle,
+            stop: task_stop,
+            #[cfg(unix)]
+            permission,
+        });
+        Ok(())
+    }
+
+    #[cfg(all(feature = "relay-client", unix))]
+    fn configured_routes_http_server(&self) -> talos_gateway_http::HttpServer {
+        talos_gateway_http::HttpServer::new(
+            self.gateway.clone(),
+            self.auth_service.clone(),
+            self.config.clone(),
+            "127.0.0.1",
+            0,
+        )
+        .with_routes(crate::product_capability_routes(self.runtime_policy))
+    }
+
+    #[cfg(feature = "relay-client")]
+    fn clear_unconfigured_failure(&self) {
+        self.registration_failures.send_if_modified(|failure| {
+            if failure
+                .as_ref()
+                .is_some_and(|error| error.message == CLOUDFLARE_UNCONFIGURED_MESSAGE)
+            {
+                *failure = None;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    #[cfg(feature = "relay-client")]
+    fn clear_transient_discovery_failure(&self) {
+        self.registration_failures.send_if_modified(|failure| {
+            if failure.as_ref().is_some_and(|error| {
+                matches!(
+                    error.code,
+                    ErrorCode::ServiceUnavailable
+                        | ErrorCode::Timeout
+                        | ErrorCode::UsageLimitExceeded
+                )
+            }) {
+                *failure = None;
+                true
+            } else {
+                false
+            }
+        });
+    }
+
+    #[cfg(feature = "relay-client")]
+    async fn retire_transport(task: &mut Option<ProductRelayTask>) {
+        if let Some(relay) = task.take() {
             relay.stop.cancel();
             if let Err(error) = relay.handle.await {
                 if !error.is_cancelled() {
@@ -90,49 +283,6 @@ impl ApplicationHost {
                 }
             }
         }
-    }
-
-    #[cfg(feature = "relay-client")]
-    pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
-        let mut task = self.product_relay.lock().await;
-        if task
-            .as_ref()
-            .is_some_and(|relay| !relay.handle.is_finished())
-        {
-            return Ok(());
-        }
-        let Some(leases) = self
-            .connections_session
-            .lock()
-            .await
-            .as_ref()
-            .map(|registration| registration.lease_updates())
-        else {
-            return Ok(());
-        };
-        let config = self.config.reload()?;
-        let Some(runner) = config.connections.registration else {
-            return Ok(());
-        };
-        runner.verify_issuer(&config.connections.base_url)?;
-        runner.verify_issuer(&self.config.connections.base_url)?;
-        let tls = crate::connections_session::RelayTlsTrust::from_ca_file(
-            config.connections.trusted_ca_file.as_deref(),
-        )?;
-        let stop = tokio_util::sync::CancellationToken::new();
-        let handle = crate::relay_host::spawn_with_failures(
-            config.connections.base_url,
-            tls,
-            leases,
-            self.product_router.clone(),
-            Some(talos_gateway_http::relay::desktop_media_handler(
-                self.gateway.clone(),
-            )),
-            Some(self.registration_failures.clone()),
-            stop.clone(),
-        );
-        *task = Some(ProductRelayTask { handle, stop });
-        Ok(())
     }
 
     pub(crate) async fn start_background_reconciliation(&self) {
@@ -256,3 +406,213 @@ fn account_stopped() -> TalosError {
         "The management account is no longer active.",
     )
 }
+
+#[cfg(feature = "relay-client")]
+const CLOUDFLARE_UNCONFIGURED_MESSAGE: &str =
+    "Cloudflare Tunnel is unavailable. Configure TALOS_CONNECTIONS_ROUTE_HOST_FILE for this Computer.";
+
+#[cfg(all(feature = "relay-client", unix))]
+#[derive(PartialEq, Eq)]
+enum RouteConfigState {
+    Loaded([u8; 32]),
+    Missing,
+    InvalidFile,
+    InvalidSettings([u8; 32]),
+}
+
+#[cfg(all(feature = "relay-client", unix))]
+#[allow(clippy::too_many_arguments)]
+async fn supervise_configured_routes(
+    host_weak: std::sync::Weak<ApplicationHost>,
+    route_path: std::path::PathBuf,
+    initial_permission: Option<crate::route_host::configured::HostPermission>,
+    mut current_routes: Option<crate::route_host::configured::ConfiguredRoutes>,
+    mode: talos_types::computer_routes::NegotiatedRouteMode,
+    node_id: String,
+    endpoint: String,
+    tls: crate::connections_session::RelayTlsTrust,
+    mut leases: tokio::sync::watch::Receiver<
+        Option<crate::connections_session::ConnectionLeaseUpdate>,
+    >,
+    hints: tokio::sync::watch::Receiver<Option<u64>>,
+    native_allowed: bool,
+    stop: tokio_util::sync::CancellationToken,
+) {
+    use crate::route_host::configured::HostPermission;
+    use std::io::ErrorKind;
+
+    let mut state = initial_permission.map(|p| RouteConfigState::Loaded(p.digest()));
+    let mut poll = tokio::time::interval(std::time::Duration::from_secs(1));
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    poll.tick().await;
+
+    loop {
+        if stop.is_cancelled() {
+            return;
+        }
+        if let Some(routes) = current_routes.take() {
+            routes.run(leases.clone(), stop.clone()).await;
+            if stop.is_cancelled() {
+                return;
+            }
+            if leases.has_changed().is_err() {
+                return;
+            }
+            // If the file on disk did not change (for example, lease identity mismatch),
+            // wait for either the lease or the file to change before re-evaluating.
+            let unchanged = matches!(
+                (&state, HostPermission::load(route_path.clone())),
+                (Some(RouteConfigState::Loaded(digest)), Ok(current)) if current.digest() == *digest
+            );
+            if unchanged {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => return,
+                        changed = leases.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                            leases.borrow_and_update();
+                            break;
+                        }
+                        _ = poll.tick() => {
+                            let still_same = matches!(
+                                (&state, HostPermission::load(route_path.clone())),
+                                (Some(RouteConfigState::Loaded(digest)), Ok(current)) if current.digest() == *digest
+                            );
+                            if !still_same {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Wait for the route configuration file on disk to change or recover.
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stop.cancelled() => return,
+                    changed = leases.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                        leases.borrow_and_update();
+                    }
+                    _ = poll.tick() => {
+                        let unchanged = match &state {
+                            Some(RouteConfigState::Missing) => {
+                                std::fs::symlink_metadata(&route_path)
+                                    .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                            }
+                            Some(RouteConfigState::InvalidFile) => {
+                                HostPermission::load(route_path.clone()).is_err()
+                            }
+                            Some(RouteConfigState::Loaded(digest))
+                            | Some(RouteConfigState::InvalidSettings(digest)) => {
+                                HostPermission::load(route_path.clone())
+                                    .is_ok_and(|current| current.digest() == *digest)
+                            }
+                            None => false,
+                        };
+                        if !unchanged {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if stop.is_cancelled() {
+            return;
+        }
+        let Some(host) = host_weak.upgrade() else {
+            return;
+        };
+        match HostPermission::load(route_path.clone()) {
+            Ok(permission) => {
+                let digest = permission.digest();
+                match host.start_configured_routes(
+                    Some(permission),
+                    &mode,
+                    &node_id,
+                    &endpoint,
+                    &tls,
+                    hints.clone(),
+                ) {
+                    Ok(Some(routes)) => {
+                        tracing::info!("Reloaded Computer route Host configuration");
+                        state = Some(RouteConfigState::Loaded(digest));
+                        current_routes = Some(routes);
+                        if !native_allowed {
+                            host.clear_unconfigured_failure();
+                            host.registration_failures.send_if_modified(|failure| {
+                                if failure
+                                    .as_ref()
+                                    .is_some_and(|e| e.code == ErrorCode::InvalidRequest)
+                                {
+                                    *failure = None;
+                                    true
+                                } else {
+                                    false
+                                }
+                            });
+                        }
+                    }
+                    Ok(None) => {
+                        tracing::info!(
+                            native_allowed,
+                            "Computer route Host configuration disables restricted listeners"
+                        );
+                        state = Some(RouteConfigState::Loaded(digest));
+                        if !native_allowed {
+                            let error = TalosError::new(
+                                ErrorCode::ServiceUnavailable,
+                                CLOUDFLARE_UNCONFIGURED_MESSAGE,
+                            );
+                            host.registration_failures
+                                .send_replace(Some(error.to_api_error()));
+                        }
+                    }
+                    Err(error) => {
+                        if state != Some(RouteConfigState::InvalidSettings(digest)) {
+                            talos_logging::report_error(&error);
+                            if !native_allowed {
+                                host.registration_failures
+                                    .send_replace(Some(error.to_api_error()));
+                            }
+                            state = Some(RouteConfigState::InvalidSettings(digest));
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let missing = std::fs::symlink_metadata(&route_path)
+                    .is_err_and(|e| e.kind() == ErrorKind::NotFound);
+                let next_state = if missing {
+                    RouteConfigState::Missing
+                } else {
+                    RouteConfigState::InvalidFile
+                };
+                if state.as_ref() != Some(&next_state) {
+                    if missing && native_allowed {
+                        tracing::info!(
+                            "LAN Direct route configuration removed; keeping Native remote relay active"
+                        );
+                    } else {
+                        talos_logging::report_error(&error);
+                        if !native_allowed {
+                            host.registration_failures
+                                .send_replace(Some(error.to_api_error()));
+                        }
+                    }
+                    state = Some(next_state);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "relay-client")]
+mod relay_recovery;

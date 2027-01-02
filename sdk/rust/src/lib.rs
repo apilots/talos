@@ -23,9 +23,15 @@ talos_app_protocol::gateway_method_policy! {
 }
 
 pub mod app_server;
+pub mod computer_routes;
 mod connection;
 mod contract;
 mod login;
+pub use computer_routes::{
+    ComputerConnectionManager, ComputerRouteConfig, ComputerScopeKey,
+    DefaultFailClosedPlatformAdapter, NetworkObserver, RemotePlatformAdapter, RemoteRouteTransport,
+    ReqwestRouteTransport, RouteError,
+};
 pub use connection::{
     connect_gateway, connect_harness, GatewayClientConfig, GatewayToken, LocalGatewayRegistration,
 };
@@ -35,9 +41,10 @@ pub use talos_types::swarm::{
 };
 
 pub use app_server::{
-    AppServerClient, AppServerClientConfig, AppServerOwnership, DesktopStream,
+    AppServerClient, AppServerClientConfig, AppServerOwnership, ConnectionDevice, DesktopStream,
     FilePreviewByteRange, FilePreviewResourceResponse, GatewayHealth, GatewayLoginClient,
-    McpOAuthCallback, ResumableTimeline, StartTurnOutcome,
+    ListDevicesResponse, McpOAuthCallback, ResumableTimeline, RevokeDeviceResponse,
+    StartTurnOutcome,
 };
 pub use contract::{
     AutomationChangeStream, GatewayClient, MessageQueueChangeStream, TimelineEventStream,

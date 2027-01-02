@@ -1,5 +1,6 @@
 //! Observe durable registration removal independently of UI polling without mutating business data.
 use super::application_host::ApplicationHost;
+use crate::connections_session::ConnectionsSession;
 use talos_auth::RequestIdentity;
 use talos_config::YamlConfigStore;
 use talos_error::TalosResult;
@@ -27,53 +28,66 @@ impl ApplicationHost {
         computer: &'a str,
     ) -> agent_protocol::AgentFuture<'a, TalosResult<()>> {
         Box::pin(async move {
-            if self.registration_policy == crate::ComputerRegistration::LocalOnly {
-                return Ok(());
-            }
-            let _retirement = self.registration_retirement.lock().await;
-            let store = YamlConfigStore::new(self.config.source_path());
-            if store
-                .load_connections()?
-                .registration
-                .as_ref()
-                .is_none_or(|runner| runner.node_id != computer)
-            {
-                return Ok(());
-            }
-            if self
-                .local_owner
-                .read()
-                .expect("local computer owner lock")
-                .as_deref()
-                .is_some_and(|owner| owner != actor.user_id)
-                || self
-                    .stores
-                    .nodes
-                    .get(computer)
-                    .await?
-                    .is_some_and(|record| {
-                        record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
-                    })
-            {
-                return Err(talos_error::TalosError::authorization_denied());
-            }
-            if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
-                return Ok(());
-            }
-            // Registration removal only marks the connection lifecycle and stops outbound WSS;
-            // local business rows (sessions, projects, agents) remain untouched.
-            store.mark_registration_removed(computer, &actor.user_id)?;
-            if let Ok(mut guard) = self.connections_session.try_lock() {
-                if let Some(session) = guard.take() {
-                    session.cancel();
-                }
-            }
-            let _ = self
+            let mut active = self.connections_session.lock().await;
+            self.retire_registration_locked(actor, computer, &mut active)
+                .await
+        })
+    }
+
+    // Enrollment already owns the session guard. Always take the retirement lock
+    // second so deletion can never lose a cancellation to an occupied try_lock.
+    pub(crate) async fn retire_registration_locked(
+        &self,
+        actor: &RequestIdentity,
+        computer: &str,
+        active: &mut Option<ConnectionsSession>,
+    ) -> TalosResult<()> {
+        if self.registration_policy == crate::ComputerRegistration::LocalOnly {
+            return Ok(());
+        }
+        let _retirement = self.registration_retirement.lock().await;
+        let store = YamlConfigStore::new(self.config.source_path());
+        if store
+            .load_connections()?
+            .registration
+            .as_ref()
+            .is_none_or(|runner| runner.node_id != computer)
+        {
+            return Ok(());
+        }
+        if self
+            .local_owner
+            .read()
+            .expect("local computer owner lock")
+            .as_deref()
+            .is_some_and(|owner| owner != actor.user_id)
+            || self
                 .stores
                 .nodes
-                .delete_owned(computer, &actor.user_id)
-                .await;
-            Ok(())
-        })
+                .get(computer)
+                .await?
+                .is_some_and(|record| {
+                    record.owner_user_id.as_deref() != Some(actor.user_id.as_str())
+                })
+        {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
+        if store.removed_registration_owner()?.as_deref() != Some(&actor.user_id) {
+            store.mark_registration_removed(computer, &actor.user_id)?;
+        }
+        if active
+            .as_ref()
+            .is_some_and(|session| session.node_id() == computer)
+        {
+            if let Some(session) = active.take() {
+                session.cancel();
+            }
+        }
+        let _ = self
+            .stores
+            .nodes
+            .delete_owned(computer, &actor.user_id)
+            .await;
+        Ok(())
     }
 }

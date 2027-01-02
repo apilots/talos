@@ -99,4 +99,8 @@ const bridge: TalosDesktopBridge = {
   },
 };
 
+const networkChanged = () => { void ipcRenderer.invoke(TALOS_IPC.routeNetworkChanged).catch(() => undefined); };
+globalThis.addEventListener?.("online", networkChanged);
+globalThis.addEventListener?.("offline", networkChanged);
+(globalThis.navigator as Navigator & { connection?: EventTarget })?.connection?.addEventListener("change", networkChanged);
 contextBridge.exposeInMainWorld("talos", bridge);

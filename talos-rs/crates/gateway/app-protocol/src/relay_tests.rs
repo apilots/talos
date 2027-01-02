@@ -65,6 +65,7 @@ fn malformed_targets_and_oversized_frames_fail_at_the_transport_boundary() {
         lane: RelayLane::Interactive,
         callback_origin: None,
         preview_origin: None,
+        access_scope: None,
     };
     head.validate().unwrap();
     for invalid in [
@@ -223,6 +224,7 @@ fn route_registration_redacts_digests_and_validates_fields() {
             lane: RelayLane::Interactive,
             callback_origin: None,
             preview_origin: None,
+            access_scope: None,
         },
     })
     .unwrap();

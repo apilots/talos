@@ -17,7 +17,7 @@ from http.server import ThreadingHTTPServer
 # Reuse the existing Computer/Auth fixture; workspace acceptance lives in its own group.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
-from e2e_net import JsonFixtureHandler
+from e2e_net import JsonFixtureHandler, signed_computer_headers
 from deletion_auth_fixture import ContractAuthCluster
 from deletion import public
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
@@ -156,24 +156,26 @@ def verify_workspace_exit(page, panel, prefix):
 
 def run(cluster):
     port = free_port()
-    cluster.connections_allowed_origins = [f'http://127.0.0.1:{port}']
+    url = cluster.web_origin(port)
     cluster.start_connections()
     # Start a real managed Computer for the Computer selected by the Web UI.
     node_id, token, _ = cluster.enroll_node('alice', 'Workspace test Computer')
     cluster.start_node('workspace-computer', owner='alice', node_id=node_id, credential_token=token)
     computer = {'node': {'nodeId': node_id}}
     cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], dict(os.environ, VITE_API_PROXY_TARGET=cluster.url))
-    url = f'http://127.0.0.1:{port}'
-    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2).status == 200, 'Product Web server')
+    upstream = f'http://127.0.0.1:{port}'
+    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(upstream, timeout=2).status == 200, 'Product Web server')
     preview = ThreadingHTTPServer(('127.0.0.1', 0), PreviewPage)
     preview_thread = threading.Thread(target=preview.serve_forever, daemon=True)
     preview_thread.start()
     destination = f'http://127.0.0.1:{preview.server_port}/'
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
+            browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
+                args=['--ignore-certificate-errors-spki-list=' + cluster.web_spki()])
             context = browser.new_context(viewport={'width': 1560, 'height': 1000}, locale='en-US')
-            seed(context, cluster.users['alice']['access_token'])
+            web_token = cluster.web_session('alice')
+            seed(context, web_token)
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
@@ -254,13 +256,26 @@ def run(cluster):
             with page.expect_response(lambda response: response.url.endswith('/v1/files') and response.request.method == 'POST') as uploaded:
                 page.locator('input[type=file]').set_input_files({'name': 'workspace-review.md', 'mimeType': 'text/markdown', 'buffer': b'# Workspace acceptance\n\nPrivate **Markdown** rendered by the product.\n'})
             require(uploaded.value.ok, f'Markdown upload failed: HTTP {uploaded.value.status}')
+            require(uploaded.value.request.headers.get('x-talos-device-proof'), 'Upload omitted device proof')
             upload_result = uploaded.value.json()
             require(uploaded.value.ok and 'data' in upload_result, f'Markdown upload failed: {upload_result}')
             file_id = upload_result['data']['file']['fileId']
-            metadata = public(cluster, '/v1/files/' + file_id, user='bob', computer_id=node_id)
-            require('data' not in metadata and metadata.get('error', {}).get('code') == 'permissionDenied', f'Non-owner read private Markdown metadata: {metadata}')
-            denied = context.request.get(cluster.url + '/v1/files/' + file_id + '/content', headers={'Authorization': 'Bearer ' + cluster.users['bob']['access_token'], 'x-talos-computer': node_id})
-            require(denied.status == 403, f'Non-owner read private Markdown content: {denied.status}')
+            # Enroll Bob's device on his own Computer so the foreign-target
+            # requests reach the product authorization boundary with valid proofs.
+            bob_node, _, _ = cluster.enroll_node('bob', 'Non-owner authorization fixture')
+            try:
+                bob_token = cluster.users['bob']['access_token']
+                metadata_url = cluster.url + '/v1/files/' + file_id
+                headers = signed_computer_headers(metadata_url, bob_token, node_id, enrollment_computer_id=bob_node)
+                metadata = context.request.get(metadata_url, headers=headers).json()
+                require('data' not in metadata and metadata.get('error', {}).get('code') == 'permissionDenied',
+                        f'Non-owner read private Markdown metadata: {metadata}')
+                content_url = metadata_url + '/content'
+                headers = signed_computer_headers(content_url, bob_token, node_id, enrollment_computer_id=bob_node)
+                denied = context.request.get(content_url, headers=headers)
+                require(denied.status == 403, f'Non-owner read private Markdown content: {denied.status}')
+            finally:
+                data(public(cluster, '/v1/computers/' + bob_node, 'DELETE', user='bob'))
             # Wait for the Markdown cover before observing the separate workspace grant.
             expect(page.get_by_role('button', name='workspace-review.md', exact=True).get_by_text('Workspace acceptance', exact=True)).to_be_attached()
             prepared_responses = []
@@ -281,7 +296,7 @@ def run(cluster):
             expect(page.locator(f'aside button[data-computer-id="{computer["node"]["nodeId"]}"]')).to_have_attribute('aria-pressed', 'true')
             require(prepared.request.post_data_json == {'source': {'kind': 'file', 'fileId': file_id, 'nodeId': computer['node']['nodeId']}}, 'Product prepared a different Markdown source')
             for request in (prepared.request, content_request.value):
-                require(request.headers.get('authorization') == 'Bearer ' + cluster.users['alice']['access_token'], 'Product Markdown preview request omitted owner authentication')
+                require(request.headers.get('authorization') == 'Bearer ' + web_token, 'Product Markdown preview request omitted owner authentication')
             (REPORT / 'workspace-preview-auth.json').write_text(json.dumps({'preparedGrants': [data(response.json())['previewId'] for response in prepared_responses], 'readGrant': content_request.value.post_data_json['previewId'], 'source': prepared.request.post_data_json['source'], 'ownerAuthenticated': True}, indent=2) + '\n')
             expect(workspace.get_by_role('heading', name='Workspace acceptance', exact=True)).to_be_visible()
             expect(workspace.get_by_role('tab', name='workspace-review.md', exact=True)).to_be_visible()

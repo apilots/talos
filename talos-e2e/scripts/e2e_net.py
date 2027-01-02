@@ -16,6 +16,9 @@ from typing import Any
 import urllib.error
 import urllib.request
 
+from signed_computer import (ResolveFailed, signed_computer_headers, register_connections_origin,
+                             is_connections_origin, forget_connections_enrollments)
+
 
 # Never prompt for the developer's macOS keychain in a disposable browser home.
 MACOS_BROWSER_FLAGS = ("--use-mock-keychain", "--password-store=basic") if sys.platform == "darwin" else ()
@@ -54,22 +57,33 @@ def http_json_response(
 ) -> tuple[int, Any]:
     """Perform a proxy-bypassed JSON HTTP request and return `(status, parsed_body)`."""
     headers: dict[str, str] = {}
+    data = None if body is None else json.dumps(body).encode()
+    method = method or ("POST" if data is not None else "GET")
     if body is not None:
         headers["Content-Type"] = "application/json"
-    if computer_id:
+    if computer_id and token and is_connections_origin(url):
+        try:
+            headers.update(signed_computer_headers(url, token, computer_id, method=method,
+                body=data or b"", content_type=headers.get("Content-Type", ""), cafile=cafile))
+        except ResolveFailed as error:
+            return error.status, error.payload
+    elif computer_id:
         headers["x-talos-computer"] = computer_id
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if extra_headers:
         headers.update(extra_headers)
-    data = None if body is None else json.dumps(body).encode()
+    return _json_request(url, data, headers, method, timeout, cafile)
+
+
+def _json_request(url: str, data: bytes | None, headers: dict[str, str], method: str,
+                  timeout: float, cafile: str | None) -> tuple[int, Any]:
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     handlers: list[urllib.request.BaseHandler] = [urllib.request.ProxyHandler({})]
     if cafile:
         handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=cafile)))
-    opener = urllib.request.build_opener(*handlers)
     try:
-        response = opener.open(request, timeout=timeout)
+        response = urllib.request.build_opener(*handlers).open(request, timeout=timeout)
     except urllib.error.HTTPError as error:
         response = error
     with response:
@@ -349,3 +363,32 @@ def wait_for_http_health(
         time.sleep(interval)
     target = description or url
     raise TimeoutError(f"{target} health check timed out after {timeout}s")
+
+
+def multipart_body(parts: list[tuple[str, str | None, str, bytes]]) -> tuple[bytes, str]:
+    """Encode multipart bytes once so the signature covers the transmitted boundary."""
+    import uuid
+    boundary = "talos-e2e-" + uuid.uuid4().hex
+    chunks = []
+    for name, filename, mime, content in parts:
+        disposition = f'Content-Disposition: form-data; name="{name}"'
+        if filename is not None:
+            disposition += f'; filename="{filename}"'
+        chunks.append(f"--{boundary}\r\n{disposition}\r\nContent-Type: {mime}\r\n\r\n".encode())
+        chunks.extend([content, b"\r\n"])
+    chunks.append(f"--{boundary}--\r\n".encode())
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def signed_raw_response(url: str, token: str, computer_id: str, *, method: str = "GET",
+                        body: bytes = b"", content_type: str = "", timeout: float = 30,
+                        cafile: str | None = None) -> tuple[int, Any]:
+    """Send exact signed bytes for multipart and other non-JSON E2E requests."""
+    try:
+        headers = signed_computer_headers(url, token, computer_id, method=method, body=body,
+                                          content_type=content_type, cafile=cafile)
+    except ResolveFailed as error:
+        return error.status, error.payload
+    if content_type:
+        headers["Content-Type"] = content_type
+    return _json_request(url, body if method != "GET" else None, headers, method, timeout, cafile)

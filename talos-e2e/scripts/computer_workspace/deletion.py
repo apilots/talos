@@ -28,7 +28,7 @@ def public(cluster, path, method='GET', body=None, user='alice', computer_id=Non
 
 def run(cluster):
     port = free_port()
-    cluster.connections_allowed_origins = [f'http://127.0.0.1:{port}']
+    url = cluster.web_origin(port)
     cluster.start_connections()
     records = []
     for name in ('开发笔记本', '旧测试工作站'):
@@ -67,12 +67,13 @@ def run(cluster):
     require(public(cluster, path, 'DELETE', user='bob')['error']['code'] == 'resourceNotFound', 'Non-owner deletion was accepted')
     env = dict(os.environ, VITE_API_PROXY_TARGET=cluster.url)
     cluster.start_process('web', ['pnpm', '--dir', str(ROOT / 'talos-app'), '--filter', 'talos-web', 'dev', '--host', '127.0.0.1', '--port', str(port), '--strictPort'], env)
-    url = f'http://127.0.0.1:{port}'
-    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2).status == 200, 'Web development server')
+    upstream = f'http://127.0.0.1:{port}'
+    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(upstream, timeout=2).status == 200, 'Web development server')
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
+        browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
+                args=['--ignore-certificate-errors-spki-list=' + cluster.web_spki()])
         context = browser.new_context(viewport={'width': 1560, 'height': 1050}, locale='zh-CN', timezone_id='Asia/Shanghai')
-        context.add_init_script('sessionStorage.setItem("talos-web-auth-token", ' + json.dumps(cluster.users['alice']['access_token']) + ');')
+        context.add_init_script('sessionStorage.setItem("talos-web-auth-token", ' + json.dumps(cluster.web_session('alice')) + ');')
         # Seed before the store mounts: a late auth-state persistence write must
         # not overwrite a locale injected into an already running page.
         context.add_init_script('if (!localStorage.getItem("talos-web-ui")) localStorage.setItem("talos-web-ui", JSON.stringify({state:{locale:"zh-CN",uiTheme:"light"},version:0}));')

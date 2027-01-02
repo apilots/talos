@@ -66,13 +66,37 @@ extension HTTPClient {
 /// Preserves full compatibility with `ConnectionClient` and `ConnectionService`.
 public typealias TalosClient = ConnectionClient
 
+public struct ConnectionDevice: Decodable, Sendable, Equatable {
+    public let deviceKeyId: String
+    public let current: Bool
+    public let createdAt: Int64
+    public let revokedAt: Int64?
+}
+
 public struct ConnectionClient: ConnectionService {
     private let http: HTTPClient
     private let profile: BrowserLoginProfile
+    private let routeManagers = BoundRouteManagers()
+    private let routes: (any ComputerRequestPlatform)?
 
-    public init(http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard) {
-        self.http = http
+    private let network: DeviceNetwork?
+
+    /// Explicit pins take precedence over automatic same-account device authorization.
+    public init(
+        http: HTTPClient = HTTPClient(), profile: BrowserLoginProfile = .standard,
+        routes: (any ComputerRequestPlatform)? = nil, automaticDevice: Bool = true
+    ) {
+        self.routes = routes
+        network = automaticDevice && routes == nil ? DeviceNetwork(managers: routeManagers) : nil
+        var client = http
+        client.routeOwners = routeManagers
+        self.http = client
         self.profile = profile
+    }
+
+    /// Fence existing bindings when the app restores, replaces or clears its saved login.
+    public func updateSession(_ credential: Credential?) {
+        routeManagers.retainSession(credential)
     }
 
     public var loginAPI: GatewayAPI { GatewayAPI(transport: HTTPGateway(http: http, access: .anonymous)) }
@@ -83,7 +107,21 @@ public struct ConnectionClient: ConnectionService {
 
     /// Bind the same transport and credential to a single directory entry.
     public func gateway(for computer: Computer, credential: Credential) -> GatewayClient {
-        GatewayClient(http: http, token: credential.token, userID: credential.account.id, nodeID: computer.id)
+        boundGateway(computer.id, credential: credential)
+    }
+
+    private func boundGateway(_ id: String, credential: Credential) -> GatewayClient {
+        let automatic = network.map { network in
+            let storage = AutomaticDeviceKey(origin: http.originURL, accountID: credential.account.id)
+            return RouteDevice(loadKey: { try storage.load() }, network: network,
+                               isCurrent: routeManagers.login.guardFor(credential))
+        }
+        let manager = (routes ?? automatic).map { platform in
+            routeManagers.manager(http: http, credential: credential, computerID: id, platform: platform)
+        }
+        return GatewayClient(
+            http: http, token: credential.token, userID: credential.account.id, nodeID: id, routeManager: manager
+        )
     }
 
     /// Bind the same transport and credential to a Computer ID without probing or provisioning.
@@ -92,7 +130,7 @@ public struct ConnectionClient: ConnectionService {
               HTTPClient.safeHeader(credential.token), !credential.account.id.isEmpty else {
             throw ServiceError.invalidRequest
         }
-        return GatewayClient(http: http, token: credential.token, userID: credential.account.id, nodeID: id)
+        return boundGateway(id, credential: credential)
     }
 
     /// Bind the same transport and credential to a directory Computer entry.
@@ -100,12 +138,52 @@ public struct ConnectionClient: ConnectionService {
         try forComputer(computer.id, credential: credential)
     }
 
-    public func checkService() async throws {
+    /// Opt-in feat-075 Stage 5 binding attaching a scoped `ComputerConnectionManager`.
+    public func forComputer(
+        _ id: String, credential: Credential, routes: ComputerConnectionManager
+    ) throws -> GatewayClient {
+        guard HTTPClient.safeHeader(id), id.count <= 128,
+              HTTPClient.safeHeader(credential.token), !credential.account.id.isEmpty,
+              self.routes == nil, network == nil, routes.computerID == id,
+              routes.accountID == credential.account.id,
+              routes.controlOrigin == http.originURL,
+              routes.matchesCredential(credential) else {
+            throw ServiceError.invalidRequest
+        }
+        try routeManagers.register(routes)
+        return GatewayClient(
+            http: http, token: credential.token, userID: credential.account.id, nodeID: id, routeManager: routes
+        )
+    }
+
+    /// Opt-in feat-075 Stage 5 binding for a directory Computer entry.
+    public func forComputer(
+        _ computer: Computer, credential: Credential, routes: ComputerConnectionManager
+    ) throws -> GatewayClient {
+        try forComputer(computer.id, credential: credential, routes: routes)
+    }
+
+    /// Negotiated discovery supporting `relay: false` with `computerRoutes` v1 while preserving strict checks.
+    public func checkServiceNegotiated(
+        policy: ClientNegotiationPolicy = .v1Remote(lanDirect: true, nativeControl: false)
+    ) async throws -> NegotiatedRouteMode {
         let health = try await http.health()
         guard health.status == "healthy", health.service == "talos-connections",
-              health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else { throw ServiceError.unavailable }
-        let capabilities = try await http.capabilities()
-        guard capabilities.relay else { throw ServiceError.unavailable }
+              health.authEnabled, let url = health.cloudAuthURL, profile.accepts(url) else {
+            throw RouteError(.malformedDiscovery)
+        }
+        // Only the policy used by the automatic Computer bindings can populate their cache.
+        let shared = (routes != nil || network != nil) && policy == .v1Remote(lanDirect: true, nativeControl: false)
+        let discovery = shared ? routeManagers.discovery : RouteDiscovery()
+        return try await discovery.negotiate(http, policy: policy, refresh: true)
+    }
+
+    public func checkService() async throws {
+        do {
+            _ = try await checkServiceNegotiated()
+        } catch {
+            throw HTTPClient.failure(error)
+        }
     }
 
     public func startLogin() async throws -> LoginAttempt {
@@ -199,6 +277,27 @@ public struct ConnectionClient: ConnectionService {
         }
     }
 
+    public func listDevices(_ credential: Credential) async throws -> [ConnectionDevice] {
+        struct Directory: Decodable { let devices: [ConnectionDevice] }
+        let directory: Directory = try await authenticated(credential).get("/v1/connections/devices")
+        return directory.devices
+    }
+
+    public func revokeDevice(_ credential: Credential, deviceKeyId: String) async throws {
+        struct Confirmation: Decodable { let revoked: Bool }
+        let prefix = "ed25519-pub:"
+        let key = deviceKeyId.dropFirst(prefix.count)
+        guard deviceKeyId.hasPrefix(prefix), !key.isEmpty, deviceKeyId.utf8.count <= 80,
+              key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+            throw ServiceError.invalidRequest
+        }
+        let path = "/v1/connections/devices/" + (try GatewayClient.component(deviceKeyId))
+        let data = try await authenticated(credential).request("DELETE", path)
+        let result: Confirmation = try GatewayClient.decode(data)
+        guard result.revoked else { throw ServiceError.invalidResponse }
+        await routeManagers.revoke(accountID: credential.account.id, deviceKeyID: deviceKeyId)
+    }
+
     public func logout(_ credential: Credential) async throws {
         let result: Acknowledgement = try await authenticated(credential).call(.authLogout)
         guard result.success else { throw ServiceError.invalidResponse }
@@ -215,6 +314,124 @@ public struct ConnectionClient: ConnectionService {
 }
 
 private struct Acknowledgement: Decodable { let success: Bool }
+
+/// Pin one negotiated mode across discovery and all Computers of a configured client.
+actor RouteDiscovery {
+    private var mode: NegotiatedRouteMode?
+
+    func negotiate(
+        _ http: HTTPClient, policy: ClientNegotiationPolicy, refresh: Bool = false
+    ) async throws -> NegotiatedRouteMode {
+        if !refresh, let mode { return mode }
+        struct DiscoveryCapabilities: Decodable {
+            let relay: Bool
+            let computerRoutes: ComputerRouteCapabilities?
+        }
+        let data: Data
+        do {
+            data = try await http.unauthenticatedCapabilitiesData()
+        } catch let error as ServiceError {
+            switch error {
+            case .unauthorized: throw RouteError(.unauthenticated)
+            case .forbidden: throw RouteError(.accessDenied)
+            case .unavailable: throw RouteError(.leaseUnavailableOrExpired)
+            case .network: throw RouteError(.transportLostBeforeDispatch)
+            default: throw RouteError(.malformedDiscovery)
+            }
+        }
+        let caps: DiscoveryCapabilities
+        do {
+            caps = try JSONDecoder().decode(DiscoveryCapabilities.self, from: data)
+        } catch let routeError as RouteError {
+            throw routeError
+        } catch {
+            throw RouteError(.malformedDiscovery)
+        }
+        let candidate = try negotiateComputerRoutes(relay: caps.relay, advertised: caps.computerRoutes, policy: policy)
+        if let mode, mode != candidate { throw RouteError(.conflictingRouteMode) }
+        mode = candidate
+        return candidate
+    }
+}
+
+/// Instance-scoped ownership table for `ComputerConnectionManager`s bound via a `ConnectionClient`.
+/// Avoids any global/static leakage while enforcing shared manager ownership per `(issuer, account, computer)`.
+final class BoundRouteManagers: @unchecked Sendable {
+    private struct Key: Hashable {
+        let issuer: String
+        let accountID: String
+        let computerID: String
+    }
+
+    let discovery = RouteDiscovery()
+    let login = DeviceLogin()
+    private let lock = NSLock()
+    private var managers: [Key: ComputerConnectionManager] = [:]
+
+    func manager(
+        http: HTTPClient, credential: Credential, computerID: String, platform: any ComputerRequestPlatform
+    ) -> ComputerConnectionManager {
+        let key = Key(issuer: http.originURL.absoluteString, accountID: credential.account.id, computerID: computerID)
+        return lock.withLock {
+            if let existing = managers[key], existing.matchesCredential(credential) { return existing }
+            let manager = ComputerConnectionManager(
+                issuer: key.issuer, controlHTTP: http, credential: credential, computerID: computerID, platform: platform
+            )
+            if let device = platform as? RouteDevice, !device.isCurrent() { return manager }
+            if let previous = managers.updateValue(manager, forKey: key) {
+                Task { await previous.onLogout() }
+            }
+            return manager
+        }
+    }
+
+    func revoke(accountID: String, deviceKeyID: String) async {
+        let scoped = lock.withLock { managers.values.filter { $0.accountID == accountID } }
+        await withTaskGroup(of: Void.self) { group in
+            for manager in scoped {
+                group.addTask { await manager.revokeDevice(deviceKeyID) }
+            }
+        }
+    }
+
+    func networkChanged(_ generation: UInt64) {
+        for manager in lock.withLock({ Array(managers.values) }) {
+            Task { await manager.observedNetworkChange(generation) }
+        }
+    }
+
+    func retainSession(_ credential: Credential?) {
+        lock.withLock {
+            login.replace(credential)
+            for (key, manager) in managers where credential.map(manager.matchesCredential) != true {
+                managers.removeValue(forKey: key)
+                Task { await manager.onLogout() }
+            }
+        }
+    }
+
+    func register(_ manager: ComputerConnectionManager) throws {
+        let key = Key(issuer: manager.issuer, accountID: manager.accountID, computerID: manager.computerID)
+        try lock.withLock {
+            if let existing = managers[key], existing !== manager {
+                throw ServiceError.invalidRequest
+            }
+            managers[key] = manager
+        }
+    }
+
+    func drain(accountID: String, token: String) -> [ComputerConnectionManager] {
+        lock.withLock {
+            login.end(accountID, token)
+            var removed: [ComputerConnectionManager] = []
+            for (key, manager) in managers where key.accountID == accountID && manager.matchesToken(token) {
+                removed.append(manager)
+                managers.removeValue(forKey: key)
+            }
+            return removed
+        }
+    }
+}
 
 private struct User: Decodable {
     let user_id: String

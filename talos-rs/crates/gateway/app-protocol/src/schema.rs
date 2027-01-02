@@ -11,7 +11,7 @@ mod desktop;
 mod file_preview;
 mod gateway_client;
 mod git;
-mod inventory;
+pub mod inventory;
 mod subagents;
 mod swarm;
 mod user_action;
@@ -270,6 +270,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<crate::requests::ClientKind>());
     output.push_str(&export::<crate::requests::ServerInfo>());
     output.push_str(&export::<crate::requests::ServerCapabilities>());
+    output.push_str(&export::<talos_types::ComputerRouteCapabilities>());
     output.push_str(&export::<crate::requests::ClientCapabilities>());
     output.push_str(&export::<crate::requests::ActorCredentials>());
     output.push_str(&export::<crate::requests::ActorCredential>());

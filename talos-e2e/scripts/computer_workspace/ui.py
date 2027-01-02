@@ -87,14 +87,9 @@ def finish_ui_turn(cluster, session, marker, expected_turns=1, user='alice', nod
 
 def run(cluster):
     web_port = free_port()
-    cluster.connections_allowed_origins = [f'http://127.0.0.1:{web_port}']
+    url = cluster.web_origin(web_port)
     cluster.start()
     start_ingress(cluster)
-    cert_public = subprocess.run(['openssl', 'x509', '-in', str(cluster.cert), '-pubkey', '-noout'], capture_output=True, check=True).stdout
-    der = subprocess.run(['openssl', 'pkey', '-pubin', '-outform', 'der'], input=cert_public, capture_output=True, check=True).stdout
-    import base64
-    import hashlib
-    spki = base64.b64encode(hashlib.sha256(der).digest()).decode()
     web_dir = REPORT / 'web-dist'
     with (REPORT / 'web-build.log').open('w') as log:
         subprocess.run(['pnpm', '--dir', str(ROOT / 'talos-app/web'), 'exec', 'vite', 'build', '--outDir', str(web_dir), '--emptyOutDir'],
@@ -108,7 +103,7 @@ def run(cluster):
     try:
         for name in ('a', 'web'):
             driver.call(name, 'launch', name=name, port=free_port(), home=str(cluster.root / f'chrome-{name}'), config='',
-                        resourceDir=str(ROOT), report=str(REPORT), spki=spki, webUrl=f'http://127.0.0.1:{web_port}', headless=True)
+                        resourceDir=str(ROOT), report=str(REPORT), spki=cluster.web_spki(), webUrl=url, headless=True)
             driver.call(name, 'login', ingress=cluster.ingress, cloud=cluster.cloud_url, token=cluster.users['alice']['access_token'])
             driver.call(name, 'select', nodeId=local_id)
         passed('real_web_device_login_selects_owned_outbound_computers')

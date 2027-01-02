@@ -73,6 +73,26 @@ internal class GatewayHttpExecutor(
             http.segment(raw)
         }
 
+        if (http.routes != null) {
+            val read = when (operation) {
+                SESSION_HISTORY -> RouteOperation.SESSION_HISTORY_READ
+                SESSION_ACTIVE_TURN -> RouteOperation.SESSION_ACTIVE_TURN_READ
+                SESSION_GET -> RouteOperation.SESSION_DETAIL_READ
+                MESSAGE_QUEUE_LIST -> RouteOperation.SESSION_QUEUE_READ
+                else -> null
+            }
+            if (read != null) {
+                val sessionId = payload.required("sessionId")
+                if (!sessionId.validComponent()) fail(INVALID_REQUEST)
+                val query = if (route.mode == GatewayHttpMode.QUERY_REST) {
+                    encodeQuery(scopedObject(stripKeys(payload, pathKeys), route.scope))
+                } else emptyMap()
+                val path = if (operation == MESSAGE_QUEUE_LIST) {
+                    SESSION_GET.route.path.removePrefix("/").replace("{sessionId}", http.segment(sessionId)) + "/message-queue"
+                } else resolvedPath
+                return http.routes.executePilotJson(read, sessionId, path, query)
+            }
+        }
         val verb = route.verb.name
         val key = when (operation) {
             TURN_START -> payload.string("clientRequestId") ?: idempotencyKey ?: java.util.UUID.randomUUID().toString()
@@ -105,10 +125,15 @@ internal class GatewayHttpExecutor(
                 AGENT_READ -> target.get(resolvedPath, mapOf("nodeId" to
                     (payload.obj("agentRef").string("nodeId") ?: http.nodeId)))
                 SESSION_ACTIVITY -> target.post(resolvedPath, payload.obj("action"), key)
-                TIMELINE_RECOVER -> target.get(resolvedPath, mapOf(
-                    "after_event_id" to payload.string("afterEventId"),
-                    "limit" to (payload["replayLimit"] as? JsonPrimitive)?.contentOrNull,
-                ))
+                TIMELINE_RECOVER -> {
+                    val query = mapOf(
+                        "after_event_id" to payload.string("afterEventId"),
+                        "limit" to (payload["replayLimit"] as? JsonPrimitive)?.contentOrNull,
+                    )
+                    http.routes?.executePilotJson(
+                        RouteOperation.SESSION_TIMELINE_RECOVERY_READ, payload.required("sessionId"), resolvedPath, query,
+                    ) ?: target.get(resolvedPath, query)
+                }
                 CONFIG_UPDATE -> target.put(resolvedPath, mapOf("nodeId" to http.nodeId), payload.obj("value"))
                 WORKSPACE_DOC_WRITE -> target.put(resolvedPath,
                     mapOf("nodeId" to http.nodeId, "agentId" to payload.string("agentId")), buildJsonObject {

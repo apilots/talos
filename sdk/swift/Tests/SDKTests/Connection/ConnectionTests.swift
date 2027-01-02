@@ -1,3 +1,4 @@
+import CryptoKit
 import TalosModels
 import Foundation
 @testable import TalosSDK
@@ -51,7 +52,16 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/health") where !authorized:
             respond(#"{"status":"healthy","auth_enabled":true,"service":"talos-connections","cloud_auth_url":"https://cloud.talos.love"}"#)
         case ("GET", "/v1/capabilities") where !authorized:
-            success(host == "missing.test" ? #"{"relay":false}"# : #"{"relay":true}"#)
+            switch host {
+            case "missing.test":
+                success(#"{"relay":false}"#)
+            case "gateway.test", "native-v1.test":
+                success(#"{"relay":true,"computerRoutes":{"versions":[1]}}"#)
+            case "cloudflare-v1.test":
+                success(#"{"relay":false,"computerRoutes":{"versions":[1],"lanDirectVersions":[1]}}"#)
+            default:
+                success(#"{"relay":true}"#)
+            }
         case ("POST", "/v1/auth/login/start") where !authorized:
             guard target == nil, request.value(forHTTPHeaderField: "Authorization") == nil,
                   fields() == ["client_kind": "mobile", "client_name": "Talos iOS"] else {
@@ -97,6 +107,14 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
              "modelSelection":{"modelRef":{"id":"model","provider":"p"},"reasoningEffort":"high"}}]}
             """#)
         case ("POST", "/v1/sessions/root%2F1/side-chat") where authorized && target == "c1":
+            if host == "native-v1.test" {
+                guard let proof = request.value(forHTTPHeaderField: "x-talos-device-proof"),
+                      proof.hasPrefix("v2."),
+                      request.value(forHTTPHeaderField: "x-talos-device-key")?.hasPrefix("ed25519:") == true,
+                      request.value(forHTTPHeaderField: "x-talos-route-fallback") == "native" else {
+                    return respond("Missing native device proof", status: 401)
+                }
+            }
             success(#"{"sessionId":"side-1","turnId":"turn-1"}"#)
         case ("GET", "/stale") where authorized:
             respond(#"{"status":"error","error":{"code":"eventCursorExpired"}}"#, status: 410)
@@ -146,7 +164,7 @@ struct ConnectionTests {
     }
 
     @Test func talosClientForComputerPreservesGatewayRoleAndIsolation() async throws {
-        let client = TalosClient(http: http())
+        let client = TalosClient(http: http(), automaticDevice: false)
         let computers = try await client.computers(credential)
         let first = try #require(computers.first)
         let byID = try client.forComputer(first.id, credential: credential)
@@ -196,7 +214,7 @@ struct ConnectionTests {
         await #expect(throws: ServiceError.invalidResponse) {
             try await ConnectionClient(http: http("rogue.test"), profile: .testIOS).startLogin()
         }
-        await #expect(throws: ServiceError.unavailable) {
+        await #expect(throws: ServiceError.forbidden) {
             try await ConnectionClient(http: http("missing.test")).checkService()
         }
         await #expect(throws: ServiceError.unauthorized) {
@@ -246,6 +264,78 @@ struct ConnectionTests {
         var values = [ServerEvent]()
         for try await event in scoped.events("/v1/sessions/a%2Fb/events") { values.append(event) }
         #expect(values == [ServerEvent(event: "change", data: "ready")])
+    }
+
+    @Test func routeNegotiationRejectsLegacyRelayAndPreservesNativeCloudflareAndStandalone() async throws {
+        #expect(throws: RouteError.self) {
+            try ComputerRouteCapabilities(versions: Array(1...17)).validate(relay: true)
+        }
+        for json in [#"{"versions":[1],"extra":true}"#, #"{"versions":[1],"lanDirectVersions":null}"#] {
+            #expect(throws: (any Error).self) {
+                try JSONDecoder().decode(ComputerRouteCapabilities.self, from: Data(json.utf8))
+            }
+        }
+        let standalonePolicy = ClientNegotiationPolicy(
+            supportedVersions: [ComputerRoutesConstants.protocolV1], allowStandalone: true
+        )
+        let key = Curve25519.Signing.PrivateKey()
+        let keyID = "ed25519:" + Data(SHA256.hash(data: key.publicKey.rawRepresentation).prefix(16))
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let device = try RouteDevice(key: key, approvedDeviceKeyID: keyID, hosts: [])
+
+        await #expect(throws: ServiceError.forbidden) {
+            try await ConnectionClient(http: http("no-routes.test")).checkService()
+        }
+
+        let nativeClient = ConnectionClient(http: http("native-v1.test"), routes: device)
+        try await nativeClient.checkService()
+        let nativeGateway = try nativeClient.forComputer("c1", credential: credential)
+        let reply = try await nativeGateway.api.sessionSideChat(.init(
+            clientRequestId: "side-req-native",
+            input: .init(content: [.text(text: "Signed native")]),
+            sessionId: "root/1"
+        ))
+        #expect(reply.sessionId == "side-1")
+        #expect(reply.turnId == "turn-1")
+
+        let cloudflare = try await ConnectionClient(http: http("cloudflare-v1.test")).checkServiceNegotiated()
+        #expect(cloudflare == .routeAware(
+            protocolVersion: 1, publicForwarder: .cloudflare, lanDirectVersion: 1, nativeControlVersion: nil
+        ))
+
+        let standalone = try await ConnectionClient(http: http("missing.test"))
+            .checkServiceNegotiated(policy: standalonePolicy)
+        #expect(standalone == .standalone)
+    }
+
+    @Test func nativeProofVerifiesExactRequestBinding() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        func url64(_ data: Data) -> String {
+            data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        }
+        let id = "ed25519:" + url64(Data(SHA256.hash(data: key.publicKey.rawRepresentation).prefix(16)))
+        let device = try RouteDevice(key: key, approvedDeviceKeyID: id, hosts: [])
+        let proof = try await device.signNative(computerID: "computer", deviceKeyID: id, binding: "v2:binding")
+        let fields = proof.split(separator: ".").map(String.init)
+        #expect(fields.count == 5)
+        guard fields.count == 5 else { return }
+        func decode(_ value: String) -> Data? {
+            let padded = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                + String(repeating: "=", count: (4 - value.count % 4) % 4)
+            return Data(base64Encoded: padded)
+        }
+        let publicBytes = try #require(decode(fields[1]))
+        let signature = try #require(decode(fields[4]))
+        let publicKey = try Curve25519.Signing.PublicKey(rawRepresentation: publicBytes)
+        #expect(fields[0] == "v2")
+        #expect(publicBytes == key.publicKey.rawRepresentation)
+        let prefix = "talos-native-v2\ncomputer\n\(id)\n\(fields[2])\n\(fields[3])\n"
+        #expect(publicKey.isValidSignature(signature, for: Data((prefix + "v2:binding").utf8)))
+        #expect(!publicKey.isValidSignature(signature, for: Data((prefix + "v2:changed").utf8)))
     }
 
     @Test func eventBoundaries() throws {

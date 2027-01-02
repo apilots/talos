@@ -81,7 +81,19 @@ impl Gateway {
         actor: &Actor,
         request: talos_types::FilePreviewReadRequest,
     ) -> TalosResult<talos_types::FilePreviewContent> {
-        let content = self.service.read_file_preview(actor, request).await?;
+        self.read_file_preview_scoped(actor, request, None).await
+    }
+
+    pub async fn read_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: talos_types::FilePreviewReadRequest,
+        scope: Option<[u8; 32]>,
+    ) -> TalosResult<talos_types::FilePreviewContent> {
+        let content = self
+            .service
+            .read_file_preview_scoped(actor, request, scope)
+            .await?;
         Ok(talos_types::FilePreviewContent {
             metadata: content.metadata,
             offset: content.offset,

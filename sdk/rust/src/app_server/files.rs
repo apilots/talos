@@ -26,16 +26,23 @@ pub(super) fn encode_multipart_artifact(
     request: &ArtifactPublishRequest,
     data: &Bytes,
 ) -> TalosResult<(String, Bytes)> {
+    encode_multipart(request, data, &request.filename)
+}
+
+pub(super) fn encode_multipart(
+    request: &impl serde::Serialize,
+    data: &Bytes,
+    filename: &str,
+) -> TalosResult<(String, Bytes)> {
     let metadata = serde_json::to_vec(request).map_err(|error| {
         TalosError::from_source(
             ErrorCode::InvalidRequest,
-            "Failed to serialize artifact publish metadata.",
+            "Failed to serialize upload metadata.",
             error,
         )
     })?;
     let boundary = format!("talos-boundary-{}", uuid::Uuid::new_v4().simple());
-    let safe_filename: String = request
-        .filename
+    let safe_filename: String = filename
         .chars()
         .filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n' | '\0'))
         .collect();

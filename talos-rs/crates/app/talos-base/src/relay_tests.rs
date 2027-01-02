@@ -118,12 +118,13 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     let conn_storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    talos_connections::run_migrations(conn_storage.pool())
+    talos_connections::run_device_migrations(conn_storage.pool())
         .await
         .unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let connections = talos_connections::ConnectionsServer::new(
         talos_connections::ConnectionsStore::new(conn_storage.pool().clone()),
-        Arc::new(ProductAuth("server-token")),
+        cloud.service(),
         talos_connections::ConnectionsConfig {
             preview_base_url: Some("https://preview.example.test/".into()),
             callback_origin: Some(server.config.connections.base_url.clone()),
@@ -155,7 +156,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         server.host.clone(),
     ));
     let shutdown = CancellationToken::new();
-    let server_router = connections.router(shutdown.clone());
+    let server_router = crate::tests::signed_client(connections.router(shutdown.clone()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let served = server_router.clone();
@@ -169,7 +170,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     let (leases_tx, leases) = tokio::sync::watch::channel(Some(ConnectionLeaseUpdate {
         auth: ConnectionAuth {
             node_id: credential.node_id.clone(),
-            token: registration.lease_token,
+            token: registration.lease_token.clone(),
         },
         owner_user_id: actor.user_id.clone(),
         lease_expires_at: registration.lease_expires_at,
@@ -423,24 +424,31 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         ),
     )
     .await;
-    let base = reqwest::Url::parse(descriptor.resource_base_url.as_ref().unwrap()).unwrap();
-    let routing =
-        talos_gateway_http::PersonalPreviewRoute::new(&credential.node_id, &descriptor.preview_id)
-            .unwrap();
-    assert_eq!(
-        base.host_str().unwrap(),
-        format!("{}.preview.example.test", routing.host_label())
-    );
-    assert_eq!(base.path(), "/");
-    let response = server_router
-        .clone()
-        .oneshot(
+    assert!(descriptor.resource_base_url.is_none());
+    // First LAN publication must not invalidate a preview on the same live lease.
+    let publication = reqwest::Client::new()
+        .post(format!("{endpoint}/v1/connections/route-state"))
+        .bearer_auth(&registration.lease_token)
+        .header("x-talos-node-id", &credential.node_id)
+        .json(&serde_json::json!({
+            "hostIncarnation": "first-publication", "hostKeyRef": "local",
+            "hostVerificationKey": "fixture", "recoveryCapable": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(publication.status(), reqwest::StatusCode::OK);
+    let preview = |id: &str, path: &str| {
+        server_router.clone().oneshot(
             Request::builder()
-                .uri(format!("{}{}", base.path(), descriptor.entry_path))
-                .header("host", base.host_str().unwrap())
+                .uri(format!("/v1/file-previews/resources/{id}/{path}"))
+                .header("authorization", "Bearer server-token")
+                .header("x-talos-computer", &credential.node_id)
                 .body(Body::empty())
                 .unwrap(),
         )
+    };
+    let response = preview(&descriptor.preview_id, &descriptor.entry_path)
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
@@ -461,7 +469,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .await
         .is_err());
     assert!(relay
-        .forward_preview(
+        .forward_capability(
             &credential.node_id,
             Request::builder()
                 .method("POST")
@@ -481,15 +489,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
     )
     .await;
     assert!(closed.closed);
-    let response = server_router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("{}{}", base.path(), descriptor.entry_path))
-                .header("host", base.host_str().unwrap())
-                .body(Body::empty())
-                .unwrap(),
-        )
+    let response = preview(&descriptor.preview_id, &descriptor.entry_path)
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
@@ -553,40 +553,14 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         },
     )
     .await;
-    let origin = reqwest::Url::parse(html.resource_base_url.as_ref().unwrap()).unwrap();
-    let response = server_router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/asset.js")
-                .header("host", origin.host_str().unwrap())
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    assert!(html.resource_base_url.is_none());
+    let response = preview(&html.preview_id, "asset.js").await.unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     assert_eq!(
         to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
         b"window.relayAssetLoaded=true;"
     );
-    let forged = talos_gateway_http::PersonalPreviewRoute::new(
-        &credential.node_id,
-        &uuid::Uuid::new_v4().to_string(),
-    )
-    .unwrap();
-    let response = server_router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/asset.js")
-                .header(
-                    "host",
-                    format!("{}.preview.example.test", forged.host_label()),
-                )
-                .body(Body::empty())
-                .unwrap(),
-        )
+    let response = preview(&uuid::Uuid::new_v4().to_string(), "asset.js")
         .await
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);

@@ -37,14 +37,12 @@ import love.talos.sdk.SideChat
 import love.talos.sdk.ProviderSettings
 import love.talos.sdk.TalosException
 import kotlinx.coroutines.launch
-import love.talos.sdk.TalosClient
 import love.talos.sessions.*
-import love.talos.storage.DeviceVault
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<AccountModel> {
         viewModelFactory {
-            initializer { AccountModel(TalosClient.production(), DeviceVault(applicationContext)) }
+            initializer { accountModel(applicationContext) }
         }
     }
 

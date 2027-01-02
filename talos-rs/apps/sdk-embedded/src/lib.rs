@@ -12,7 +12,7 @@
 
 #![recursion_limit = "1024"]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -33,16 +33,24 @@ use talos_types::{
 };
 use tokio::sync::OnceCell;
 
+mod account;
 mod request_context;
 use request_context::{
     authenticated_actor_from_access_token, prepare_embedded_start_turn, resolve_cached_actor,
 };
+
+#[derive(Default)]
+struct AccountRegistry {
+    closed: bool,
+    accounts: Vec<Weak<account::Account>>,
+}
 
 struct EmbeddedRuntime {
     config: talos_types::TalosConfig,
     auth_service: Arc<dyn talos_auth::AuthService>,
     gateway: Arc<Gateway>,
     execution: Option<Arc<TalosApplicationRuntime>>,
+    accounts: Mutex<AccountRegistry>,
 }
 
 impl EmbeddedRuntime {
@@ -52,6 +60,49 @@ impl EmbeddedRuntime {
             auth_service: runtime.auth_service.clone(),
             gateway: runtime.gateway.clone(),
             execution: Some(Arc::new(runtime)),
+            accounts: Mutex::new(AccountRegistry::default()),
+        }
+    }
+
+    fn new_account(&self, actor: Actor) -> Arc<account::Account> {
+        let account = account::Account::new(actor);
+        let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+        if registry.closed {
+            account.teardown();
+        } else {
+            registry.accounts.retain(|item| item.strong_count() != 0);
+            registry.accounts.push(Arc::downgrade(&account));
+        }
+        account
+    }
+
+    fn teardown_accounts(&self) {
+        let accounts = {
+            let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+            registry.closed = true;
+            registry
+                .accounts
+                .drain(..)
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        for account in accounts {
+            account.teardown();
+        }
+    }
+
+    fn notify_network_change(&self) {
+        let accounts = {
+            let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+            registry.accounts.retain(|item| item.strong_count() != 0);
+            registry
+                .accounts
+                .iter()
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        for account in accounts {
+            account.on_network_change();
         }
     }
 
@@ -69,17 +120,15 @@ impl EmbeddedRuntime {
 }
 
 pub struct EmbeddedServerClient {
-    remote: Option<Arc<tokio::sync::Mutex<talos_sdk::AppServerClient>>>,
-    selected_computer: Option<String>,
+    remote: Option<Arc<account::Remote>>,
+    account: Arc<account::Account>,
     runtime: Arc<EmbeddedRuntime>,
-    actor: Actor,
-    subscriptions: talos_sdk::TimelineReaders,
     shutdown_result: Arc<OnceCell<TalosResult<()>>>,
 }
 
 impl EmbeddedServerClient {
     pub fn owns_foreground_automation(&self) -> bool {
-        self.remote.is_none() && self.runtime.execution.is_some()
+        self.account.check().is_ok() && self.remote.is_none() && self.runtime.execution.is_some()
     }
 
     pub async fn add_queued_message_with_receipt(
@@ -91,7 +140,7 @@ impl EmbeddedServerClient {
         }
         self.runtime
             .gateway
-            .add_queued_message_with_receipt(&self.actor, request)
+            .add_queued_message_with_receipt(&self.account.actor, request)
             .await
     }
 
@@ -106,13 +155,17 @@ impl EmbeddedServerClient {
         }
         self.runtime
             .gateway
-            .advance_foreground_automation(&self.actor, session_id, object)
+            .advance_foreground_automation(&self.account.actor, session_id, object)
             .await
     }
 
     /// Local status must work while a separate Server owns the execution namespace.
     pub async fn local_session_count(&self) -> TalosResult<usize> {
-        self.runtime.gateway.local_session_count(&self.actor).await
+        self.account.check()?;
+        self.runtime
+            .gateway
+            .local_session_count(&self.account.actor)
+            .await
     }
 
     pub async fn from_runtime(runtime: TalosApplicationRuntime) -> TalosResult<Self> {
@@ -141,6 +194,7 @@ impl EmbeddedServerClient {
                 auth_service: runtime.auth_service,
                 gateway: runtime.gateway,
                 execution: None,
+                accounts: Mutex::new(AccountRegistry::default()),
             },
             if auth_enabled {
                 Actor::regular("local")
@@ -167,18 +221,19 @@ impl EmbeddedServerClient {
         if !actor.auth_disabled && actor.access_token.is_some() {
             runtime.resume_account_host(&actor);
         }
+        let runtime = Arc::new(runtime);
+        let account = runtime.new_account(actor);
         Ok(Self {
             remote: None,
-            selected_computer: None,
-            runtime: Arc::new(runtime),
-            actor,
-            subscriptions: Default::default(),
+            runtime,
+            account,
             shutdown_result: Arc::new(OnceCell::new()),
         })
     }
 
     fn connections_client(&self) -> TalosResult<Option<talos_sdk::AppServerClient>> {
-        let Some(token) = self.actor.access_token.clone() else {
+        self.account.check()?;
+        let Some(token) = self.account.actor.access_token.clone() else {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
@@ -192,9 +247,23 @@ impl EmbeddedServerClient {
         .map(Some)
     }
 
+    /// Revoke the old scope before awaiting logout or verifying replacement credentials.
+    fn retire_account(&mut self) -> TalosResult<Actor> {
+        self.account.revoke()?;
+        self.remote = None;
+        let unsigned = if self.runtime.config.gateway.auth {
+            Actor::regular("local")
+        } else {
+            Actor::auth_disabled()
+        };
+        let previous = std::mem::replace(&mut self.account, self.runtime.new_account(unsigned));
+        Ok(previous.actor.clone())
+    }
+
     /// Select a remote product through Talos Server without copying its state
     /// into the local runtime. Embedded or this machine's registration selects local.
     pub fn select_computer(&mut self, computer_id: &str) -> TalosResult<()> {
+        self.account.check()?;
         let config = self.runtime.config.reload()?;
         let local = computer_id == talos_types::LOCAL_COMPUTER_ID
             || config
@@ -204,40 +273,39 @@ impl EmbeddedServerClient {
                 .is_some_and(|runner| runner.node_id == computer_id);
         if local {
             self.remote = None;
-            self.selected_computer = None;
             return Ok(());
         }
-        if self.selected_computer.as_deref() == Some(computer_id) {
+        if self
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.computer == computer_id)
+        {
             return Ok(());
         }
-        let token = self.actor.access_token.clone().ok_or_else(|| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::Unauthenticated,
-                "Sign in before selecting a remote Computer.",
-            )
-        })?;
-        let ca = talos_gateway::read_trusted_ca(config.connections.trusted_ca_file.as_deref())?;
-        let client = talos_sdk::AppServerClient::connect_computer_http(
-            &config.connections.base_url,
-            token,
-            computer_id.into(),
-            ca.as_deref(),
+        let client = talos_base::connections_client::computer_client(
+            &config.connections,
+            &self.account.actor,
+            computer_id,
         )?;
-        self.remote = Some(Arc::new(tokio::sync::Mutex::new(client)));
-        self.selected_computer = Some(computer_id.into());
+        self.remote = Some(self.account.bind(computer_id, client)?);
         Ok(())
+    }
+
+    /// Drop cached Direct LAN routes and fence active Direct streams across
+    /// all remote Computer selections after a host network interface change.
+    pub fn on_network_change(&self) {
+        self.runtime.notify_network_change();
+        talos_base::connections_client::notify_network_change();
     }
 
     /// Take an independent request handle with the current authenticated identity.
     /// Authenticate the owner before creating handles. Subscriptions and shutdown
-    /// are shared with the owner and all handles for this runtime.
+    /// are shared. Recreate handles after logout or a credential change.
     pub fn request_handle(&self) -> Self {
         Self {
             remote: self.remote.clone(),
-            selected_computer: self.selected_computer.clone(),
             runtime: self.runtime.clone(),
-            actor: self.actor.clone(),
-            subscriptions: self.subscriptions.clone(),
+            account: self.account.clone(),
             shutdown_result: self.shutdown_result.clone(),
         }
     }

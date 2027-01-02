@@ -65,10 +65,10 @@ const mkSession = (nodeId: string, id: string, lastActivity: number) => ({
 });
 
 describe("TalosClient omitted-nodeId aggregation on relay connection planes", () => {
-  it("aggregates agents.list, projects.list, and sessions.list across online computers when relay === true", async () => {
+  it.each([true, false])("aggregates online Computers with a route-aware directory (relay=%s)", async relay => {
     const request = vi.fn<HttpAdapter["request"]>().mockImplementation((url, options) => {
       if (url === "https://talos.test/v1/capabilities") {
-        return Promise.resolve({ relay: true });
+        return Promise.resolve({ relay, computerRoutes: { versions: [1] } });
       }
       if (url.startsWith("https://talos.test/v1/computers")) {
         return Promise.resolve({
@@ -191,6 +191,20 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
       { computerId: "comp-off", computerName: "Offline Box", reason: "offline" },
       { computerId: "comp-b", computerName: "Flaky Box", reason: "unreachable", error: "503 Service Unavailable" },
     ]);
+  });
+
+  it.each([
+    [undefined, "upgradeRequired"],
+    [{ versions: [1], extra: true }, "malformedDiscovery"],
+    [{ versions: Array.from({ length: 17 }, (_, i) => i + 1) }, "malformedDiscovery"],
+    [{ versions: [1, 0x1_0000_0000] }, "malformedDiscovery"],
+    [{ versions: [1], lanDirectVersions: null }, "malformedDiscovery"],
+  ] as const)("rejects invalid relay capabilities %j before product requests", async (computerRoutes, kind) => {
+    const request = vi.fn<HttpAdapter["request"]>();
+    const capabilities = { relay: true, sessionArtifacts: false, swarm: false, computerRoutes };
+    const client = createClient(request as HttpAdapter["request"], capabilities as unknown as AppProtocol.ServerCapabilities);
+    await expect(client.projects.list({})).rejects.toMatchObject({ kind });
+    expect(request).not.toHaveBeenCalled();
   });
 
   it("preserves direct single-node calls when relay === false or when nodeId is explicit", async () => {

@@ -194,13 +194,20 @@ impl AppServerClient {
                 },
             );
         }
+        use crate::computer_routes::{ProductScope, SessionRead};
+        let scope = if http.routes.is_some() {
+            ProductScope::Session(SessionRead::events(&request.session_id)?)
+        } else {
+            ProductScope::Computer
+        };
         let response = http
-            .send_authorized(
+            .send_scoped(
                 http.authorized(
                     http.client
                         .get(url)
                         .header(reqwest::header::ACCEPT, "text/event-stream"),
                 ),
+                scope,
             )
             .await?;
         if !response.status().is_success() {
@@ -212,8 +219,14 @@ impl AppServerClient {
                 ))
             });
         }
+        let mut response = response;
+        let fence = response
+            .extensions_mut()
+            .remove::<super::routes::StreamFence>()
+            .unwrap_or_default();
         let messages = futures_util::stream::unfold(
             Some(RemoteTimeline {
+                fence,
                 response,
                 pending: Vec::new(),
             }),
@@ -243,12 +256,14 @@ impl AppServerClient {
 }
 
 struct RemoteTimeline {
+    fence: super::routes::StreamFence,
     response: reqwest::Response,
     pending: Vec<u8>,
 }
 
 impl RemoteTimeline {
     async fn next_message(&mut self) -> TalosResult<TimelineSubscriptionMessage> {
+        self.fence.guard(std::future::ready(())).await?;
         let pending = &mut self.pending;
         loop {
             let delimiter = pending
@@ -263,9 +278,9 @@ impl RemoteTimeline {
                 });
             let Some((end, delimiter)) = delimiter else {
                 let chunk = self
-                    .response
-                    .chunk()
-                    .await
+                    .fence
+                    .guard(self.response.chunk())
+                    .await?
                     .map_err(super::request::http_error)?
                     .ok_or_else(|| {
                         TalosError::new(

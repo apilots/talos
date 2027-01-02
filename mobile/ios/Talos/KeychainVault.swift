@@ -8,7 +8,10 @@ struct KeychainVault: CredentialVault {
     struct Failure: Error { let status: OSStatus }
     private let query: [String: Any]
 
-    init(origin: URL) {
+    private let onChange: (Credential?) -> Void
+
+    init(origin: URL, onChange: @escaping (Credential?) -> Void = { _ in }) {
+        self.onChange = onChange
         query = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: origin.absoluteString,
@@ -23,9 +26,11 @@ struct KeychainVault: CredentialVault {
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(lookup as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
+        if status == errSecItemNotFound { onChange(nil); return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw Failure(status: status) }
-        return try JSONDecoder().decode(Credential.self, from: data)
+        let credential = try JSONDecoder().decode(Credential.self, from: data)
+        onChange(credential)
+        return credential
     }
 
     func save(_ credential: Credential) throws {
@@ -38,9 +43,11 @@ struct KeychainVault: CredentialVault {
             status = SecItemAdd(query.merging(values) { _, value in value } as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure(status: status) }
+        onChange(credential)
     }
 
     func clear() throws {
+        onChange(nil)
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure(status: status) }
     }

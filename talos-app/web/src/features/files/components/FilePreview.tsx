@@ -1,3 +1,5 @@
+import { PreviewFrame } from "@/shared/ui/PreviewFrame";
+import { PreviewImage } from "@/shared/ui/PreviewImage";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { isLocalFileReference, parseFilePreviewReference, type FilePreviewSource } from "@talos/sdk-core";
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
@@ -20,7 +22,7 @@ function DocumentImage({ fileId, label, scope, instanceKey, sessionId, nodeId }:
   const { t } = useTranslation("files");
   const preview = useFilePreview({ kind: "file", fileId }, scope, `${instanceKey}:image:${fileId}`, { sessionId, nodeId });
   return preview.error ? <span role="alert">{userVisibleErrorMessage(preview.error, t("preview.loadFailed"))}</span>
-    : preview.grant ? <img src={preview.grant.api.resourceUrl(preview.grant.descriptor)} alt={label} /> : <span role="status">{t("preview.loading")}</span>;
+    : preview.grant ? <PreviewImage src={preview.grant.api.resourceUrl(preview.grant.descriptor)} alt={label} /> : <span role="status">{t("preview.loading")}</span>;
 }
 function DocumentScroll({ resourcePath, position, onPositionChange, children }: { resourcePath: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition) => void; children: ReactNode }) {
   const element = useRef<HTMLDivElement>(null);
@@ -102,7 +104,9 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, ch
       : document?.kind === "unavailable" || display?.kind === "unsupported" ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"><FileText aria-hidden="true" size={32} className="text-muted" /><h1 className="max-w-full break-all text-base font-medium">{file?.originalFilename}</h1><p className="text-xs text-muted">{file?.mimeType} · {file ? formatFileSize(file.sizeBytes) : ""}</p><p role="status" className="max-w-xs text-sm text-muted">{t(document?.kind === "unavailable" ? `preview.document.${document.reason}` : "preview.unsupported")}</p><button type="button" disabled={downloading} onClick={() => void download()} className="mt-2 inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-35"><Download aria-hidden="true" size={15} />{t("preview.downloadOriginal")}</button></div>
       : display?.kind === "text" && grant && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} grant={grant} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
       : display?.kind === "browser" && display.mimeType === "application/pdf" && url && resourcePath ? <Suspense fallback={loading}><PdfPreview key={`${descriptor?.previewId}:${resourcePath}`} url={url} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} onOpenLink={openLink} /></Suspense>
-      : display?.kind === "browser" ? url ? <BrowserFrame key={surface.native ? "native" : url} surface={surface} url={url} title={file?.originalFilename ?? t("preview.title")} /> : loading
+      : display?.kind === "browser" ? url ? <PreviewFrame url={url} mimeType={display.mimeType} title={file?.originalFilename ?? t("preview.title")}>
+        <BrowserFrame key={surface.native ? "native" : url} surface={surface} url={url} title={file?.originalFilename ?? t("preview.title")} />
+      </PreviewFrame> : loading
       : text === null && grant && descriptor && resourcePath ? <TextPreview key={`${descriptor.previewId}:${resourcePath}`} grant={grant} resourcePath={resourcePath} position={position} onPositionChange={onPositionChange} />
       : <DocumentScroll key={`${descriptor?.previewId}:${resourcePath}`} resourcePath={resourcePath ?? ""} position={position} onPositionChange={onPositionChange}>{!text?.trim() ? <p className="text-sm text-muted">{t("preview.empty")}</p> : <MarkdownRenderer className="markdown-body prose prose-sm max-w-none break-words" text={text ?? ""} onOpenLink={openLink} resolveImageUrl={resolveImageUrl} renderFileImage={renderFileImage} interactiveCodeReferences={sessionId !== null} />}</DocumentScroll>}
   </section>;

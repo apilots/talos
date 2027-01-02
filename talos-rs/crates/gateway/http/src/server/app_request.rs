@@ -39,6 +39,9 @@ impl super::HttpServer {
 
 pub(super) struct DispatchContext {
     identity: RequestIdentity,
+    access: Option<talos_app_protocol::relay::AccessScope>,
+    viewer_issuer: Option<super::desktop::TicketIssuer>,
+    binding: Option<talos_gateway::McpCallbackBinding>,
     delegated: Option<RelayDelegatedAuth>,
     callback_origin: Option<talos_app_protocol::relay::RelayCallbackOrigin>,
     preview_origin: Option<talos_app_protocol::relay::RelayPreviewOrigin>,
@@ -57,6 +60,9 @@ impl<S: Send + Sync> FromRequestParts<S> for DispatchContext {
             .ok_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
         Ok(Self {
             identity,
+            access: parts.extensions.get().copied(),
+            viewer_issuer: parts.extensions.get().cloned(),
+            binding: parts.extensions.get().cloned(),
             delegated: parts.extensions.get::<RelayDelegatedAuth>().copied(),
             callback_origin: parts
                 .extensions
@@ -81,6 +87,9 @@ pub(super) async fn dispatch(
     Json(mut params): Json<ClientRequestParams>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
+    if ctx.delegated.is_some() && !super::remote_product::allows_rpc(params.method()) {
+        return Err(ApiError::new(talos_error::ErrorCode::PermissionDenied));
+    }
     if let Some(scope) = &ctx.scope {
         params
             .bind_computer_target_from_alias(&scope.computer_id, scope.requested_alias.as_deref())
@@ -93,6 +102,7 @@ pub(super) async fn dispatch(
                 &state,
                 &actor,
                 Some(origin),
+                ctx.binding,
                 request,
             )
             .await;
@@ -102,6 +112,7 @@ pub(super) async fn dispatch(
                 &state,
                 &actor,
                 ctx.delegated.is_some(),
+                ctx.viewer_issuer,
                 request,
             )
             .await;
@@ -113,7 +124,26 @@ pub(super) async fn dispatch(
                 ctx.delegated.is_some(),
                 ctx.preview_origin.as_ref(),
                 ctx.scope.as_ref(),
+                ctx.access,
                 request,
+            )
+            .await;
+        }
+        (_, ClientRequestParams::FilePreviewRead(request)) => {
+            return super::file_preview::read(
+                State(state),
+                super::access::SelectedActor(actor),
+                ctx.access.map(axum::Extension),
+                Json(request),
+            )
+            .await;
+        }
+        (_, ClientRequestParams::FilePreviewClose(request)) => {
+            return super::file_preview::close(
+                State(state),
+                super::access::SelectedActor(actor),
+                ctx.access.map(axum::Extension),
+                Json(request),
             )
             .await;
         }

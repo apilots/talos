@@ -13,8 +13,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::sync::Arc;
+use talos_app_protocol::relay::AccessScope;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::*;
+
+const THUMBNAIL_QUERY: &str = "talos-thumbnail=1";
 
 pub(super) async fn prepare_file_preview_response(
     state: &HttpApiState,
@@ -22,14 +25,15 @@ pub(super) async fn prepare_file_preview_response(
     delegated: bool,
     preview_origin: Option<&talos_app_protocol::relay::RelayPreviewOrigin>,
     scope: Option<&super::computer_routing::SelectedComputer>,
+    access: Option<AccessScope>,
     request: FilePreviewPrepareRequest,
 ) -> Result<Response, ApiError> {
     let mut descriptor = state
         .gateway
-        .prepare_file_preview(actor, request)
+        .prepare_file_preview_scoped(actor, request, access.map(|scope| scope.0))
         .await
         .map_err(ApiError::from_talos_error)?;
-    if delegated {
+    if delegated && access.is_none() {
         descriptor.resource_base_url = match (
             preview_origin,
             scope.and_then(|s| s.requested_alias.as_deref()),
@@ -54,6 +58,7 @@ pub(super) async fn prepare(
     delegated: Option<axum::extract::Extension<super::auth::RelayDelegatedAuth>>,
     preview_origin: Option<axum::extract::Extension<talos_app_protocol::relay::RelayPreviewOrigin>>,
     scope: Option<axum::extract::Extension<super::computer_routing::SelectedComputer>>,
+    access: Option<axum::Extension<AccessScope>>,
     ProductJson(request): ProductJson<FilePreviewPrepareRequest>,
 ) -> Result<Response, ApiError> {
     prepare_file_preview_response(
@@ -62,14 +67,46 @@ pub(super) async fn prepare(
         delegated.is_some(),
         preview_origin.as_deref(),
         scope.as_deref(),
+        access.map(|axum::Extension(scope)| scope),
         request,
     )
     .await
 }
 
-gateway_http_handlers! {
-    json pub(super) read => read_file_preview;
-    json pub(super) close => close_file_preview;
+pub(super) async fn read(
+    State(state): State<Arc<HttpApiState>>,
+    SelectedActor(actor): SelectedActor,
+    access: Option<axum::Extension<AccessScope>>,
+    axum::Json(request): axum::Json<FilePreviewReadRequest>,
+) -> Result<Response, ApiError> {
+    let response = state
+        .gateway
+        .read_file_preview_scoped(
+            &actor,
+            request,
+            access.map(|axum::Extension(scope)| scope.0),
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(response).into_response())
+}
+
+pub(super) async fn close(
+    State(state): State<Arc<HttpApiState>>,
+    SelectedActor(actor): SelectedActor,
+    access: Option<axum::Extension<AccessScope>>,
+    axum::Json(request): axum::Json<FilePreviewCloseRequest>,
+) -> Result<Response, ApiError> {
+    let response = state
+        .gateway
+        .close_file_preview_scoped(
+            &actor,
+            request,
+            access.map(|axum::Extension(scope)| scope.0),
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(response).into_response())
 }
 
 pub(super) async fn resource_delivery(
@@ -93,7 +130,12 @@ pub(super) async fn resource_delivery(
                     return ApiError::new(ErrorCode::ServiceUnavailable).into_response();
                 };
                 let mut request = request;
-                let target = format!("/v1/file-previews/resources/{}/{path}", route.preview_id());
+                let mut target =
+                    format!("/v1/file-previews/resources/{}/{path}", route.preview_id());
+                if request.uri().query() == Some(THUMBNAIL_QUERY) {
+                    target.push('?');
+                    target.push_str(THUMBNAIL_QUERY);
+                }
                 let target = match target.parse() {
                     Ok(value) => value,
                     Err(_) => return ApiError::new(ErrorCode::InvalidRequest).into_response(),
@@ -149,6 +191,22 @@ fn resource_identity(state: &HttpApiState, request: &Request) -> Option<(String,
     Some((id.to_owned(), resource.to_owned()))
 }
 
+pub(super) async fn remote_resource(
+    State(state): State<Arc<HttpApiState>>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let (preview_id, path) = request
+        .uri()
+        .path()
+        .strip_prefix(super::remote_product::PREVIEW)
+        .and_then(|p| p.split_once('/'))
+        .map(|(id, path)| (id.to_owned(), path.to_owned()))
+        .ok_or_else(|| ApiError::new(ErrorCode::InvalidRequest))?;
+    deliver(state, request, preview_id, path)
+        .await
+        .map_err(ApiError::from_talos_error)
+}
+
 async fn deliver(
     state: Arc<HttpApiState>,
     request: Request,
@@ -186,12 +244,59 @@ async fn deliver(
         offset: 0,
         limit: 0,
     };
-    let metadata = state
+    let access = request
+        .extensions()
+        .get::<AccessScope>()
+        .map(|scope| scope.0);
+    let (metadata, owner) = state
         .gateway
-        .read_file_preview_capability(read.clone())
-        .await?
-        .metadata;
+        .file_preview_metadata_with_owner(read.clone(), access)
+        .await?;
+    if request
+        .extensions()
+        .get::<talos_auth::RequestIdentity>()
+        .is_some_and(|identity| identity.user_id != owner)
+    {
+        return Err(TalosError::new(
+            ErrorCode::PermissionDenied,
+            "Preview belongs to a different account.",
+        ));
+    }
     let size = metadata.size_bytes;
+    let thumbnail = if request.method() == Method::GET
+        && request.uri().query() == Some(THUMBNAIL_QUERY)
+        && !request.headers().contains_key(header::RANGE)
+        && (32 * 1024..=crate::thumbnail::MAX_INPUT).contains(&size)
+    {
+        crate::render_thumbnail(&owner, &metadata.mime_type, async {
+            let mut source = Vec::with_capacity(size as usize);
+            let mut part = read.clone();
+            while part.offset < size {
+                part.limit =
+                    (size - part.offset).min(u64::from(FILE_PREVIEW_MAX_READ_BYTES)) as u32;
+                let chunk = state
+                    .gateway
+                    .read_file_preview_capability(part.clone(), access)
+                    .await?;
+                if chunk.offset != part.offset
+                    || chunk.metadata != metadata
+                    || chunk.data.is_empty()
+                    || chunk.data.len() > part.limit as usize
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::Conflict,
+                        "Preview image changed during the read.",
+                    ));
+                }
+                part.offset += chunk.data.len() as u64;
+                source.extend_from_slice(&chunk.data);
+            }
+            Ok(source)
+        })
+        .await?
+    } else {
+        None
+    };
     let range = request
         .headers()
         .get(header::RANGE)
@@ -207,8 +312,16 @@ async fn deliver(
     let mut response = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, &metadata.mime_type)
-        .header(header::CONTENT_LENGTH, end - start)
-        .header(header::ACCEPT_RANGES, "bytes")
+        .header(
+            header::CONTENT_LENGTH,
+            thumbnail
+                .as_ref()
+                .map_or(end - start, |bytes| bytes.len() as u64),
+        )
+        .header(
+            header::ACCEPT_RANGES,
+            if thumbnail.is_some() { "none" } else { "bytes" },
+        )
         .header(header::CACHE_CONTROL, "private, no-store")
         .header(header::REFERRER_POLICY, "no-referrer")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
@@ -227,20 +340,22 @@ async fn deliver(
             format!("bytes {start}-{}/{size}", end - 1),
         );
     }
-    let body = if request.method() == Method::HEAD {
+    let body = if let Some(bytes) = thumbnail {
+        Body::from(bytes)
+    } else if request.method() == Method::HEAD {
         Body::empty()
     } else {
         read.offset = start;
         let stream = futures_util::stream::try_unfold(
             (state, read, end - start, size),
-            |(state, mut read, remaining, size)| async move {
+            move |(state, mut read, remaining, size)| async move {
                 if remaining == 0 {
                     return Ok(None);
                 }
                 read.limit = remaining.min(u64::from(FILE_PREVIEW_MAX_READ_BYTES)) as u32;
                 let result = state
                     .gateway
-                    .read_file_preview_capability(read.clone())
+                    .read_file_preview_capability(read.clone(), access)
                     .await
                     .map_err(std::io::Error::other)?;
                 let bytes = result.data;

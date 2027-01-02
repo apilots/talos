@@ -327,10 +327,11 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
         ..Default::default()
     };
     let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
+    let cloud = TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud.service(),
         config.clone(),
     );
     let shutdown = CancellationToken::new();
@@ -345,13 +346,13 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
             .unwrap();
     });
 
-    let h = TestHarness {
+    let h = TestHarness::attach_server(
         addr,
-        base_url: format!("http://{addr}"),
-        client: reqwest::Client::new(),
-        shutdown: shutdown.clone(),
-        store: server.directory().store().clone(),
-    };
+        reqwest::Client::new(),
+        shutdown.clone(),
+        server.directory().store().clone(),
+        Some(cloud),
+    );
     let comp = h.create_computer("alice-token", "QuotaBox").await;
     let node_id = comp.node.node_id.clone();
     let lease = h
@@ -453,20 +454,18 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
     });
 
     // 1st desktop open succeeds and emits zero internal headers.
+    let desktop_req = DesktopOpenRequest {
+        node_id: node_id.clone(),
+        target_id: "managed".into(),
+        viewer_id: "viewer-1".into(),
+        generation: "gen-1".into(),
+        input_mode: BrowserInputMode::Control,
+        controller_id: None,
+        input_epoch: None,
+    };
     let resp1 = h
-        .client
-        .post(format!("{}/v1/desktop/open", h.base_url))
-        .bearer_auth("alice-token")
-        .header("x-talos-computer", &node_id)
-        .json(&DesktopOpenRequest {
-            node_id: node_id.clone(),
-            target_id: "managed".into(),
-            viewer_id: "viewer-1".into(),
-            generation: "gen-1".into(),
-            input_mode: BrowserInputMode::Control,
-            controller_id: None,
-            input_epoch: None,
-        })
+        .native_post("/v1/desktop/open", &node_id, &desktop_req)
+        .await
         .send()
         .await
         .unwrap();
@@ -478,19 +477,8 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
 
     // 2nd desktop open fails with 409 Conflict BEFORE any 2xx response is visible!
     let resp2 = h
-        .client
-        .post(format!("{}/v1/desktop/open", h.base_url))
-        .bearer_auth("alice-token")
-        .header("x-talos-computer", &node_id)
-        .json(&DesktopOpenRequest {
-            node_id: node_id.clone(),
-            target_id: "managed".into(),
-            viewer_id: "viewer-1".into(),
-            generation: "gen-1".into(),
-            input_mode: BrowserInputMode::Control,
-            controller_id: None,
-            input_epoch: None,
-        })
+        .native_post("/v1/desktop/open", &node_id, &desktop_req)
+        .await
         .send()
         .await
         .unwrap();
@@ -544,10 +532,18 @@ async fn route_registration_failure_returns_error_before_2xx_and_restart_invalid
     .fetch_all(reopened.pool())
     .await
     .unwrap();
-    assert_eq!(tables, vec!["agent_nodes"]);
+    assert_eq!(
+        tables,
+        vec![
+            "agent_nodes",
+            "connection_device_sessions",
+            "connection_devices"
+        ]
+    );
+    let restarted_cloud = TestCloudAuth::start().await;
     let restarted = ConnectionsServer::new(
         ConnectionsStore::new(reopened.pool().clone()),
-        Arc::new(TestAuthService),
+        restarted_cloud.service(),
         config,
     );
     assert!(restarted
@@ -589,20 +585,8 @@ async fn relay_streams_product_body_untouched_before_completion_with_backpressur
     ));
 
     // 1. Streaming before completion + byte-for-byte delivery > 64KB + bounded backpressure.
-    let client_task = tokio::spawn({
-        let client = h.client.clone();
-        let url = format!("{}/v1/files/big-stream/content", h.base_url);
-        let node_id = node_id.clone();
-        async move {
-            client
-                .get(url)
-                .bearer_auth("alice-token")
-                .header("x-talos-computer", &node_id)
-                .send()
-                .await
-                .unwrap()
-        }
-    });
+    let stream_req = h.native_get("/v1/files/big-stream/content", &node_id).await;
+    let client_task = tokio::spawn(async move { stream_req.send().await.unwrap() });
 
     let stream_id = loop {
         if let Some(RelayToHost::RequestHead { head }) = next_relay_frame(&mut socket).await {
@@ -679,20 +663,10 @@ async fn relay_streams_product_body_untouched_before_completion_with_backpressur
     assert_eq!(received, expected);
 
     // 2. Cancellation: dropping client mid-stream triggers RelayToHost::Cancel on Host.
-    let cancel_client = tokio::spawn({
-        let client = h.client.clone();
-        let url = format!("{}/v1/files/cancel-stream/content", h.base_url);
-        let node_id = node_id.clone();
-        async move {
-            client
-                .get(url)
-                .bearer_auth("alice-token")
-                .header("x-talos-computer", &node_id)
-                .send()
-                .await
-                .unwrap()
-        }
-    });
+    let cancel_req = h
+        .native_get("/v1/files/cancel-stream/content", &node_id)
+        .await;
+    let cancel_client = tokio::spawn(async move { cancel_req.send().await.unwrap() });
     let cancel_id = loop {
         if let Some(RelayToHost::RequestHead { head }) = next_relay_frame(&mut socket).await {
             break head.stream_id;
@@ -812,10 +786,11 @@ async fn start_race_server() -> (
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
+    let cloud = TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud.service(),
         ConnectionsConfig {
             callback_origin: Some("https://cloud.example.test".into()),
             ..Default::default()
@@ -832,58 +807,61 @@ async fn start_race_server() -> (
             .await
             .unwrap();
     });
-    let h = TestHarness {
+    let h = TestHarness::attach_server(
         addr,
-        base_url: format!("http://{addr}"),
-        client: reqwest::Client::new(),
-        shutdown: shutdown.clone(),
-        store: server.directory().store().clone(),
-    };
+        reqwest::Client::new(),
+        shutdown.clone(),
+        server.directory().store().clone(),
+        Some(cloud),
+    );
     (server, Arc::new(h), shutdown, server_task)
 }
 
 fn spawn_route_caller(
-    h: &TestHarness,
+    h: &Arc<TestHarness>,
     node_id: &str,
     kind: RouteKind,
 ) -> tokio::task::JoinHandle<StatusCode> {
-    let client = h.client.clone();
-    let base = h.base_url.clone();
+    let h = Arc::clone(h);
     let node_id = node_id.to_owned();
     tokio::spawn(async move {
         match kind {
-            RouteKind::Desktop => client
-                .post(format!("{base}/v1/desktop/open"))
-                .bearer_auth("alice-token")
-                .header("x-talos-computer", &node_id)
-                .json(&DesktopOpenRequest {
-                    node_id: node_id.clone(),
-                    target_id: "managed".into(),
-                    viewer_id: "viewer-1".into(),
-                    generation: "gen-1".into(),
-                    input_mode: BrowserInputMode::Control,
-                    controller_id: None,
-                    input_epoch: None,
-                })
+            RouteKind::Desktop => h
+                .native_post(
+                    "/v1/desktop/open",
+                    &node_id,
+                    &DesktopOpenRequest {
+                        node_id: node_id.clone(),
+                        target_id: "managed".into(),
+                        viewer_id: "viewer-1".into(),
+                        generation: "gen-1".into(),
+                        input_mode: BrowserInputMode::Control,
+                        controller_id: None,
+                        input_epoch: None,
+                    },
+                )
+                .await
                 .send()
                 .await
                 .unwrap()
                 .status(),
-            RouteKind::OAuth => client
-                .post(format!("{base}/v1/mcp/servers/auth/start"))
-                .bearer_auth("alice-token")
-                .header("x-talos-computer", &node_id)
-                .json(&McpAuthenticationStartRequest {
-                    node_id: None,
-                    server: McpDefinitionRef::Plugin {
-                        install_id: PluginInstallId("test-plugin".into()),
+            RouteKind::OAuth => h
+                .native_post(
+                    "/v1/mcp/servers/auth/start",
+                    &node_id,
+                    &McpAuthenticationStartRequest {
+                        node_id: None,
+                        server: McpDefinitionRef::Plugin {
+                            install_id: PluginInstallId("test-plugin".into()),
+                        },
+                        config: McpOAuthConfig {
+                            scopes: vec!["read".into()],
+                            ..Default::default()
+                        },
+                        client_secret: None,
                     },
-                    config: McpOAuthConfig {
-                        scopes: vec!["read".into()],
-                        ..Default::default()
-                    },
-                    client_secret: None,
-                })
+                )
+                .await
                 .send()
                 .await
                 .unwrap()

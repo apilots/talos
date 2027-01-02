@@ -23,6 +23,7 @@ async fn host_rejects_delegated_identity_outside_its_current_lease_owner() {
                 lane: RelayLane::Interactive,
                 callback_origin: None,
                 preview_origin: None,
+                access_scope: None,
             },
         })
         .await;
@@ -167,6 +168,7 @@ async fn unread_request_body_preserves_response_and_sibling_stream() {
                 lane: RelayLane::Interactive,
                 callback_origin: None,
                 preview_origin: None,
+                access_scope: None,
             },
         })
         .await

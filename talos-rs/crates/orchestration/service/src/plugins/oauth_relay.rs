@@ -35,7 +35,19 @@ impl McpRelayTarget {
         }
     }
 }
+/// A private callback endpoint is an in-process capability, never a request header.
+/// A replacement listener cannot redeem a retired listener's pending states.
+#[derive(Clone, Default)]
+pub struct McpCallbackListener(Arc<()>);
+
+#[derive(Clone)]
+pub struct McpCallbackBinding {
+    pub listener: McpCallbackListener,
+    pub cancellation: tokio_util::sync::CancellationToken,
+}
+
 pub(crate) struct McpRelayRoute {
+    binding: Option<McpCallbackBinding>,
     actor: Actor,
     node_id: String,
     server: McpDefinitionRef,
@@ -52,7 +64,7 @@ impl TalosService {
         actor: &Actor,
         request: McpAuthenticationStartRequest,
     ) -> TalosResult<McpAuthenticationStartResponse> {
-        self.start_mcp_authentication_with_origin(actor, request, None)
+        self.start_mcp_authentication_with_origin(actor, request, None, None)
             .await
     }
 
@@ -62,7 +74,11 @@ impl TalosService {
         actor: &Actor,
         mut request: McpAuthenticationStartRequest,
         callback_origin: Option<&str>,
+        binding: Option<McpCallbackBinding>,
     ) -> TalosResult<McpAuthenticationStartResponse> {
+        if binding.is_some() && callback_origin.is_none() {
+            return Err(invalid());
+        }
         let requested_node_id = request
             .node_id
             .take()
@@ -138,6 +154,7 @@ impl TalosService {
             server,
             attempt_id: response.attempt_id.clone(),
             expires_at: response.expires_at,
+            binding,
             target: McpRelayTarget::Environment(Arc::downgrade(&environment)),
             callback_gate: Arc::default(),
             _capacity: capacity,
@@ -165,6 +182,17 @@ impl TalosService {
         issuer: Option<String>,
         outcome: McpOAuthCallbackOutcome,
     ) -> TalosResult<()> {
+        self.complete_mcp_oauth_callback_on(None, state, issuer, outcome)
+            .await
+    }
+
+    pub async fn complete_mcp_oauth_callback_on(
+        &self,
+        listener: Option<&McpCallbackListener>,
+        state: String,
+        issuer: Option<String>,
+        outcome: McpOAuthCallbackOutcome,
+    ) -> TalosResult<()> {
         self.prune_mcp_callbacks();
         let key = state_hash(&state);
         let route = self
@@ -172,6 +200,11 @@ impl TalosService {
             .lock()
             .expect("MCP callback routes lock poisoned")
             .get(&key)
+            .filter(|route| match (&route.binding, listener) {
+                (None, None) => true,
+                (Some(binding), Some(listener)) => Arc::ptr_eq(&binding.listener.0, &listener.0),
+                _ => false,
+            })
             .cloned()
             .ok_or_else(|| {
                 TalosError::new(
@@ -185,7 +218,7 @@ impl TalosService {
                 "An MCP callback is already being processed.",
             )
         })?;
-        let result = async {
+        let callback = async {
             let McpRelayTarget::Environment(original) = &route.target else {
                 let McpRelayTarget::Personal(callback) = &route.target else {
                     unreachable!()
@@ -219,8 +252,16 @@ impl TalosService {
                 )
                 .await
                 .map(|_| ())
-        }
-        .await;
+        };
+        let result = if let Some(binding) = &route.binding {
+            tokio::select! {
+                biased;
+                () = binding.cancellation.cancelled() => Err(unavailable()),
+                result = callback => result,
+            }
+        } else {
+            callback.await
+        };
         if !result.as_ref().is_err_and(|error| {
             matches!(
                 error.error_code(),
@@ -284,6 +325,7 @@ impl TalosService {
             server: response.server.clone(),
             attempt_id: response.attempt_id.clone(),
             expires_at: response.expires_at,
+            binding: None,
             target: McpRelayTarget::Personal(Arc::downgrade(callback)),
             callback_gate: Arc::default(),
             _capacity: capacity,
@@ -318,7 +360,14 @@ impl TalosService {
         self.oauth_routes
             .lock()
             .expect("MCP callback routes lock poisoned")
-            .retain(|_, route| route.expires_at > now() && route.target.available());
+            .retain(|_, route| {
+                route.expires_at > now()
+                    && route.target.available()
+                    && route
+                        .binding
+                        .as_ref()
+                        .is_none_or(|b| !b.cancellation.is_cancelled())
+            });
     }
 }
 fn state_hash(state: &str) -> [u8; 32] {

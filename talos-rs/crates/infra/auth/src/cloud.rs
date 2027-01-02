@@ -39,6 +39,12 @@ impl CloudAuthService {
         self
     }
 
+    /// Partition credentials and retire idle proofs on multi-tenant relays.
+    pub fn with_sharded_introspection_cache(mut self, seconds: u64) -> Self {
+        self.contexts = Arc::new(crate::context::AuthContexts::sharded(seconds));
+        self
+    }
+
     fn with_token(&self, token: &str) -> TalosCloudClient {
         self.client.clone().with_access_token(token.to_owned())
     }

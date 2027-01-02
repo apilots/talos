@@ -20,11 +20,21 @@ public struct GatewayClient: SessionServing {
 
     let nodeID: String
     let userID: String
+    public let routeManager: ComputerConnectionManager?
 
     public init(http: HTTPClient, token: String, userID: String, nodeID: String) {
-        self.http = http.scoped(token: token, userID: userID, nodeID: nodeID)
+        self.init(http: http, token: token, userID: userID, nodeID: nodeID, routeManager: nil)
+    }
+
+    // A manager may only be attached after ConnectionClient validates and registers its scope.
+    init(
+        http: HTTPClient, token: String, userID: String, nodeID: String,
+        routeManager: ComputerConnectionManager?
+    ) {
+        self.http = http.scoped(token: token, userID: userID, nodeID: nodeID, routeGuard: routeManager)
         self.nodeID = nodeID
         self.userID = userID
+        self.routeManager = routeManager
     }
 
     private static let providerNames = [

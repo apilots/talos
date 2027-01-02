@@ -93,12 +93,13 @@ async fn exercise_preview_and_oauth_for_product(
     let conn_storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    talos_connections::run_migrations(conn_storage.pool())
+    talos_connections::run_device_migrations(conn_storage.pool())
         .await
         .unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let connections = talos_connections::ConnectionsServer::new(
         talos_connections::ConnectionsStore::new(conn_storage.pool().clone()),
-        Arc::new(Phase2Auth),
+        cloud.service(),
         talos_connections::ConnectionsConfig {
             preview_base_url: preview_base_url.map(str::to_owned),
             callback_origin: Some(host_runtime.config.connections.base_url.clone()),
@@ -128,7 +129,7 @@ async fn exercise_preview_and_oauth_for_product(
         .unwrap();
 
     let shutdown = CancellationToken::new();
-    let server_router = connections.router(shutdown.clone());
+    let server_router = crate::tests::signed_client(connections.router(shutdown.clone()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let endpoint = format!("http://{addr}");
@@ -261,38 +262,24 @@ async fn exercise_preview_and_oauth_for_product(
             );
         }
         let desc: FilePreviewDescriptor = decode_api(&resp.bytes().await.unwrap());
-        if let Some(base) = preview_base_url {
-            let expected_route =
-                talos_gateway_http::PersonalPreviewRoute::new(&cred.node_id, &desc.preview_id)
-                    .unwrap();
-            let parsed_base = reqwest::Url::parse(base).unwrap();
-            let expected_host = format!(
-                "{}.{}",
-                expected_route.host_label(),
-                parsed_base.host_str().unwrap()
-            );
-            let actual_url = reqwest::Url::parse(desc.resource_base_url.as_ref().unwrap()).unwrap();
-            assert_eq!(actual_url.host_str().unwrap(), expected_host);
-        } else {
-            assert!(
-                desc.resource_base_url.is_none(),
-                "{label}/{mode}: without preview_base_url, resource_base_url must be None"
-            );
-            let read_resp = http_client
-                .post(format!("{endpoint}/v1/file-previews/read"))
-                .bearer_auth("alice-token")
-                .header("x-talos-computer", &cred.node_id)
-                .json(&FilePreviewReadRequest {
-                    preview_id: desc.preview_id.clone(),
-                    resource_path: desc.entry_path.clone(),
-                    offset: 0,
-                    limit: 1024,
-                })
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(read_resp.status(), reqwest::StatusCode::OK);
-        }
+        assert!(
+            desc.resource_base_url.is_none(),
+            "{label}/{mode}: signed previews must stay on the selected route"
+        );
+        let read_resp = http_client
+            .post(format!("{endpoint}/v1/file-previews/read"))
+            .bearer_auth("alice-token")
+            .header("x-talos-computer", &cred.node_id)
+            .json(&FilePreviewReadRequest {
+                preview_id: desc.preview_id.clone(),
+                resource_path: desc.entry_path.clone(),
+                offset: 0,
+                limit: 1024,
+            })
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(read_resp.status(), reqwest::StatusCode::OK);
     }
 
     // 2. MCP OAuth Start via BOTH direct HTTP and typed dispatch (/v1/app/request).
@@ -438,12 +425,13 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     let conn_storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    talos_connections::run_migrations(conn_storage.pool())
+    talos_connections::run_device_migrations(conn_storage.pool())
         .await
         .unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let connections = talos_connections::ConnectionsServer::new(
         talos_connections::ConnectionsStore::new(conn_storage.pool().clone()),
-        Arc::new(Phase2Auth),
+        cloud.service(),
         talos_connections::ConnectionsConfig::default(),
     );
     let actor = talos_auth::Actor::regular("alice");
@@ -523,7 +511,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
     let addr = listener.local_addr().unwrap();
     let endpoint = format!("http://{addr}");
     let srv_stop = shutdown.clone();
-    let router = connections.router(shutdown.clone());
+    let router = crate::tests::signed_client(connections.router(shutdown.clone()));
     let srv_task = tokio::spawn(async move {
         axum::serve(listener, router)
             .with_graceful_shutdown(srv_stop.cancelled_owned())
@@ -655,7 +643,7 @@ async fn exercise_desktop_open_for_policy(label: &str, policy: RuntimePolicy) {
             .await
             .unwrap();
         ws.send(WsMessage::Text(
-            json!({ "ticket": grant.ticket, "accessToken": "alice-token" }).to_string(),
+            json!({ "ticket": grant.ticket, "accessToken": "alice-token", "deviceProof":crate::tests::desktop_proof("alice-token",&cred.node_id,&grant.stream_id,&grant.ticket).await }).to_string(),
         ))
         .await
         .unwrap();

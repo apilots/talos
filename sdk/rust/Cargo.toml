@@ -12,6 +12,8 @@ reqwest = { workspace = true, features = ["stream", "rustls-tls"] }
 futures-util.workspace = true
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 uuid.workspace = true
+ring = "0.17"
+sha2.workspace = true
 talos-logging.workspace = true
 talos-config.workspace = true
 talos-fs.workspace = true
@@ -26,6 +28,9 @@ talos-app-protocol = { workspace = true }
 talos-types = { workspace = true }
 talos-auth = { workspace = true }
 talos-error = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

@@ -90,8 +90,17 @@ def run(transport):
             cluster = Cluster(node_names=("execution",), contract_auth=True)
             stack.callback(cluster.close)
             cluster.start()
-            os.environ.update(GATEWAY_ENDPOINT=cluster.url, GATEWAY_NODE=cluster.resolve_node_id("execution"),
-                              GATEWAY_TOKEN=cluster.users["alice"]["access_token"])
+            # The SDK owns a separate login and signing key from the Python fixture.
+            # Both phases use this same identity and private key.
+            token = cluster.web_session("alice")
+            key_path = directory / "gateway-device.pkcs8"
+            with os.fdopen(os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as key:
+                subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-outform", "DER"],
+                               stdout=key, stderr=subprocess.PIPE, check=True)
+            os.environ.update(GATEWAY_ENDPOINT=cluster.connections_url,
+                              GATEWAY_NODE=cluster.resolve_node_id("execution"),
+                              GATEWAY_TOKEN=token, GATEWAY_ACCOUNT_ID=cluster.users["alice"]["user"]["user_id"],
+                              GATEWAY_CA_FILE=str(cluster.cert), GATEWAY_DEVICE_KEY_FILE=str(key_path))
         else:
             home = directory / "home"
             config = home / "conf/talos.yaml"

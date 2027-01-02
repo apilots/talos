@@ -65,7 +65,34 @@ export class DesktopAppServerController {
   private closed = false;
   private versionBlock?: Error;
   private subscriptionEpoch = 0;
-  private subscriptionAccount?: { token: string; userId: string };
+  private accountLifetime = new AbortController();
+  private verifiedAccount?: { token: string; userId: string; signal: AbortSignal };
+  private readonly tokenRefreshListeners = new Set<(account: { token: string; userId: string; signal: AbortSignal }) => void>();
+
+  /** Only a verified user/current response can grant access to the main-process signer. */
+  get routeAccount() { return this.verifiedAccount; }
+  invalidateRouteAccount() { this.clearSubscriptions(); }
+  onRouteTokenRefreshed(listener: (account: { token: string; userId: string; signal: AbortSignal }) => void): () => void {
+    this.tokenRefreshListeners.add(listener);
+    return () => { this.tokenRefreshListeners.delete(listener); };
+  }
+  private get subscriptionAccount() { return this.verifiedAccount; }
+  private set subscriptionAccount(next: { token: string; userId: string } | undefined) {
+    if (!next && !this.verifiedAccount) return;
+    if (next && this.verifiedAccount?.userId === next.userId) {
+      const rotated = this.verifiedAccount.token !== next.token;
+      this.verifiedAccount.token = next.token;
+      if (rotated) {
+        const account = this.verifiedAccount;
+        for (const listener of [...this.tokenRefreshListeners]) listener(account);
+      }
+      return;
+    }
+    const previous = this.accountLifetime;
+    this.accountLifetime = new AbortController();
+    this.verifiedAccount = next && { ...next, signal: this.accountLifetime.signal };
+    previous.abort();
+  }
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
   private readonly subscriptions = new Set<SubscriptionReplayState>();
 
@@ -133,8 +160,10 @@ export class DesktopAppServerController {
     }
     const current = !this.closed && this.bridge === bridge && epoch === this.subscriptionEpoch;
     if (method === "user/current" && current) {
+      const userId = (result as AppProtocol.UserCurrentResponse).user.user_id;
+      this.retainAccountSubscriptions(userId);
       const token = options?.actorCredentials?.credential.token;
-      if (token) this.subscriptionAccount = { token, userId: (result as AppProtocol.UserCurrentResponse).user.user_id };
+      if (token) this.subscriptionAccount = { token, userId };
     }
     if (clearingAuth && current) this.clearSubscriptions();
     if (method === "auth/login/status" && current) {
@@ -380,6 +409,7 @@ export class DesktopAppServerController {
     const response = (async () => {
       const result = await bridge.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, options);
       if (token && !this.closed && this.bridge === bridge && this.subscriptionEpoch === epoch) {
+        this.retainAccountSubscriptions(result.user.user_id);
         this.subscriptionAccount = { token, userId: result.user.user_id };
       }
       return result.user.user_id;
@@ -424,7 +454,10 @@ export class DesktopAppServerController {
   }
 
   private retainAccountSubscriptions(userId: string | null): void {
-    if ([...this.subscriptions.values()].some((subscription) => subscription.userId !== userId)) this.clearSubscriptions();
+    if ((this.verifiedAccount && this.verifiedAccount.userId !== userId) ||
+        [...this.subscriptions.values()].some((subscription) => subscription.userId !== userId)) {
+      this.clearSubscriptions();
+    }
   }
 
   private emitRuntimeState(kind: TalosRuntimeState["kind"], message: string | null): void {

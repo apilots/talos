@@ -10,6 +10,7 @@ import zipfile
 from preview_fixture import PreviewCluster
 from fixture import ROOT, REPORT, data, free_port, require, wait_for, http
 from urllib.parse import urlencode
+from e2e_net import multipart_body, signed_raw_response
 from document_fixture import workspace_files
 from format_matrix import CASES, FIXTURES, exercise_formats, verify_default_admission, verify_session_sources, assert_pdf
 from resources import seed, settle_workspace
@@ -33,19 +34,20 @@ def verify_publication(page, cluster, session_id, attachments):
     filename = 'session-summary.md'
     metadata = {'target': {'kind': 'talos', 'sessionId': session_id},
                 'clientRequestId': 'preview-' + session_id, 'filename': filename}
-    headers = {
-        'Authorization': 'Bearer ' + cluster.users['alice']['access_token'],
-        'x-talos-computer': cluster.nodes['preview']['node_id'],
-    }
-    response = page.request.post(cluster.url + '/v1/artifacts', headers=headers, multipart={
-        'metadata': {'name': 'metadata.json', 'mimeType': 'application/json', 'buffer': json.dumps(metadata).encode()},
-        'file': {'name': filename, 'mimeType': 'text/markdown', 'buffer': b'# Published session summary'},
-    })
-    require(response.ok and data(response.json())['sessionId'] == session_id, 'Session publication failed')
+    token = cluster.users['alice']['access_token']
+    node = cluster.nodes['preview']['node_id']
+    body, content_type = multipart_body([
+        ('metadata', None, 'application/json', json.dumps(metadata).encode()),
+        ('file', filename, 'text/markdown', b'# Published session summary'),
+    ])
+    status, response = signed_raw_response(cluster.url + '/v1/artifacts', token, node,
+                                            method='POST', body=body, content_type=content_type)
+    require(status == 200 and data(response)['sessionId'] == session_id, 'Session publication failed')
     params = {'attachmentsOnly': 'true', 'limit': 1}
     seen = []
     for _ in attachments:
-        listing = data(page.request.get(cluster.url + '/v1/files', headers=headers, params=params).json())
+        _, result = signed_raw_response(cluster.url + '/v1/files?' + urlencode(params), token, node)
+        listing = data(result)
         seen.extend(item['fileId'] for item in listing['data'])
         if not listing.get('nextCursor'):
             break
@@ -78,21 +80,21 @@ def start_web_ui(cluster, port):
     with (REPORT / 'web-preview-build.log').open('wb') as output:
         subprocess.run(['pnpm', '--dir', str(ROOT / 'talos-app/web'), 'exec', 'vite', 'build', '--outDir', str(renderer)], env=env, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=180)
     cluster.start_process('preview-web', ['pnpm', '--dir', str(ROOT / 'talos-app/web'), 'exec', 'vite', 'preview', '--outDir', str(renderer), '--host', '127.0.0.1', '--port', str(port), '--strictPort'], env)
-    url = f'http://127.0.0.1:{port}'
-    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=2).status == 200, 'Product Web UI')
-    return url
+    upstream = f'http://127.0.0.1:{port}'
+    wait_for(lambda: urllib.request.build_opener(urllib.request.ProxyHandler({})).open(upstream, timeout=2).status == 200, 'Product Web UI')
 
 
 def run(cluster):
     web_port = free_port()
-    cluster.connections_allowed_origins = [f'http://127.0.0.1:{web_port}']
+    url = cluster.web_origin(web_port)
     cluster.start_connections()
     cluster.start_preview_node()
-    url = start_web_ui(cluster, web_port)
+    start_web_ui(cluster, web_port)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
+        browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True,
+                args=['--ignore-certificate-errors-spki-list=' + cluster.web_spki()])
         context = browser.new_context(viewport={'width': 1560, 'height': 1000}, locale='en-US', accept_downloads=True)
-        seed(context, cluster.users['alice']['access_token'])
+        seed(context, cluster.web_session('alice'))
         page = context.new_page()
         errors, console_errors, requests, lifecycle = [], [], [], []
         page.on("framedetached", lambda frame: lifecycle.append({"event": "detached", "url": frame.url}))
@@ -138,7 +140,9 @@ def run(cluster):
             # Every Files item is a right-side entry, including images and unknown formats.
             page.get_by_role('button', name=re.compile('^pixel.png')).click()
             expect(workspace.get_by_role('tab', name='pixel.png', exact=True)).to_be_visible()
-            expect(workspace.locator('iframe[title="pixel.png"]')).to_be_visible()
+            pixel = workspace.get_by_role('img', name='pixel.png', exact=True)
+            expect(pixel).to_be_visible()
+            wait_for(lambda: pixel.evaluate('img => img.complete && img.naturalWidth === 1'), 'Decoded Files image')
             expect(page.get_by_role('dialog', name='Preview pixel.png', exact=True)).to_have_count(0)
             page.get_by_role('button', name=re.compile('^data.csv')).click()
             expect(workspace.locator('.cm-content:visible')).to_contain_text('preview,true')
@@ -238,15 +242,28 @@ def run(cluster):
             node = cluster.nodes['preview']['node_id']
             info = data(http(cluster.url + '/v1/workspace/info?' + urlencode({'nodeId': node}), token=cluster.users['alice']['access_token'], computer_id=node))
             root = workspace_files(info['userWorkspaceDir'])
+            with (root / 'assets/app.js').open('a') as script_file:
+                script_file.write("""document.addEventListener('DOMContentLoaded', () => {
+                    document.querySelector('#ready').innerHTML = '<strong>Report initialized</strong>';
+                });""")
+            with (root / 'reports/report.html').open('a') as report_file:
+                report_file.write('<div id="ready"></div><a id="outside" href="https://outside.invalid/">Outside</a>'
+                                  '<script>document.body.dataset.inline = "ran"</script>')
             (root / 'assets/100%.png').write_bytes(PNG)
             (root / 'assets/100% done.png').write_bytes(PNG)
             (root / 'reports/citations.md').write_text(f'# Computer citations\n\n[Absolute source](<{root / "large.txt"}#L27>)\n\n![Literal percent](../assets/100%.png)\n\n![Encoded percent](../assets/100%25%20done.png)')
             remote = cluster.session('Computer file preview\n\n[Computer report](reports/report.html)\n\n[Large source](./large.txt:54000)\n\n[Encoded source](encoded.txt)\n\n[Citations](reports/citations.md)')
             page.goto(url + '/sessions/' + remote)
             page.get_by_role('link', name='Computer report', exact=True).click()
-            report = workspace.frame_locator('iframe[title="report.html"]:visible')
+            outer = workspace.frame_locator('iframe[title="report.html"]:visible')
+            report = outer.frame_locator('iframe[title="Preview document"]')
             expect(report.get_by_role('heading', name='Computer file report')).to_have_css('color', 'rgb(17, 102, 51)')
             expect(report.locator('#script')).to_have_text('Computer script loaded')
+            expect(report.locator('#ready strong')).to_have_text('Report initialized')
+            require(report.locator('body').evaluate("""body => window.origin === 'null' &&
+                    typeof window.talos === 'undefined' && !body.dataset.inline &&
+                    !document.querySelector('#outside').hasAttribute('href')"""),
+                    'HTML preview exposed host access, inline scripts or external links')
             expect(report.get_by_alt_text('Computer asset')).to_be_visible()
             require(report.get_by_alt_text('Computer asset').evaluate('img => img.complete && img.naturalWidth === 20'), 'Root-relative Computer image did not load')
             settle_workspace(workspace)

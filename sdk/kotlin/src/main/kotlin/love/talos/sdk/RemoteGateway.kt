@@ -110,8 +110,8 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
     }
 
     override fun desktopStream(request: JsonObject, outgoing: Flow<ByteArray>) = flow {
-        http.requireDesktopOrigin()
-        val grant = http.api.desktopOpen(request)
+        val attempt = http.desktopAttempt()
+        val grant = attempt.api.desktopOpen(request)
         for (key in listOf("viewerId", "generation", "inputMode")) {
             if (grant.required(key) != request.string(key)) fail()
         }
@@ -120,6 +120,6 @@ internal class ComputerRemote(private val http: Transport) : RemoteGateway {
         }
         // The server enforces the deadline. A mobile clock may differ from the Gateway's.
         (grant["expiresAt"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: fail()
-        emitAll(http.desktop(grant, outgoing))
+        emitAll(attempt.desktop(grant, outgoing))
     }
 }

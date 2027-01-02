@@ -13,5 +13,6 @@ export type {
 export * from "./json-values";
 export * from "./types";
 export * from "./file-preview";
+export * from "./computer-routes";
 
 export * from "./trajectory";

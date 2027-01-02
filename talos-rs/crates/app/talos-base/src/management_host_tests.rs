@@ -37,6 +37,8 @@ async fn test_host(
     let stop = CancellationToken::new();
     let task_stop = stop.clone();
     let relay_task = ProductRelayTask {
+        #[cfg(unix)]
+        permission: None,
         handle: tokio::spawn(async move { task_stop.cancelled().await }),
         stop: stop.clone(),
     };

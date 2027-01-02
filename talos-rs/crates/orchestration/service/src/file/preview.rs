@@ -8,6 +8,7 @@ use talos_types::*;
 const PREVIEW_LIFETIME_SECONDS: i64 = 15 * 60;
 
 pub(crate) struct PreviewGrant {
+    access_scope: Option<[u8; 32]>,
     actor: Actor,
     descriptor: FilePreviewDescriptor,
     source: PreviewBinding,
@@ -45,6 +46,15 @@ impl TalosService {
         &self,
         actor: &Actor,
         request: FilePreviewPrepareRequest,
+    ) -> TalosResult<FilePreviewDescriptor> {
+        self.prepare_file_preview_scoped(actor, request, None).await
+    }
+
+    pub async fn prepare_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: FilePreviewPrepareRequest,
+        access_scope: Option<[u8; 32]>,
     ) -> TalosResult<FilePreviewDescriptor> {
         let mut target = actor.clone();
         let (source, entry_path, metadata, host) = match request.source {
@@ -179,6 +189,7 @@ impl TalosService {
         let resource_base_url = self
             .file_preview_base_url
             .as_ref()
+            .filter(|_| access_scope.is_none())
             .map(|base| {
                 let mut origin = url::Url::parse(base).map_err(|error| {
                     TalosError::internal_with_source(
@@ -209,6 +220,7 @@ impl TalosService {
             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
         };
         let mut grant = PreviewGrant {
+            access_scope,
             actor: target,
             descriptor: descriptor.clone(),
             source,
@@ -272,7 +284,16 @@ impl TalosService {
         actor: &Actor,
         request: FilePreviewReadRequest,
     ) -> TalosResult<FilePreviewBytes> {
-        let grant = self.preview_grant(&request.preview_id)?;
+        self.read_file_preview_scoped(actor, request, None).await
+    }
+
+    pub async fn read_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: FilePreviewReadRequest,
+        access_scope: Option<[u8; 32]>,
+    ) -> TalosResult<FilePreviewBytes> {
+        let grant = self.preview_grant(&request.preview_id, access_scope)?;
         if grant.actor.user_id != actor.user_id {
             return Err(preview_not_found());
         }
@@ -287,8 +308,47 @@ impl TalosService {
         &self,
         request: FilePreviewReadRequest,
     ) -> TalosResult<FilePreviewBytes> {
-        let grant = self.preview_grant(&request.preview_id)?;
+        self.read_file_preview_capability_scoped(request, None)
+            .await
+    }
+
+    pub async fn read_file_preview_capability_scoped(
+        &self,
+        request: FilePreviewReadRequest,
+        access_scope: Option<[u8; 32]>,
+    ) -> TalosResult<FilePreviewBytes> {
+        let grant = self.preview_grant(&request.preview_id, access_scope)?;
         self.read_preview_grant(&grant, &grant.actor, request).await
+    }
+
+    /// Internal resource transport only. Bind the cache partition to the
+    /// authorized grant, never a client header. This tuple is not a wire type.
+    pub async fn file_preview_metadata_with_owner(
+        &self,
+        request: FilePreviewReadRequest,
+    ) -> TalosResult<(FilePreviewMetadata, String)> {
+        self.file_preview_metadata_with_owner_scoped(request, None)
+            .await
+    }
+
+    pub async fn file_preview_metadata_with_owner_scoped(
+        &self,
+        request: FilePreviewReadRequest,
+        access_scope: Option<[u8; 32]>,
+    ) -> TalosResult<(FilePreviewMetadata, String)> {
+        let grant = self.preview_grant(&request.preview_id, access_scope)?;
+        let read = self
+            .read_preview_grant(
+                &grant,
+                &grant.actor,
+                FilePreviewReadRequest {
+                    offset: 0,
+                    limit: 0,
+                    ..request
+                },
+            )
+            .await?;
+        Ok((read.metadata, grant.actor.user_id.clone()))
     }
 
     async fn read_preview_grant(
@@ -425,15 +485,23 @@ impl TalosService {
         actor: &Actor,
         request: FilePreviewCloseRequest,
     ) -> TalosResult<FilePreviewCloseResponse> {
+        self.close_file_preview_scoped(actor, request, None).await
+    }
+
+    pub async fn close_file_preview_scoped(
+        &self,
+        actor: &Actor,
+        request: FilePreviewCloseRequest,
+        access_scope: Option<[u8; 32]>,
+    ) -> TalosResult<FilePreviewCloseResponse> {
         let removed = {
             let mut previews = self
                 .file_previews
                 .lock()
                 .map_err(|_| preview_state_error())?;
-            if previews
-                .get(&request.preview_id)
-                .is_some_and(|grant| grant.actor.user_id != actor.user_id)
-            {
+            if previews.get(&request.preview_id).is_some_and(|grant| {
+                grant.actor.user_id != actor.user_id || grant.access_scope != access_scope
+            }) {
                 return Err(preview_not_found());
             }
             previews.remove(&request.preview_id)
@@ -446,7 +514,11 @@ impl TalosService {
         })
     }
 
-    fn preview_grant(&self, preview_id: &str) -> TalosResult<Arc<PreviewGrant>> {
+    fn preview_grant(
+        &self,
+        preview_id: &str,
+        access_scope: Option<[u8; 32]>,
+    ) -> TalosResult<Arc<PreviewGrant>> {
         let mut previews = self
             .file_previews
             .lock()
@@ -455,6 +527,9 @@ impl TalosService {
             .get(preview_id)
             .cloned()
             .ok_or_else(preview_not_found)?;
+        if grant.access_scope != access_scope {
+            return Err(preview_not_found());
+        }
         if grant.descriptor.expires_at <= chrono::Utc::now().timestamp() {
             previews.remove(preview_id);
             return Err(preview_not_found());

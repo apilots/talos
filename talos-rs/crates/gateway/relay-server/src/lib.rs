@@ -1,11 +1,21 @@
 //! Talos Relay Server provides shared HTTP and Media transport across features.
 //! It owns live connections and bounded delivery with transient state only.
+mod admission;
 mod authority;
 mod forward;
 mod media;
 mod presence;
 mod socket;
 mod state;
+
+pub use admission::RelayAttachment;
+
+/// Optional upstream lifetime for an unfinished stream. Its owner decides
+/// when to end delivery. No identity or transport policy crosses this port.
+#[derive(Clone)]
+pub struct RelayStreamLifetime(
+    pub std::sync::Arc<dyn Fn() -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>,
+);
 
 pub use authority::{RelayAuthority, RelayLeasePrincipal};
 pub use media::RelayMediaStream;
@@ -23,6 +33,7 @@ use std::{
     sync::{atomic::AtomicU64, Arc},
     time::Duration,
 };
+use talos_app_protocol::relay::{RELAY_CODEC_HEADER, RELAY_COMPACT_CODEC};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
@@ -102,14 +113,24 @@ impl RelayServer {
                     if headers.contains_key(header::ORIGIN) {
                         return StatusCode::FORBIDDEN.into_response();
                     }
-                    upgrade
+                    let compact = headers
+                        .get(RELAY_CODEC_HEADER)
+                        .is_some_and(|v| v == RELAY_COMPACT_CODEC);
+                    let mut response = upgrade
                         .max_message_size(talos_app_protocol::relay::RELAY_MAX_FRAME_BYTES)
                         .max_frame_size(talos_app_protocol::relay::RELAY_MAX_FRAME_BYTES)
                         .on_upgrade(move |socket| async move {
-                            if let Err(error) = server.connected(socket, shutdown).await {
+                            if let Err(error) = server.connected(socket, shutdown, compact).await {
                                 talos_logging::report_error(&error);
                             }
-                        })
+                        });
+                    if compact && response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                        response.headers_mut().insert(
+                            RELAY_CODEC_HEADER,
+                            header::HeaderValue::from_static(RELAY_COMPACT_CODEC),
+                        );
+                    }
+                    response
                 }
             }),
         )

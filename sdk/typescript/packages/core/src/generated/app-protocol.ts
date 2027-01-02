@@ -63,7 +63,9 @@ export type ClientKind = "desktop" | "cli" | "sdk";
 
 export type ServerInfo = { name: string, version: string, auth_enabled: boolean, cloud_auth_url: string | null, capabilities: ServerCapabilities, };
 
-export type ServerCapabilities = { relay: boolean, sessionArtifacts: boolean, swarm: boolean, };
+export type ServerCapabilities = { relay: boolean, sessionArtifacts: boolean, swarm: boolean, computerRoutes?: ComputerRouteCapabilities | null, };
+
+export type ComputerRouteCapabilities = { versions: Array<number>, lanDirectVersions?: Array<number>, nativeControlVersions?: Array<number>, };
 
 export type ClientCapabilities = { protocol_version: ProtocolVersion, supports_server_requests: boolean, supports_event_replay: boolean, };
 

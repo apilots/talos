@@ -3,7 +3,7 @@ use crate::{
     RelayServer,
 };
 use axum::{
-    body::Body,
+    body::{Body, HttpBody},
     http::{HeaderMap, HeaderName, HeaderValue, Request, Response},
 };
 use futures_util::{stream, StreamExt};
@@ -12,102 +12,22 @@ use std::{
     time::Duration,
 };
 use talos_app_protocol::relay::{
-    RelayHeader, RelayLane, RelayPreviewOrigin, RelayRequestHead, RelayRouteRegistration,
-    RelayToHost, RELAY_CHUNK_BYTES, RELAY_MAX_STREAMS,
+    RelayHeader, RelayLane, RelayPreviewOrigin, RelayRequestHead, RelayToHost, RELAY_CHUNK_BYTES,
 };
-use talos_auth::Actor;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 impl RelayServer {
-    /// Resource-origin requests carry an opaque Host-owned preview capability.
-    /// This port admits only fixed read-only preview paths, never product commands.
-    pub async fn forward_preview(
+    pub(super) async fn send_request(
         &self,
-        computer_id: &str,
+        connection: Arc<Connection>,
         request: Request<Body>,
+        principal: crate::RelayLeasePrincipal,
+        identity: talos_app_protocol::relay::RelayRequestIdentity,
+        registration_context: crate::admission::ResponseRegistration<'_>,
     ) -> TalosResult<Response<Body>> {
-        if !matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS")
-            || !request
-                .uri()
-                .path()
-                .starts_with("/v1/file-previews/resources/")
-        {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Only scoped preview resources use capability relay.",
-            ));
-        }
-        let connection = self
-            .inner
-            .connections
-            .read()
-            .await
-            .get(computer_id)
-            .cloned()
-            .ok_or_else(state::unavailable)?;
-        let principal = self
-            .inner
-            .authority
-            .authenticate_lease(&connection.auth)
-            .await?;
-        if principal.node_id != computer_id
-            || principal.cancellation.is_cancelled()
-            || *principal.deadline.borrow() <= tokio::time::Instant::now()
-        {
-            return Err(state::unavailable());
-        }
-        self.forward(
-            &Actor::regular(principal.owner_user_id),
-            computer_id,
-            request,
-        )
-        .await
-    }
-
-    /// Forward an authorized personal product request through its attached host.
-    /// Cloud products use their own Service path and are rejected here.
-    pub async fn forward(
-        &self,
-        actor: &Actor,
-        computer_id: &str,
-        request: Request<Body>,
-    ) -> TalosResult<Response<Body>> {
-        self.inner
-            .authority
-            .authorize_target(actor, computer_id)
-            .await?;
-        let connection = self
-            .inner
-            .connections
-            .read()
-            .await
-            .get(computer_id)
-            .cloned()
-            .ok_or_else(state::unavailable)?;
-        let principal = self
-            .inner
-            .authority
-            .authenticate_lease(&connection.auth)
-            .await?;
-        if principal.node_id != computer_id
-            || principal.cancellation.is_cancelled()
-            || *principal.deadline.borrow() <= tokio::time::Instant::now()
-        {
-            return Err(state::unavailable());
-        }
-        if principal.owner_user_id != actor.user_id {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "Personal product relay is restricted to its account owner.",
-            ));
-        }
-        if connection.cancel.is_cancelled() {
-            return Err(state::unavailable());
-        }
+        let excluded = connection_tokens(request.headers());
         if request.headers().contains_key("upgrade")
-            || connection_tokens(request.headers())
-                .iter()
-                .any(|name| name == "upgrade")
+            || excluded.iter().any(|name| name == "upgrade")
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -121,98 +41,82 @@ impl RelayServer {
                 value.checked_add(1)
             })
             .map_err(|_| state::unavailable())?;
-        let (mut parts, body) = request.into_parts();
-        let generic_file = parts
-            .headers
-            .remove(talos_app_protocol::relay::RELAY_FILE_TRANSFER_HEADER)
-            .is_some_and(|value| value == "true")
-            && parts.uri.path() == "/v1/app/request";
-        let lane = parts
-            .extensions
+        let lane = request
+            .extensions()
             .get::<RelayLane>()
             .copied()
-            .unwrap_or_else(|| {
-                if generic_file {
-                    RelayLane::File
-                } else {
-                    RelayLane::for_path(parts.uri.path())
-                }
-            });
-        let mut identity = actor.clone();
-        identity.access_token = None;
-        identity.auth_disabled = false;
-        let request_path = parts.uri.path().to_owned();
+            .unwrap_or(RelayLane::Interactive);
+        let (mut parts, body) = request.into_parts();
         let callback_origin = parts
             .extensions
             .get::<talos_app_protocol::relay::RelayCallbackOrigin>()
             .map(|origin| origin.0.clone());
-        let has_callback_origin = callback_origin.is_some();
         let head = RelayRequestHead {
             stream_id: id,
-            identity: talos_app_protocol::relay::RelayRequestIdentity(identity),
+            identity,
             method: parts.method.to_string(),
             path_and_query: parts
                 .uri
                 .path_and_query()
                 .map_or("/", |value| value.as_str())
                 .into(),
-            headers: export_headers(&parts.headers)?,
+            headers: export_headers(&parts.headers, &excluded)?,
             lane,
             callback_origin,
+            access_scope: parts
+                .extensions
+                .get::<talos_app_protocol::relay::AccessScope>()
+                .copied(),
             preview_origin: parts
                 .extensions
                 .get::<RelayPreviewOrigin>()
                 .map(|origin| origin.0.clone()),
         };
+        let request_uri = parts.uri;
         head.validate()?;
-        let (pending, reply, receiver) = Stream::new();
-        {
-            let mut streams = connection.streams.lock().await;
-            if streams.len() >= RELAY_MAX_STREAMS {
-                return Err(TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Personal computer product request limit is reached.",
-                ));
-            }
-            streams.insert(id, pending.clone());
-        }
-        let guard = StreamGuard {
-            stream: pending.clone(),
-        };
-        let cleanup = connection.clone();
-        let finished = pending.clone();
-        tokio::spawn(async move {
-            finished.cancel.cancelled().await;
-            cleanup.streams.lock().await.remove(&id);
-            let _ = cleanup
-                .outgoing
-                .control(RelayToHost::Cancel { stream_id: id });
-        });
+        let (pending, reply, mut receiver) = Stream::new();
+        let mut guard = connection.admit(id, pending.clone(), &principal).await?;
         connection
             .outgoing
-            .send(RelayLane::Control, RelayToHost::RequestHead { head })
+            .send_head(RelayToHost::RequestHead { head }, || {
+                self.validate_dispatch(&connection, &principal, &parts.extensions)
+            })
             .await?;
-        let sending = connection.clone();
-        let upload = pending.clone();
-        tokio::spawn(async move {
-            if let Err(error) = send_body(sending.clone(), upload.clone(), id, lane, body).await {
-                if !upload.cancel.is_cancelled() && !sending.cancel.is_cancelled() {
-                    let _ = sending.outgoing.control(RelayToHost::Failure {
-                        stream_id: id,
-                        error: error.to_api_error(),
-                    });
-                    upload.fail(error).await;
-                }
+        if let Some(lifetime) = parts.extensions.get::<crate::RelayStreamLifetime>() {
+            guard.watch(lifetime);
+        }
+        // The body implementation is authoritative, including for GET requests
+        // that carry a payload. Avoid an upload task only for a proven EOF.
+        if body.is_end_stream() {
+            tokio::select! {
+                biased;
+                _ = pending.cancel.cancelled() => return Err(state::cancelled()),
+                result = connection.outgoing.send(lane, RelayToHost::End { stream_id: id }) => result?,
             }
-        });
+        } else {
+            let sending = connection.clone();
+            let upload = pending.clone();
+            tokio::spawn(async move {
+                if let Err(error) = send_body(sending.clone(), upload.clone(), id, lane, body).await
+                {
+                    if !upload.cancel.is_cancelled() && !sending.cancel.is_cancelled() {
+                        let _ = sending.outgoing.control(RelayToHost::Failure {
+                            stream_id: id,
+                            error: error.to_api_error(),
+                        });
+                        upload.fail(error).await;
+                    }
+                }
+            });
+        }
         let head = tokio::select! {
             _=connection.cancel.cancelled()=>return Err(state::unavailable()),
             result=tokio::time::timeout(Duration::from_secs(300),reply)=>result.map_err(|_|state::unavailable())?.map_err(|_|state::unavailable())??,
         };
         if (200..300).contains(&head.status) {
-            if let Err(error) = validate_required_route_registration(
-                &request_path,
-                has_callback_origin,
+            if let Err(error) = registration_context.validate(
+                &request_uri,
+                &parts.extensions,
                 head.route_registration.as_ref(),
             ) {
                 pending.fail(error.clone()).await;
@@ -222,15 +126,13 @@ impl RelayServer {
                 return Err(error);
             }
             if let Some(registration) = head.route_registration.as_ref() {
-                if connection.cancel.is_cancelled() || connection.auth.node_id != computer_id {
+                if !registration_context.is_current(&connection) {
                     let error = state::unavailable();
                     pending.fail(error.clone()).await;
                     return Err(error);
                 }
-                if let Err(error) = self
-                    .inner
-                    .authority
-                    .register_response_route(actor, &connection.auth, registration)
+                if let Err(error) = registration_context
+                    .register(&connection, registration, &mut parts.extensions, &principal)
                     .await
                 {
                     pending.fail(error.clone()).await;
@@ -241,39 +143,83 @@ impl RelayServer {
                 }
             }
         }
-        let response_state = ResponseState {
-            receiver,
-            connection,
-            pending,
-            stream_id: id,
-            _guard: guard,
+        let mut headers = import_headers(head.headers)?;
+        // Only a final, closed response can use the single-frame path.
+        // Never wait for another frame or consume a live stream speculatively.
+        let complete = if pending.response_ended.load(Ordering::Acquire)
+            && receiver.is_closed()
+            && receiver.len() == 1
+        {
+            receiver.try_recv().ok()
+        } else {
+            None
         };
-        let body = Body::from_stream(stream::unfold(response_state, |mut state| async move {
-            let next = state.receiver.recv().await;
-            match next {
-                Some(Chunk::Data { sequence, bytes }) => {
-                    let acknowledged = state.pending.incoming.lock().await.window.consume(sequence);
-                    let result = acknowledged
-                        .and_then(|acknowledged| {
-                            state.connection.outgoing.control(RelayToHost::Window {
-                                stream_id: state.stream_id,
-                                acknowledged,
-                            })
-                        })
-                        .map(|()| bytes);
-                    Some((result, state))
+        let body = if let Some(chunk) = complete {
+            let mut item = Some(match chunk {
+                Chunk::Data { sequence, bytes } => {
+                    let consumed = pending.incoming.lock().await.window.consume(sequence);
+                    if consumed.is_ok()
+                        && head.status == 200
+                        && parts.method == axum::http::Method::GET
+                    {
+                        headers
+                            .entry(axum::http::header::CONTENT_LENGTH)
+                            .or_insert_with(|| HeaderValue::from(bytes.len()));
+                    }
+                    consumed.map(|_| bytes)
                 }
-                Some(Chunk::Failure(error)) => Some((Err(error), state)),
-                None => None,
-            }
-        }));
+                Chunk::Failure(error) => Err(error),
+            });
+            Body::from_stream(stream::poll_fn(move |_| {
+                let _keep_slot = &guard;
+                std::task::Poll::Ready(item.take())
+            }))
+        } else {
+            let response_state = ResponseState {
+                receiver,
+                connection,
+                pending,
+                stream_id: id,
+                _guard: guard,
+            };
+            Body::from_stream(stream::unfold(response_state, |mut state| async move {
+                let next = state.receiver.recv().await;
+                match next {
+                    Some(Chunk::Data { sequence, bytes }) => {
+                        let acknowledged =
+                            state.pending.incoming.lock().await.window.consume(sequence);
+                        let result = acknowledged
+                            .and_then(|acknowledged| {
+                                // Window is cumulative. Return credit in half-window
+                                // increments while the peer can still use it.
+                                if acknowledged
+                                    % (talos_app_protocol::relay::RELAY_WINDOW_FRAMES / 2)
+                                    != 0
+                                    || state.pending.response_ended.load(Ordering::Acquire)
+                                    || state.pending.cancel.is_cancelled()
+                                {
+                                    return Ok(());
+                                }
+                                state.connection.outgoing.control(RelayToHost::Window {
+                                    stream_id: state.stream_id,
+                                    acknowledged,
+                                })
+                            })
+                            .map(|()| bytes);
+                        Some((result, state))
+                    }
+                    Some(Chunk::Failure(error)) => Some((Err(error), state)),
+                    None => None,
+                }
+            }))
+        };
         let mut response = Response::builder()
             .status(head.status)
             .body(body)
             .map_err(|error| {
                 TalosError::internal_with_source("Build product relay response.", error)
             })?;
-        *response.headers_mut() = import_headers(head.headers)?;
+        *response.headers_mut() = headers;
         Ok(response)
     }
 }
@@ -283,30 +229,6 @@ struct ResponseState {
     pending: Arc<Stream>,
     stream_id: u64,
     _guard: StreamGuard,
-}
-
-fn validate_required_route_registration(
-    request_path: &str,
-    has_callback_origin: bool,
-    registration: Option<&RelayRouteRegistration>,
-) -> TalosResult<()> {
-    match request_path {
-        "/v1/desktop/open" => match registration {
-            Some(RelayRouteRegistration::DesktopMedia { .. }) => Ok(()),
-            _ => Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Relayed desktop open response requires desktop media route registration.",
-            )),
-        },
-        "/v1/mcp/servers/auth/start" if has_callback_origin => match registration {
-            Some(RelayRouteRegistration::McpOAuthCallback { .. }) => Ok(()),
-            _ => Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Relayed public MCP OAuth start response requires callback route registration.",
-            )),
-        },
-        _ => Ok(()),
-    }
 }
 async fn send_body(
     connection: Arc<Connection>,
@@ -364,14 +286,11 @@ fn hop_header(name: &str) -> bool {
             | "host"
     )
 }
-fn export_headers(headers: &HeaderMap) -> TalosResult<Vec<RelayHeader>> {
-    let excluded = connection_tokens(headers);
+fn export_headers(headers: &HeaderMap, excluded: &[String]) -> TalosResult<Vec<RelayHeader>> {
     headers
         .iter()
         .filter(|(name, _)| {
-            !hop_header(name.as_str())
-                && !matches!(name.as_str(), "authorization" | "cookie")
-                && !excluded.iter().any(|value| value == name.as_str())
+            !hop_header(name.as_str()) && !excluded.iter().any(|value| value == name.as_str())
         })
         .map(|(name, value)| {
             Ok(RelayHeader {
@@ -399,11 +318,12 @@ fn import_headers(headers: Vec<RelayHeader>) -> TalosResult<HeaderMap> {
         .map(|v| v.trim().to_ascii_lowercase())
         .collect();
     for header in headers {
-        let lower = header.name.to_ascii_lowercase();
+        let mut lower = header.name;
+        lower.make_ascii_lowercase();
         if hop_header(&lower) || excluded.contains(&lower) {
             continue;
         }
-        let name = HeaderName::from_bytes(header.name.as_bytes()).map_err(|error| {
+        let name = HeaderName::from_bytes(lower.as_bytes()).map_err(|error| {
             TalosError::from_source(
                 ErrorCode::InvalidRequest,
                 "Invalid product relay response header.",

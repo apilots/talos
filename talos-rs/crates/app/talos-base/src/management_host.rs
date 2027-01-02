@@ -269,6 +269,7 @@ impl ApplicationHost {
     }
 
     pub(crate) async fn stop_account(&self, account_id: &str) -> TalosResult<()> {
+        self.invalidate_account_computer_clients(account_id);
         self.tokens
             .write()
             .expect("management tokens lock")

@@ -1,11 +1,18 @@
+import { RouteMedia } from "./route-media";
+import { desktopRouteDevice } from "./route-device";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { createBrowserTalosClient } from "@talos/sdk-browser";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { serverFetch } from "./server-fetch";
+import {
+  createDesktopCloudRouteFetch,
+  type DesktopIpcComputerRoutesOptions,
+} from "./desktop-computer-routes";
 import { ipcMain, protocol, shell } from "electron";
 
 import { isAppIconId } from "../../shared/app-icons";
 import { PreviewBrowserHost } from "./preview-browser";
+import { cloudPreviewResource } from "./preview-resource";
 import { FilePreviewProtocol } from "./file-preview-protocol";
 import {desktopWindows,isDesktopRenderer} from "./desktop-window";
 import {desktopMediaHost} from "./desktop-media";
@@ -27,6 +34,7 @@ export function registerDesktopIpcHandlers(
     BrowserImportService,
     "listSources" | "importData" | "queryHistory" | "lookupPasswordSummaries" | "resolvePasswordForFill"
   > = desktopBrowserImportService,
+  computerRoutes?: DesktopIpcComputerRoutesOptions,
 ): void {
   ipcMain.handle(TALOS_IPC.updateSettings, (event, channel: unknown) => ipcResponse(() => {
     assertProductRenderer(event);
@@ -47,8 +55,38 @@ export function registerDesktopIpcHandlers(
   const browserPreviews = new PreviewBrowserHost(session => filePreviews.installSession(session), TALOS_IPC.previewBrowserState);
   const filePreviews = new FilePreviewProtocol(runtime, () => browserPreviews.clear());
   const cloudFetch = serverFetch(runtime);
+  const media = new RouteMedia();
+  const device = desktopRouteDevice(runtime, cloudFetch, media);
+  const routes = computerRoutes
+    ? createDesktopCloudRouteFetch(runtime, cloudFetch, { ...computerRoutes, media })
+    : undefined;
+  const protocolFetch = routes ?? device.send;
+  ipcMain.handle(TALOS_IPC.routeNetworkChanged, event => {
+    assertProductRenderer(event);
+    (routes ?? device).notifyNetworkChange();
+  });
   protocol.handle("talos-cloud", async request => {
-    const response = await cloudFetch(request);
+    const pathname = new URL(request.url).pathname;
+    if (request.method === "POST" && pathname === "/v1/auth/logout") {
+      await filePreviews.clear();
+    }
+    const revokeMatch = request.method === "DELETE" ? /^\/v1\/connections\/devices\/([^/]+)$/.exec(pathname) : null;
+    const accountBefore = runtime.routeAccount;
+    const customKeyBefore = routes ? computerRoutes?.computerRoutes.deviceProof.getDeviceKeyId() ?? "" : "";
+    const response = await protocolFetch(request);
+    if (revokeMatch && response.ok) {
+      let revokedKey = "";
+      try {
+        revokedKey = decodeURIComponent(revokeMatch[1]);
+      } catch {
+        revokedKey = "";
+      }
+      const retiredAccount = Boolean(accountBefore && (accountBefore.signal.aborted || runtime.routeAccount !== accountBefore));
+      const retiredCustom = Boolean(routes && revokedKey && (!customKeyBefore || customKeyBefore === revokedKey));
+      if (retiredAccount || retiredCustom) {
+        await filePreviews.clear();
+      }
+    }
     // Fetch has already decoded the network response body.
     const headers = new Headers(response.headers);
     headers.delete("content-encoding");
@@ -61,20 +99,77 @@ export function registerDesktopIpcHandlers(
       assertProductRenderer(event);
       const { actorCredentials } = assertDesktopRendererInvoke("file/preview/prepare", request, { actorCredentials: credentials });
       if (!actorCredentials) throw new Error("A signed-in user is required for a cloud preview.");
-      const epoch = filePreviews.epoch;
       const actor = await runtime.invoke<AppProtocol.UserCurrentResponse>("user/current", {}, { actorCredentials });
-      const client = createBrowserTalosClient({ baseUrl: DESKTOP_CLOUD_ORIGIN, fetch: cloudFetch,
-        getToken: () => actorCredentials.credential.token, getUserId: () => actor.user.user_id });
+      const account = runtime.routeAccount;
+      if (!account || account.userId !== actor.user.user_id || account.signal.aborted) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
+      await filePreviews.accountChanged(actor.user.user_id, actorCredentials);
+      if (account.signal.aborted || runtime.routeAccount !== account) {
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
+      const epoch = filePreviews.epoch;
+      const activeToken = () => (
+        !account.signal.aborted && runtime.routeAccount === account && account.userId === actor.user.user_id
+          ? account.token
+          : undefined
+      );
+      const activeUserId = () => (activeToken() ? account.userId : undefined);
+      const client = createBrowserTalosClient({
+        baseUrl: DESKTOP_CLOUD_ORIGIN,
+        fetch: protocolFetch,
+        getToken: activeToken,
+        getUserId: activeUserId,
+      });
       if (computerId !== undefined && (typeof computerId !== "string" || !computerId.trim() || computerId.length > 128)) {
         throw new TalosApiError({ code: AppProtocol.ErrorCode.InvalidRequest, message: "Invalid Computer identity.", localization: null });
       }
       const product = typeof computerId === "string" ? client.forComputer(computerId) : client;
       const descriptor = await product.files.preview.prepare(request);
+      if (account.signal.aborted || runtime.routeAccount !== account || filePreviews.epoch !== epoch) {
+        if (activeToken()) {
+          void product.files.preview.close(
+            { previewId: descriptor.previewId },
+            AbortSignal.any([account.signal, AbortSignal.timeout(5_000)]),
+          ).catch(() => undefined);
+        }
+        throw new TalosApiError({
+          code: AppProtocol.ErrorCode.Unauthenticated,
+          message: "The desktop account changed.",
+          localization: null,
+        });
+      }
       const native = { ...descriptor, previewId: "server-" + descriptor.previewId };
       filePreviews.remember(native, actorCredentials, event.sender, epoch, {
-        read: part => product.files.preview.read({ ...part, previewId: descriptor.previewId }),
-        close: () => product.files.preview.close({ previewId: descriptor.previewId }, AbortSignal.timeout(5_000)),
-      });
+        resource: typeof computerId === "string"
+          ? cloudPreviewResource(protocolFetch, computerId, descriptor.previewId, activeToken)
+          : undefined,
+        read: part => {
+          if (!activeToken()) {
+            return Promise.reject(new TalosApiError({
+              code: AppProtocol.ErrorCode.Unauthenticated,
+              message: "The desktop account changed.",
+              localization: null,
+            }));
+          }
+          return product.files.preview.read({ ...part, previewId: descriptor.previewId });
+        },
+        close: () => {
+          if (!activeToken()) return Promise.resolve({ closed: false });
+          return product.files.preview.close(
+            { previewId: descriptor.previewId },
+            AbortSignal.any([account.signal, AbortSignal.timeout(5_000)]),
+          );
+        },
+      }, account.signal);
       return native;
     }));
   filePreviews.install();
@@ -167,6 +262,9 @@ export function registerDesktopIpcHandlers(
       assertProductRenderer(event);
       const invokeOptions = assertDesktopRendererInvoke(method, params, options);
       const stream=typeof params==="object" && params!==null && "streamId" in params ? String(params.streamId):null;
+      if (stream?.startsWith("route:") && typeof method === "string" && method.startsWith("desktop/stream")) {
+        return media.invoke(method, params, event.sender, invokeOptions.actorCredentials?.credential.token);
+      }
       if(method==="desktop/streamOpen"&&stream)desktopMediaHost.own(stream,event.sender,()=>{
         void runtime.invoke("desktop/streamClose",{streamId:stream},{actorCredentials:invokeOptions.actorCredentials})
           .catch(error=>console.error("Desktop media cleanup failed",error));
@@ -184,10 +282,16 @@ export function registerDesktopIpcHandlers(
         if (cloud) return cloud.close(part);
       }
       const previewEpoch = filePreviews.epoch;
+      const previewAccount = runtime.routeAccount;
       try {
         const result = await runtime.invoke(invokeOptions.method, params, {actorCredentials:invokeOptions.actorCredentials});
-        if (method === "file/preview/prepare") filePreviews.remember(result as AppProtocol.FilePreviewDescriptor, invokeOptions.actorCredentials, event.sender, previewEpoch);
+        if (method === "file/preview/prepare") {
+          const accountSignal = previewAccount?.signal ?? runtime.routeAccount?.signal;
+          filePreviews.remember(result as AppProtocol.FilePreviewDescriptor, invokeOptions.actorCredentials, event.sender, previewEpoch, undefined, accountSignal);
+        }
         if (method === "user/current") await filePreviews.accountChanged((result as AppProtocol.UserCurrentResponse).user.user_id, invokeOptions.actorCredentials);
+        if (method === "auth/session/read") await filePreviews.retainAccount((result as AppProtocol.AuthSessionReadResponse).session?.user.user_id ?? null);
+        if (method === "auth/login/status" && (result as AppProtocol.CloudLoginStatusResponse).status === "authenticated") await filePreviews.clear();
         return result;
       } catch(error) {if(method==="desktop/streamOpen"&&stream)desktopMediaHost.release(stream,event.sender);throw error;}
       finally {if(method==="desktop/streamClose"&&stream)desktopMediaHost.release(stream,event.sender,false);}

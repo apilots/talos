@@ -31,7 +31,11 @@ const entry = { file, artifactId: "a", revision: 3, createdAt: file.createdAt, s
 
 beforeEach(() => {
   vi.clearAllMocks();
-  api.capabilities.mockResolvedValue({ relay: true, sessionArtifacts: false });
+  api.capabilities.mockResolvedValue({
+    relay: true,
+    sessionArtifacts: false,
+    computerRoutes: { versions: [1], lanDirectVersions: [1] },
+  });
   api.publications.mockResolvedValue({ data: [entry], nextCursor: null });
   api.list.mockResolvedValue({ data: [file], nextCursor: null });
   api.read.mockResolvedValue({ file });

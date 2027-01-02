@@ -31,17 +31,18 @@ struct Multipart {
 extension HTTPClient {
     func upload(_ metadata: GatewayValue, bytes: Data, artifact: Bool, progress: UploadProgress? = nil) async throws -> Data {
         try Task.checkCancellation()
+        let path = artifact ? "/v1/artifacts" : "/v1/files"
         guard metadata["nodeId"] == nil else { throw ServiceError.invalidRequest }
         if !artifact {
             guard let scope = metadata["scope"] else { throw ServiceError.invalidRequest }
             _ = try scope.fileScopeQuery()
         }
         let form = try Multipart(metadata: metadata, bytes: bytes)
-        var request = try makeRequest("POST", artifact ? "/v1/artifacts" : "/v1/files", [], nil, [:])
+        var request = try makeRequest("POST", path, [], nil, [:])
         request.setValue("multipart/form-data; boundary=\(form.boundary)", forHTTPHeaderField: "Content-Type")
         let observer = progress.map(UploadObserver.init)
         do {
-            let (data, response) = try await send(request) {
+            let (data, response) = try await sendProduct(request, body: form.body) { session, request in
                 try await session.upload(for: request, from: form.body, delegate: observer)
             }
             try Task.checkCancellation()

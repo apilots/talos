@@ -150,8 +150,10 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         val saved = credentialStorage { vault.credential() }
         currentCoroutineContext().ensureActive()
         credential = saved
-        if (saved == null) state.value = AccountState(SERVICE, AccountPhase.SignedOut)
-        else {
+        if (saved == null) {
+            api.retainSession(null)
+            state.value = AccountState(SERVICE, AccountPhase.SignedOut)
+        } else {
             api.checkService()
             enter(api.verify(saved))
         }
@@ -161,6 +163,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         currentCoroutineContext().ensureActive()
         credentialStorage { vault.save(user) }
         currentCoroutineContext().ensureActive()
+        api.retainSession(user)
         revoke = null
         credential = user
         attempt = null
@@ -299,6 +302,7 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         current.value?.close()
         current.value = null
         val old = credential
+        api.retainSession(null)
         if (old != null && !invalid) {
             revoke = viewModelScope.async { runCatching { api.logout(old) }.isSuccess }
         }
@@ -307,6 +311,8 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         replace {
             try {
                 vault.clear()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 fail(AccountFailure.Cleanup)
                 return@replace

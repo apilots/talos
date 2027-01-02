@@ -22,6 +22,7 @@ impl RelayServer {
         &self,
         mut socket: WebSocket,
         shutdown: CancellationToken,
+        compact_offered: bool,
     ) -> TalosResult<()> {
         let hello = match tokio::time::timeout(Duration::from_secs(10), socket.recv()).await {
             Ok(Some(Ok(message))) => message,
@@ -38,7 +39,10 @@ impl RelayServer {
                 return Err(err);
             }
         };
-        let hello_frame = match decode(hello) {
+        // A binary JSON Hello confirms the Host also received the upgrade
+        // response header. A proxy stripping either header leaves both on JSON.
+        let compact = compact_offered && matches!(&hello, Message::Binary(_));
+        let hello_frame = match decode(hello, false) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
                 let err = invalid("Product relay authentication is required.");
@@ -119,24 +123,58 @@ impl RelayServer {
                     },
                     frame=receivers.next(&mut position)=>frame.ok_or_else(state::unavailable)?,
                 };
-                let bytes = serde_json::to_string(&frame).map_err(|error| {
-                    TalosError::internal_with_source("Encode product relay frame.", error)
-                })?;
-                if bytes.len() > RELAY_MAX_FRAME_BYTES {
-                    return Err(invalid("Product relay frame exceeds the transport limit."));
-                }
-                tokio::time::timeout(Duration::from_secs(30), sink.send(Message::Text(bytes)))
-                    .await
-                    .map_err(|error| {
-                        TalosError::from_source(
-                            ErrorCode::Timeout,
-                            "Product relay write timed out.",
-                            error,
-                        )
-                    })?
-                    .map_err(|error| {
+                // Flush immediately when no other frame is ready. A bounded
+                // drain prevents bulk traffic from delaying liveness checks.
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    let mut current = frame;
+                    let mut remaining = 64usize * 1024;
+                    for index in 0..8 {
+                        let (message, size) = if let Some(bytes) =
+                            compact.then(|| current.compact_bytes()).flatten()
+                        {
+                            let size = bytes.len();
+                            (Message::Binary(bytes), size)
+                        } else {
+                            let bytes = serde_json::to_string(&current).map_err(|error| {
+                                TalosError::internal_with_source(
+                                    "Encode product relay frame.",
+                                    error,
+                                )
+                            })?;
+                            if bytes.len() > RELAY_MAX_FRAME_BYTES {
+                                return Err(invalid(
+                                    "Product relay frame exceeds the transport limit.",
+                                ));
+                            }
+
+                            let size = bytes.len();
+                            (Message::Text(bytes), size)
+                        };
+                        remaining = remaining.saturating_sub(size);
+                        sink.feed(message).await.map_err(|error| {
+                            TalosError::internal_with_source("Write product relay frame.", error)
+                        })?;
+                        if index == 7 || remaining == 0 {
+                            break;
+                        }
+                        let Some(next) = receivers.try_next(&mut position) else {
+                            break;
+                        };
+                        current = next;
+                    }
+                    sink.flush().await.map_err(|error| {
                         TalosError::internal_with_source("Write product relay frame.", error)
                     })?;
+                    Ok::<_, TalosError>(())
+                })
+                .await
+                .map_err(|error| {
+                    TalosError::from_source(
+                        ErrorCode::Timeout,
+                        "Product relay write timed out.",
+                        error,
+                    )
+                })??;
             }
         };
         let reader = async {
@@ -153,7 +191,7 @@ impl RelayServer {
                 if let Message::Close(_) = frame {
                     return Ok(());
                 }
-                if let Some(frame) = decode(frame)? {
+                if let Some(frame) = decode(frame, compact)? {
                     dispatch(&connection, frame).await?;
                 }
             }
@@ -259,9 +297,10 @@ impl RelayServer {
         result
     }
 }
-fn decode(message: Message) -> TalosResult<Option<HostToRelay>> {
+fn decode(message: Message, compact: bool) -> TalosResult<Option<HostToRelay>> {
     let bytes = match message {
         Message::Text(value) => value.into_bytes(),
+        Message::Binary(value) if compact => return HostToRelay::from_compact(&value).map(Some),
         Message::Binary(value) => value,
         Message::Ping(_) | Message::Pong(_) | Message::Close(_) => return Ok(None),
     };
@@ -291,7 +330,13 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
         | HostToRelay::Cancel { stream_id }
         | HostToRelay::Failure { stream_id, .. } => *stream_id,
     };
-    let Some(stream) = connection.streams.lock().await.get(&id).cloned() else {
+    let Some(stream) = connection
+        .streams
+        .lock()
+        .expect("relay streams lock")
+        .get(&id)
+        .cloned()
+    else {
         return Ok(());
     };
     let result = async {
@@ -377,6 +422,7 @@ async fn dispatch(connection: &Connection, frame: HostToRelay) -> TalosResult<()
                 if !stream.started() {
                     return Err(invalid("Product relay stream ended before becoming ready."));
                 }
+                stream.response_ended.store(true, Ordering::Release);
                 stream.incoming.lock().await.sender.take();
                 Ok(())
             }
@@ -435,7 +481,11 @@ mod tests {
         drop(body);
         for (stream_id, stream) in [(1, closed.clone()), (2, live.clone())] {
             stream.started.store(true, Ordering::Release);
-            connection.streams.lock().await.insert(stream_id, stream);
+            connection
+                .streams
+                .lock()
+                .expect("relay streams lock")
+                .insert(stream_id, stream);
             dispatch(
                 &connection,
                 HostToRelay::Data {
@@ -453,7 +503,7 @@ mod tests {
             sibling.recv().await,
             Some(Chunk::Data { sequence: 1, .. })
         ));
-        assert!(receivers.lanes[0].try_recv().is_err());
+        assert!(receivers.try_next(&mut 0).is_none());
         dispatch(
             &connection,
             HostToRelay::Data {
@@ -466,7 +516,7 @@ mod tests {
         .unwrap();
         assert!(live.cancel.is_cancelled());
         assert!(
-            matches!(receivers.lanes[0].recv().await, Some(RelayToHost::Failure { stream_id:2, error }) if error.code == ErrorCode::InvalidRequest)
+            matches!(receivers.next(&mut 0).await, Some(RelayToHost::Failure { stream_id:2, error }) if error.code == ErrorCode::InvalidRequest)
         );
         assert!(!connection.cancel.is_cancelled());
     }

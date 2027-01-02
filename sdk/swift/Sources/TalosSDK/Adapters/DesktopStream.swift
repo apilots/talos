@@ -62,8 +62,8 @@ extension URLSessionWebSocketTask: DesktopSocket {}
 extension GatewayClient {
     /// The upgrade is credential-free. Admission is the first and only text frame.
     public func connectDesktop(_ grant: Wire.DesktopViewGrant) async throws -> DesktopStream {
-        try await connectDesktop(grant) { request in
-            let task = http.session.webSocketTask(with: request)
+        try await openDesktop(grant) { session, request in
+            let task = session.webSocketTask(with: request)
             task.maximumMessageSize = DesktopStream.frameLimit
             task.resume()
             return task
@@ -71,13 +71,26 @@ extension GatewayClient {
     }
 
     func connectDesktop(_ grant: Wire.DesktopViewGrant, open: (URLRequest) -> any DesktopSocket) async throws -> DesktopStream {
+        try await openDesktop(grant) { _, request in open(request) }
+    }
+
+    private func openDesktop(
+        _ grant: Wire.DesktopViewGrant, open: (URLSession, URLRequest) -> any DesktopSocket
+    ) async throws -> DesktopStream {
         try Task.checkCancellation()
         guard !grant.ticket.isEmpty, !grant.streamId.isEmpty, let token = http.desktopAccessToken else {
             throw ServiceError.invalidRequest
         }
         let query = [URLQueryItem(name: "streamId", value: grant.streamId)]
         let route = try http.makeRequest("GET", "/v1/desktop/stream", query, nil, [:])
-        guard var parts = route.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
+        let product: ComputerConnectionManager.ProductRequest?
+        do {
+            product = try await routeManager?.prepareDesktop(route, session: http.session, grant: grant)
+        } catch {
+            throw HTTPClient.failure(error)
+        }
+        let signed = product?.request ?? route
+        guard var parts = signed.url.flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else {
             throw ServiceError.invalidRequest
         }
         // makeRequest permits HTTP only for the package's loopback test origin.
@@ -88,35 +101,96 @@ extension GatewayClient {
         parts.scheme = scheme
         parts.path = ""
         parts.query = nil
-        request.setValue(parts.string, forHTTPHeaderField: "Origin")
-        let payload = try JSONEncoder().encode(["ticket": grant.ticket, "accessToken": token])
+        let payload: Data
+        if let product, product.kind != .native {
+            guard let session = signed.value(forHTTPHeaderField: "x-talos-route-session"),
+                  let proof = signed.value(forHTTPHeaderField: "x-talos-device-proof") else {
+                throw ServiceError.unauthorized
+            }
+            payload = try JSONEncoder().encode(["ticket": grant.ticket, "routeSession": session, "deviceProof": proof])
+        } else {
+            request.setValue(parts.string, forHTTPHeaderField: "Origin")
+            var admission = ["ticket": grant.ticket, "accessToken": token]
+            if product != nil {
+                guard let proof = signed.value(forHTTPHeaderField: "x-talos-device-proof") else {
+                    throw ServiceError.unauthorized
+                }
+                admission["deviceProof"] = proof
+            }
+            payload = try JSONEncoder().encode(admission)
+        }
         guard payload.count <= 8192 else { throw ServiceError.invalidRequest }
-        let socket = open(request)
+        try Task.checkCancellation()
+        let socket = open(product?.session ?? http.session, request)
+        var trackingID: UUID?
         do {
-            try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
+            if let product {
+                try await routeManager?.checkProduct(product)
+                trackingID = try await routeManager?.trackProduct(product) { socket.cancel() }
+            }
+            try await withTaskCancellationHandler {
+                try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
+            } onCancel: { socket.cancel() }
+            if let product, let trackingID {
+                try await routeManager?.desktopAdmitted(trackingID, product: product)
+            }
             try Task.checkCancellation()
         } catch {
             socket.cancel()
+            if let trackingID { await routeManager?.finishProduct(trackingID) }
+            if let product, let routeManager {
+                let mapped = await routeManager.failProduct(product, error: error)
+                throw HTTPClient.failure(mapped)
+            }
             throw HTTPClient.failure(error)
         }
+        let admittedProduct = product?.afterDesktopAdmission
         let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(64))
         let reader = Task {
             defer { socket.cancel() }
             do {
                 while !Task.isCancelled {
-                    guard case .data(let bytes) = try await socket.receive(),
+                    let message = try await socket.receive()
+                    if let admittedProduct, let routeManager {
+                        try await routeManager.checkProduct(admittedProduct)
+                    }
+                    guard case .data(let bytes) = message,
                           !bytes.isEmpty, bytes.count <= DesktopStream.frameLimit else {
                         throw ServiceError.invalidResponse
                     }
                     guard case .enqueued = sink.yield(bytes) else { throw ServiceError.network }
                 }
+                if let admittedProduct, let routeManager {
+                    try await routeManager.checkProduct(admittedProduct)
+                }
                 sink.finish()
-            } catch { sink.finish(throwing: HTTPClient.failure(error)) }
+            } catch {
+                if let admittedProduct, let routeManager {
+                    let mapped = await routeManager.failProduct(admittedProduct, error: error)
+                    sink.finish(throwing: HTTPClient.failure(mapped))
+                } else {
+                    sink.finish(throwing: HTTPClient.failure(error))
+                }
+            }
         }
-        sink.onTermination = { _ in reader.cancel(); socket.cancel() }
-        return DesktopStream(frames: frames, output: { bytes in
-            do { try await socket.send(.data(bytes)) }
-            catch { throw HTTPClient.failure(error) }
+        sink.onTermination = { [trackingID, routeManager] _ in
+            reader.cancel()
+            socket.cancel()
+            if let trackingID { Task { await routeManager?.finishProduct(trackingID) } }
+        }
+        return DesktopStream(frames: frames, output: { [admittedProduct, routeManager] bytes in
+            do {
+                if let admittedProduct, let routeManager {
+                    try await routeManager.checkProduct(admittedProduct)
+                }
+                try await socket.send(.data(bytes))
+            } catch {
+                if let admittedProduct, let routeManager {
+                    let mapped = await routeManager.failProduct(admittedProduct, error: error)
+                    throw HTTPClient.failure(mapped)
+                }
+                throw HTTPClient.failure(error)
+            }
         }, stop: { [http] in
             sink.finish()
             withExtendedLifetime(http) {}

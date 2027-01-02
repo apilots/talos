@@ -19,7 +19,7 @@ private final class Gateway: GatewayFixture, @unchecked Sendable {
         case ("GET", "/health", nil, nil):
             return reply(#"{"status":"healthy","service":"talos-connections","auth_enabled":true,"cloud_auth_url":"https://cloud.talos.love"}"#)
         case ("GET", "/v1/capabilities", nil, nil):
-            payload = #"{"relay":true}"#
+            payload = #"{"relay":true,"computerRoutes":{"versions":[1]}}"#
         case ("POST", "/v1/auth/login/start", nil, nil):
             guard body() as? [String: String] == ["client_kind": "mobile", "client_name": "Talos iOS"] else {
                 return reject()
@@ -92,7 +92,8 @@ struct OrdinarySessionTests {
         let vault = TestVault()
         let connections = TalosClient(
             http: Gateway.http("integration"),
-            profile: .init(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile)
+            profile: .init(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile),
+            automaticDevice: false
         )
         let account = AccountCoordinator(service: connections, vault: vault,
                                          clearDrafts: { try SessionDraftStore.removeAll(userID: $0, root: root) },

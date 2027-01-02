@@ -1,4 +1,4 @@
-import { createBrowserTalosClient, TalosApiError } from "@talos/sdk-browser";
+import { createBrowserTalosClient, deferredWebCryptoRoutes, TalosApiError } from "@talos/sdk-browser";
 
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -6,6 +6,8 @@ import { bindComputerRequests, bindComputerTarget, deferProductClient } from "./
 import { actorCredentialsFromToken, createDesktopTalosClient, getDesktopBridge } from "./desktop-client";
 import { desktopProductOwner, withManagementTimeout, type ProductTarget } from "./desktop-owner";
 import { productComputer, productQueries, type SessionDetail } from "./computer-queries";
+import { installPreviewResources } from "./preview-resources";
+import { routeDevice } from "./route-device";
 import { resolveServerBaseUrl } from "./server-base-url";
 import { useAppStore, getConnectionSettings } from "@/shared/store/app-store";
 
@@ -81,10 +83,71 @@ export type TalosClientFactory = () => TalosWebClient;
 
 let clientFactory: TalosClientFactory | undefined;
 
+let webRoutes: { client: BrowserTalosClient; matches: () => boolean; dispose: () => void } | undefined;
+
+function installWebComputerRoutes() {
+  const connection = getConnectionSettings();
+  const baseUrl = resolveServerBaseUrl();
+  if (getDesktopBridge() || connection.authStatus !== "authenticated" || !connection.authToken.trim() ||
+      !connection.userId || new URL(baseUrl).protocol !== "https:") {
+    throw new Error("Computer routes require an authenticated Web account over HTTPS.");
+  }
+  const scope = connectionScope(connection);
+  const matches = () => {
+    const current = getConnectionSettings();
+    return current.authStatus === "authenticated" && Boolean(current.authToken.trim()) &&
+      connectionScope(current) === scope && resolveServerBaseUrl() === baseUrl && !getDesktopBridge();
+  };
+  const deviceScope = JSON.stringify([new URL(baseUrl).origin, connection.userId]);
+  const computerRoutes = deferredWebCryptoRoutes(deviceScope, () => routeDevice(deviceScope));
+  webRoutes?.dispose();
+  const cleanup = { resources: () => {} };
+  const client: BrowserTalosClient = createBrowserTalosClient({
+    baseUrl,
+    computerRoutes: {
+      ...computerRoutes,
+      onInvalidateAuth: () => {
+        computerRoutes.onInvalidateAuth?.();
+        cleanup.resources();
+      },
+      policy: { ...computerRoutes.policy, allowStandalone: true },
+    },
+    getUserId: () => webRoutes?.client === client && matches() ? connection.userId : undefined,
+    getToken: () => {
+      if (webRoutes?.client !== client || !matches()) throw new DOMException("The account changed.", "AbortError");
+      return getConnectionSettings().authToken;
+    },
+  });
+  cleanup.resources = installPreviewResources(client);
+  const network = new AbortController();
+  const changed = () => client.computerRoutes?.notifyNetworkChange();
+  const options = { signal: network.signal };
+  globalThis.addEventListener?.("online", changed, options);
+  globalThis.addEventListener?.("offline", changed, options);
+  (globalThis.navigator as Navigator & { connection?: EventTarget })?.connection?.addEventListener("change", changed, options);
+  const unsubscribe = useAppStore.subscribe(() => { if (!matches()) dispose(); });
+  function dispose() {
+    unsubscribe();
+    network.abort();
+    cleanup.resources();
+    if (webRoutes?.client === client) webRoutes = undefined;
+    client.computerRoutes?.invalidateAuth();
+  }
+  webRoutes = { client, matches, dispose };
+  return webRoutes;
+}
+
 /** Use the authenticated management Server in both shells. Desktop owns its fixed HTTP relay. */
 function getServerTalosClient() {
   const scope = connectionScope(getConnectionSettings());
   const desktop = getDesktopBridge();
+  if (!desktop && webRoutes) {
+    if (webRoutes.matches()) return webRoutes.client;
+    webRoutes.dispose();
+  }
+  const connection = getConnectionSettings();
+  if (!desktop && connection.authStatus === "authenticated" && connection.authToken.trim() && connection.userId &&
+      new URL(resolveServerBaseUrl()).protocol === "https:") return installWebComputerRoutes().client;
   const client = createBrowserTalosClient({
     baseUrl: desktop ? DESKTOP_CLOUD_ORIGIN : resolveServerBaseUrl(),
     getToken: () => getAuthTokenForRequests(scope),

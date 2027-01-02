@@ -7,7 +7,9 @@ use talos_auth::{
     RequestIdentity, UserRole, UserType,
 };
 use talos_config::{Config, TalosPaths, YamlConfigStore};
-use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
+use talos_connections::{
+    run_device_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::SqliteStorage;
 use tokio_util::sync::CancellationToken;
@@ -60,22 +62,14 @@ struct DesktopFixture {
 
 impl DesktopFixture {
     async fn new() -> Self {
-        Self::with_auth(Arc::new(TestAuth), None).await
-    }
-
-    async fn with_auth(gateway_auth: Arc<dyn AuthService>, cloud_api: Option<String>) -> Self {
-        Self::with_auth_and_llm(gateway_auth, cloud_api, None).await
+        Self::setup(None).await
     }
 
     async fn with_llm(llm: talos_config::LlmConfig) -> Self {
-        Self::with_auth_and_llm(Arc::new(TestAuth), None, Some(llm)).await
+        Self::setup(Some(llm)).await
     }
 
-    async fn with_auth_and_llm(
-        gateway_auth: Arc<dyn AuthService>,
-        cloud_api: Option<String>,
-        llm: Option<talos_config::LlmConfig>,
-    ) -> Self {
+    async fn setup(llm: Option<talos_config::LlmConfig>) -> Self {
         // The actual execution directory picker is confined to the process HOME.
         // Keep all product state in an owned temporary child of that boundary.
         let home = tempfile::Builder::new()
@@ -90,19 +84,21 @@ impl DesktopFixture {
 
         let conn_db = paths.data_dir.join("connections.db");
         let conn_storage = SqliteStorage::new(conn_db.to_str().unwrap()).await.unwrap();
-        run_migrations(conn_storage.pool()).await.unwrap();
+        run_device_migrations(conn_storage.pool()).await.unwrap();
+        let cloud = crate::tests::native::TestCloudAuth::start().await;
         let connections = ConnectionsServer::new(
             ConnectionsStore::new(conn_storage.pool().clone()),
-            gateway_auth,
+            cloud.service(),
             ConnectionsConfig::default(),
         );
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let stop = CancellationToken::new();
-        let router = connections.router(stop.clone());
+        let router = crate::tests::signed_client(connections.router(stop.clone()));
         let shutdown = stop.clone();
         let server = tokio::spawn(async move {
+            let _cloud = cloud;
             axum::serve(listener, router)
                 .with_graceful_shutdown(shutdown.cancelled_owned())
                 .await
@@ -111,10 +107,6 @@ impl DesktopFixture {
 
         let mut config = Config::default().with_runtime_paths(paths);
         config.apply_derived_paths();
-        if let Some(cloud_api) = cloud_api {
-            config.cloud.api_base_url = cloud_api;
-            config.gateway.auth = true;
-        }
         if let Some(llm) = llm {
             config.llm = llm;
         } else {

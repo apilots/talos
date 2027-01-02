@@ -849,6 +849,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cloudflare"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1678b3295890df5895480a7c080430e73df2b7101f1763f62a3b32dd532f1d37"
+dependencies = [
+ "chrono",
+ "http",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "serde_with",
+ "thiserror 2.0.18",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2330,6 +2349,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -5604,15 +5625,20 @@ dependencies = [
  "futures-util",
  "hyper",
  "hyper-util",
+ "image",
+ "libc",
  "opendal",
+ "pkcs8",
  "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "subtle",
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
@@ -5768,9 +5794,12 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "cloudflare",
  "futures-util",
+ "httpdate",
  "rand 0.8.5",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5781,6 +5810,7 @@ dependencies = [
  "talos-error",
  "talos-logging",
  "talos-relay-server",
+ "talos-sdk",
  "talos-storage",
  "talos-types",
  "tempfile",
@@ -5797,10 +5827,15 @@ dependencies = [
 name = "talos-connections-bin"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "talos-auth",
  "talos-config",
  "talos-connections",
  "talos-error",
+ "talos-fs",
  "talos-logging",
  "talos-storage",
  "tokio",
@@ -5921,11 +5956,13 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "http-range-header",
+ "image",
  "opendal",
  "percent-encoding",
  "serde",
  "serde_html_form",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "subtle",
  "talos-agent",
@@ -6290,9 +6327,12 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "futures-util",
+ "libc",
  "reqwest 0.12.28",
+ "ring",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "talos-agent-api",
  "talos-app-protocol",
  "talos-auth",
@@ -6555,15 +6595,18 @@ dependencies = [
 name = "talos-types"
 version = "0.1.25-SNAPSHOT"
 dependencies = [
+ "base64 0.22.1",
  "bytes",
  "chrono",
  "schemars 0.8.22",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "talos-auth",
  "talos-config",
  "talos-error",
  "ts-rs",
+ "url",
  "uuid",
 ]
 

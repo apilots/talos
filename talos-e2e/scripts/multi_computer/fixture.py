@@ -1,6 +1,7 @@
 """Real talos-connections + multi-computer talos-server fixture over HTTP/WSS Relay."""
 
 from copy import deepcopy
+import base64
 import hashlib
 import json
 import os
@@ -29,6 +30,9 @@ from e2e_net import (
     caddy_env,
     create_test_server_certificate,
     http_json_response,
+    signed_computer_headers,
+    register_connections_origin,
+    forget_connections_enrollments,
     require as net_require,
     wait_for as net_wait_for,
     write_ingress_caddyfile,
@@ -188,6 +192,8 @@ class Cluster:
         self.cloud_port = free_port()
         self.url = f"http://127.0.0.1:{self.connections_port}"
         self.connections_url = f"https://127.0.0.1:{self.tls_port}"
+        register_connections_origin(self.url)
+        register_connections_origin(self.connections_url)
         self.cloud_url = f"http://127.0.0.1:{self.cloud_port}"
         self.connections_home = self.root / "connections"
         self.server_home = self.connections_home
@@ -215,6 +221,33 @@ class Cluster:
     def key(self):
         self._ensure_cert()
         return self._key
+
+    def web_session(self, user):
+        """The SDK and Python fixture are distinct devices, even for the same account."""
+        started = data(http(self.url + "/v1/auth/login/start",
+                            {"client_name": "Web acceptance", "client_kind": "web"}))
+        login = started["login_id"]
+        approved = http(self.cloud_url + "/v1/auth/device/approve",
+                        {"session_id": login, "user_code": started["user_code"]},
+                        self.users[user]["access_token"])
+        require(approved.get("status") == "approved", "Web device login approval failed")
+        status = self.url + "/v1/auth/login/status?" + urllib.parse.urlencode({"login_id": login})
+        return wait_for(lambda: data(http(status)).get("access_token"), "Web device login")
+
+    def web_origin(self, upstream_port):
+        """Run the browser through the real HTTPS SDK path, with a per-run key."""
+        proxy = TlsTcpProxy(self.cert, self.key, upstream_port, host="127.0.0.1")
+        self.processes.append(proxy)
+        origin = f"https://127.0.0.1:{proxy.port}"
+        self.connections_allowed_origins.append(origin)
+        return origin
+
+    def web_spki(self):
+        public = subprocess.run(["openssl", "x509", "-in", str(self.cert), "-pubkey", "-noout"],
+                                capture_output=True, check=True).stdout
+        der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "der"], input=public,
+                             capture_output=True, check=True).stdout
+        return base64.b64encode(hashlib.sha256(der).digest()).decode()
 
     def start_process(self, name, argv, env=None):
         with (REPORT / f"{name}.log").open("ab") as output:
@@ -338,6 +371,8 @@ class Cluster:
             require("access_token" in self.users[user], "Cloud login failed; inspect Cloud log")
 
     def start_connections_server(self):
+        forget_connections_enrollments(self.url)
+        forget_connections_enrollments(self.connections_url)
         self.connections_env = self.config(
             self.connections_home,
             {},
@@ -467,6 +502,8 @@ class Cluster:
         server_bin = _resolve_binary("TALOS_E2E_SERVER_BIN", "talos-rs/target/debug/talos-server")
         proc = self.start_process(name, [server_bin], env)
         node_url = f"http://127.0.0.1:{port}"
+        # The local Server forwards the caller's signed request to Connections.
+        register_connections_origin(node_url, control_origin=self.url)
         record = {
             "name": name,
             "owner": owner,
@@ -698,7 +735,10 @@ class Cluster:
             f"Authorization: Bearer {token}",
         ]
         if node_id is not None:
-            cmd.extend(["-H", f"x-talos-computer: {self.resolve_node_id(node_id)}"])
+            signed = signed_computer_headers(url, token, self.resolve_node_id(node_id))
+            for name, value in signed.items():
+                if name.lower() != "authorization":
+                    cmd.extend(["-H", f"{name}: {value}"])
         cmd.append(url)
         process = subprocess.Popen(
             cmd,

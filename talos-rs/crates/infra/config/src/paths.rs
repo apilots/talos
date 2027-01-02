@@ -70,7 +70,15 @@ impl TalosPaths {
             &self.logs_dir,
             &self.data_dir,
         ] {
-            std::fs::create_dir_all(dir).map_err(|err| {
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            if dir == &self.talos_home {
+                // A newly created home must protect the device key directory
+                // even on systems with a group-writable default umask.
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.recursive(true).create(dir).map_err(|err| {
                 let diagnostic = format!("create talos runtime dir {}: {}", dir.display(), err);
                 TalosError::internal_with_source(
                     "Create talos runtime dir; technical details were withheld.",

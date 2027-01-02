@@ -7,7 +7,7 @@ import {
   type SessionOwnerKind,
 } from "./generated/app-protocol";
 
-export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
+export type HttpMethod = "HEAD" | "GET" | "POST" | "PATCH" | "DELETE" | "PUT";
 
 export interface FileUploadProgress {
   loadedBytes: number;
@@ -20,11 +20,13 @@ export interface FileUploadOptions {
 }
 
 export interface HttpRequestOptions {
+  /** Called for every physical send, after encoding multipart bodies and SSE cursors. */
+  signNativeRequest?: (binding: string) => Promise<string>;
   /** Omit account credentials and bypass signed-in session recovery. */
   anonymous?: boolean;
   cache?: "no-store";
   /** Defaults to an enveloped Talos API response. */
-  responseType?: "json" | "partialBytes";
+  responseType?: "json" | "partialBytes" | "resource";
   method?: HttpMethod;
   body?: string | FormData;
   headers?: Record<string, string>;

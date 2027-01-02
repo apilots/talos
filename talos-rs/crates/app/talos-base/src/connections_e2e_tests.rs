@@ -14,7 +14,9 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use talos_app_protocol::relay::RelayRequestIdentity;
 use talos_auth::{Actor, AuthService, RequestIdentity, UserRole, UserType};
-use talos_connections::{run_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore};
+use talos_connections::{
+    run_device_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway_http::{relay::RelayMediaHandler, SelectedComputer};
 use talos_storage::SqliteStorage;
@@ -112,6 +114,7 @@ async fn send_http<B: Serialize>(
 }
 
 async fn open_desktop_ws(
+    computer: &str,
     ws_client: &reqwest::Client,
     addr: std::net::SocketAddr,
     stream_id: &str,
@@ -131,7 +134,8 @@ async fn open_desktop_ws(
         .into_websocket()
         .await
         .unwrap();
-    let auth = json!({ "ticket": ticket, "accessToken": token }).to_string();
+    let proof = crate::tests::desktop_proof(token, computer, stream_id, ticket).await;
+    let auth = json!({ "ticket": ticket, "accessToken": token, "deviceProof":proof }).to_string();
     socket.send(WsMessage::Text(auth)).await.unwrap();
     socket
 }
@@ -170,10 +174,11 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud.service(),
         ConnectionsConfig::default(),
     );
 
@@ -181,7 +186,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}");
-    let router = server.router(shutdown.clone());
+    let router = crate::tests::signed_client(server.router(shutdown.clone()));
     let ending = shutdown.clone();
     let server_task = tokio::spawn(async move {
         axum::serve(listener, router)
@@ -359,6 +364,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     );
 
     let mut ws1 = open_desktop_ws(
+        &node_id,
         &ws_client,
         addr,
         &grant.stream_id,
@@ -385,6 +391,7 @@ async fn connections_server_client_and_relay_host_work_end_to_end() {
     assert_eq!(echoed, b"host:click-1");
 
     let mut ws2 = open_desktop_ws(
+        &node_id,
         &ws_client,
         addr,
         &grant.stream_id,
@@ -444,10 +451,11 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud.service(),
         ConnectionsConfig::default(),
     );
 
@@ -455,7 +463,7 @@ async fn server_product_outbound_relay_serves_models_and_sessions_end_to_end() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}");
-    let router = server.router(shutdown.clone());
+    let router = crate::tests::signed_client(server.router(shutdown.clone()));
     let ending = shutdown.clone();
     let server_task = tokio::spawn(async move {
         axum::serve(listener, router)
@@ -624,17 +632,18 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let conn_storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
         .unwrap();
-    run_migrations(conn_storage.pool()).await.unwrap();
+    run_device_migrations(conn_storage.pool()).await.unwrap();
+    let cloud = crate::tests::native::TestCloudAuth::start().await;
     let server = ConnectionsServer::new(
         ConnectionsStore::new(conn_storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud.service(),
         ConnectionsConfig::default(),
     );
     let shutdown = CancellationToken::new();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}");
-    let router = server.router(shutdown.clone());
+    let router = crate::tests::signed_client(server.router(shutdown.clone()));
     let ending = shutdown.clone();
     let server_task = tokio::spawn(async move {
         axum::serve(listener, router)
@@ -840,6 +849,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     let grant: DesktopViewGrant = decode_success(&open_bytes);
 
     let mut bob_ws = open_desktop_ws(
+        &node_id,
         &ws_client,
         addr,
         &grant.stream_id,
@@ -856,6 +866,7 @@ async fn desktop_relay_delegated_auth_works_end_to_end_with_real_host() {
     ));
 
     let mut alice_ws = open_desktop_ws(
+        &node_id,
         &ws_client,
         addr,
         &grant.stream_id,

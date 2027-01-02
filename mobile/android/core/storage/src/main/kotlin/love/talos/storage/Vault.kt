@@ -30,11 +30,8 @@ interface Vault {
     suspend fun clear()
 }
 
-/** A fixed Connections origin. Bind each value to the account, computer and route it was saved for. */
-class DeviceVault(context: Context) : Vault {
-    private val prefs = context.getSharedPreferences("private_v1", Context.MODE_PRIVATE)
-    private val io = Dispatchers.IO.limitedParallelism(1)
-    private val alias = "talos.device.v1"
+internal class SealedValues(context: Context, name: String, private val alias: String) {
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     private val keys by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
 
     private fun key(): SecretKey = (keys.getKey(alias, null) as? SecretKey) ?: run {
@@ -45,7 +42,7 @@ class DeviceVault(context: Context) : Vault {
             .apply { init(spec) }.generateKey()
     }
 
-    private fun put(name: String, value: JSONObject?) {
+    fun put(name: String, value: JSONObject?) {
         val edit = prefs.edit()
         if (value == null) edit.remove(name)
         else {
@@ -58,7 +55,7 @@ class DeviceVault(context: Context) : Vault {
         check(edit.commit())
     }
 
-    private fun get(name: String): JSONObject? {
+    fun get(name: String): JSONObject? {
         val data = Base64.decode(prefs.getString(name, null) ?: return null, Base64.NO_WRAP)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
@@ -66,12 +63,30 @@ class DeviceVault(context: Context) : Vault {
         return JSONObject(String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8))
     }
 
+    fun removeMatching(matches: (String) -> Boolean) {
+        val edit = prefs.edit()
+        prefs.all.keys.filter(matches).forEach { edit.remove(it) }
+        check(edit.commit())
+    }
+
+    fun clear() {
+        val cleared = prefs.edit().clear().commit()
+        keys.deleteEntry(alias)
+        check(cleared)
+    }
+}
+
+/** A fixed Connections origin. Bind each value to the account, computer and route it was saved for. */
+class DeviceVault(context: Context) : Vault {
+    private val values = SealedValues(context, "private_v1", "talos.device.v1")
+    private val io = Dispatchers.IO.limitedParallelism(1)
+
     override suspend fun credential() = withContext(io) {
-        get("account")?.let { Credential(it.getString("id"), it.getString("username"), it.getString("token")) }
+        values.get("account")?.let { Credential(it.getString("id"), it.getString("username"), it.getString("token")) }
     }
 
     override suspend fun save(credential: Credential) = withContext(io) {
-        put("account", JSONObject().put("id", credential.userId)
+        values.put("account", JSONObject().put("id", credential.userId)
             .put("username", credential.username).put("token", credential.token))
     }
 
@@ -79,7 +94,7 @@ class DeviceVault(context: Context) : Vault {
         JSONArray(listOf(user, computer, session)).toString()
 
     override suspend fun read(user: String, computer: String, session: String?) = withContext(io) {
-        get(route(user, computer, session))?.let {
+        values.get(route(user, computer, session))?.let {
             Draft(it.getString("text"), it.optString("request").ifEmpty { null },
                 it.optString("session").ifEmpty { null }, it.optString("turn").ifEmpty { null },
                 decodeAttachments(it.optString("files").ifEmpty { null }),
@@ -101,24 +116,18 @@ class DeviceVault(context: Context) : Vault {
                 .put("activation", draft.activation?.let(::encodeMode))
                 .put("route", draft.route?.name).put("activeTurn", draft.activeTurn)
                 .put("options", encodeProviderOptions(draft.options)).put("git", draft.gitPlacement?.let(::encodeGit))
-        put(route(user, computer, session), data)
+        values.put(route(user, computer, session), data)
     }
 
     override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) = withContext(io) {
-        val edit = prefs.edit().remove(route(user, computer, rootKey))
-        for (key in prefs.all.keys) {
-            if (!key.startsWith("[")) continue
+        val root = route(user, computer, rootKey)
+        values.removeMatching { key ->
+            if (!key.startsWith("[")) return@removeMatching false
             val path = JSONArray(key)
-            if (path.optString(0) == user && path.optString(1) == computer && path.optString(2).startsWith(sidePrefix)) {
-                edit.remove(key)
-            }
+            key == root || (path.optString(0) == user && path.optString(1) == computer &&
+                path.optString(2).startsWith(sidePrefix))
         }
-        check(edit.commit())
     }
 
-    override suspend fun clear() = withContext(io) {
-        val cleared = prefs.edit().clear().commit()
-        keys.deleteEntry(alias)
-        check(cleared)
-    }
+    override suspend fun clear() = withContext(io) { values.clear() }
 }

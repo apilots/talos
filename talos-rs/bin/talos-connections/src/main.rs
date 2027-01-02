@@ -1,13 +1,21 @@
 //! Standalone binary entrypoint for `talos-connections`.
 
+mod cloudflare;
+mod devices;
+mod private_file;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use talos_auth::{AuthService, CloudAuthService, CloudLoginService, UserService};
-use talos_config::{connections_service::ServiceConfig, TalosPaths};
+use talos_config::{
+    connections_service::{PublicForwarder, ServiceConfig},
+    TalosPaths,
+};
 use talos_connections::{
-    inspect_database_read_only, run_migrations, ConnectionsConfig, ConnectionsServer,
-    ConnectionsStore,
+    inspect_database_read_only, inspect_route_database_read_only, run_device_migrations,
+    run_route_migrations, ConnectionsConfig, ConnectionsServer, ConnectionsStore,
+    PublicForwarderKind,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::SqliteStorage;
@@ -36,26 +44,43 @@ async fn run() -> TalosResult<()> {
     let talos_paths = TalosPaths::resolve();
     let config = ServiceConfig::load(&talos_paths)?;
     let _log_guard = talos_logging::init_with_config(config.logging, &config.timezone)?;
+    let connections = config.connections;
+    let public_forwarder = match connections.public_forwarder {
+        PublicForwarder::Native => PublicForwarderKind::Native,
+        PublicForwarder::Cloudflare => PublicForwarderKind::Cloudflare,
+    };
+    let pilot = cloudflare::Pilot::load(public_forwarder)?;
+    let approval_path =
+        devices::approval_path(std::env::var_os("TALOS_CONNECTIONS_ROUTE_DEVICES_FILE"))?;
     let db_path = talos_paths.data_dir.join("talos-connections.db");
-    inspect_database_read_only(&db_path).await?;
+    if pilot.is_some() {
+        inspect_route_database_read_only(&db_path).await?;
+    } else {
+        inspect_database_read_only(&db_path).await?;
+    }
     let db_str = db_path
         .to_str()
         .ok_or_else(|| TalosError::internal("Connections database path is not valid UTF-8."))?;
     let storage = SqliteStorage::new(db_str).await?;
-    run_migrations(storage.pool()).await?;
-
     let store = ConnectionsStore::new(storage.pool().clone());
+    let manager = if let Some(pilot) = pilot {
+        let manager = pilot.into_manager(store.clone(), connections.cloudflare_tunnel_quota)?;
+        run_route_migrations(storage.pool()).await?;
+        Some(manager)
+    } else {
+        run_device_migrations(storage.pool()).await?;
+        None
+    };
     let cloud_auth = Arc::new(
         CloudAuthService::new(config.cloud.api_base_url.clone())
-            .with_introspection_ttl(config.cloud.auth.introspection_cache_ttl_seconds),
+            .with_sharded_introspection_cache(config.cloud.auth.introspection_cache_ttl_seconds),
     );
     let auth: Arc<dyn AuthService> = cloud_auth.clone();
     let user_service: Arc<dyn UserService> = cloud_auth;
     let cloud_login = Arc::new(CloudLoginService::without_local_cache(
-        config.cloud.api_base_url,
+        config.cloud.api_base_url.clone(),
     ));
     let webui_dir = resolve_webui_dir();
-    let connections = config.connections;
     let server = ConnectionsServer::new(
         store,
         auth,
@@ -65,8 +90,10 @@ async fn run() -> TalosResult<()> {
             public_origin: Some(connections.base_url),
             trust_forwarded_proto: connections.trust_forwarded_proto,
             listener_tls: false,
+            auth_issuer: Some(config.cloud.api_base_url),
             cloud_auth_url: Some(config.cloud.web_base_url),
             allowed_origins: connections.allowed_origins,
+            public_forwarder,
             ..Default::default()
         },
     )
@@ -75,7 +102,22 @@ async fn run() -> TalosResult<()> {
     .with_webui_dir(webui_dir);
 
     let addr = resolve_listen_addr(&config.gateway.host, config.gateway.port).await?;
+    let server = if let Some(manager) = manager {
+        let report = manager.recover_on_startup().await?;
+        if report.stuck_cleanup_jobs > 0 {
+            warn!(
+                stuck = report.stuck_cleanup_jobs,
+                "Cloudflare cleanup needs operator attention"
+            );
+        }
+        server.with_tunnel_lifecycle(manager)
+    } else {
+        server
+    };
     let shutdown = CancellationToken::new();
+    if let Some(path) = approval_path {
+        devices::watch(&server, path, shutdown.child_token())?;
+    }
     let signal_shutdown = shutdown.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
@@ -83,7 +125,9 @@ async fn run() -> TalosResult<()> {
     });
 
     info!(address = %addr, "Starting talos-connections");
-    server.serve(addr, shutdown).await
+    let result = server.serve(addr, shutdown.clone()).await;
+    shutdown.cancel();
+    result
 }
 
 async fn resolve_listen_addr(host: &str, port: u16) -> TalosResult<SocketAddr> {

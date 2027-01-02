@@ -342,7 +342,7 @@ impl TimelineReaders {
         }
     }
 
-    pub async fn shutdown(&self) {
+    fn stop_readers(&self) -> HashMap<String, tokio::task::JoinHandle<()>> {
         let tasks = {
             let mut readers = self.0.lock().expect("timeline readers lock");
             readers.closed = true;
@@ -351,7 +351,16 @@ impl TimelineReaders {
         for task in tasks.values() {
             task.abort();
         }
-        for task in tasks.into_values() {
+        tasks
+    }
+
+    /// Reject new subscriptions and cancel active readers without awaiting their tasks.
+    pub fn abort(&self) {
+        drop(self.stop_readers());
+    }
+
+    pub async fn shutdown(&self) {
+        for task in self.stop_readers().into_values() {
             let _ = task.await;
         }
     }

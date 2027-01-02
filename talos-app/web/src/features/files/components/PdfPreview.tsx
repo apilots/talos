@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePdfSource } from "@/shared/ui/usePdfSource";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
@@ -8,17 +9,9 @@ import type { FilePreviewPosition } from "@/shared/store/workspace-window";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-function usePdfSource(url: string) {
-  const options = useMemo(() => {
-    const base = new URL(`${import.meta.env.BASE_URL}pdf/`, window.location.href).href;
-    return { cMapUrl: `${base}cmaps/`, wasmUrl: `${base}wasm/`, standardFontDataUrl: `${base}standard_fonts/` };
-  }, []);
-  const file = useMemo(() => ({ url, withCredentials: false }), [url]);
-  return { file, options };
-}
-
 export function PdfCover({ url, fallback }: { url: string; fallback: ReactNode }) {
   const source = usePdfSource(url);
+  if (!source) return fallback;
   return <Document {...source} onPassword={respond => respond(null)} loading={fallback} error={fallback} suspense={false}>
     <Page pageNumber={1} width={420} devicePixelRatio={1} loading={fallback} error={fallback}
       renderAnnotationLayer={false} renderTextLayer={false} />
@@ -34,12 +27,15 @@ export default function PdfPreview({ url, resourcePath, position, onPositionChan
   const [pages, setPages] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(400);
+  const source = usePdfSource(url);
+  const ready = Boolean(source);
   useEffect(() => {
     if (!container.current) return;
     const resize = new ResizeObserver(([entry]) => { if (entry.contentRect.width) setWidth(Math.max(160, entry.contentRect.width - 32)); });
     resize.observe(container.current); return () => resize.disconnect();
-  }, []);
-  const source = usePdfSource(url);
+  }, [ready]);
+  if (source === null) return <p role="status">{t("preview.loading")}</p>;
+  if (!source) return <p role="alert">{t("preview.loadFailed")}</p>;
   const update = (page: number, scale: number) => { setPage(page); setScale(scale); onPositionChange?.({ kind: "pdf", resourcePath, page, scale }); };
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="flex shrink-0 items-center justify-center gap-3 border-b border-divider p-2 text-xs">

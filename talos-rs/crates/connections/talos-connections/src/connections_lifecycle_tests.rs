@@ -212,11 +212,12 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("connections.db");
     let storage = SqliteStorage::new(db_path.to_str().unwrap()).await.unwrap();
-    run_migrations(storage.pool()).await.unwrap();
+    run_device_migrations(storage.pool()).await.unwrap();
 
+    let cloud_v1 = TestCloudAuth::start().await;
     let server_v1 = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud_v1.service(),
         ConnectionsConfig::default(),
     );
     let shutdown_v1 = CancellationToken::new();
@@ -230,16 +231,16 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
             .await
             .unwrap();
     });
-    let h1 = TestHarness {
-        addr: addr_v1,
-        base_url: format!("http://{addr_v1}"),
-        client: reqwest::Client::builder()
+    let h1 = TestHarness::attach_server(
+        addr_v1,
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap(),
-        shutdown: shutdown_v1.clone(),
-        store: server_v1.directory().store().clone(),
-    };
+        shutdown_v1.clone(),
+        server_v1.directory().store().clone(),
+        Some(cloud_v1),
+    );
 
     let comp = h1.create_computer("alice-token", "Workstation").await;
     let node_id = comp.node.node_id.clone();
@@ -320,9 +321,10 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
     // Simulate process restart against the same SQLite store (still holding fresh lease & heartbeat).
     shutdown_v1.cancel();
     task_v1.await.unwrap();
+    let cloud_v2 = TestCloudAuth::start().await;
     let server_v2 = ConnectionsServer::new(
         ConnectionsStore::new(storage.pool().clone()),
-        Arc::new(TestAuthService),
+        cloud_v2.service(),
         ConnectionsConfig::default(),
     );
     let shutdown_v2 = CancellationToken::new();
@@ -336,16 +338,16 @@ async fn computer_reports_offline_until_wss_relay_reconnects_after_disconnect_or
             .await
             .unwrap();
     });
-    let h2 = TestHarness {
-        addr: addr_v2,
-        base_url: format!("http://{addr_v2}"),
-        client: reqwest::Client::builder()
+    let h2 = TestHarness::attach_server(
+        addr_v2,
+        reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap(),
-        shutdown: shutdown_v2.clone(),
-        store: server_v2.directory().store().clone(),
-    };
+        shutdown_v2.clone(),
+        server_v2.directory().store().clone(),
+        Some(cloud_v2),
+    );
 
     let (_, b_restart_get) = h2
         .call::<()>(
@@ -733,4 +735,105 @@ async fn create_computer_validates_endpoint_display_name_conflicts_and_owner_wit
         ApiResponse::Error { error } if error.code == ErrorCode::PermissionDenied
     ));
     assert_eq!(row_count().await, 1);
+}
+
+#[tokio::test]
+async fn replacement_host_restarts_only_uncommitted_idle_drains() {
+    let db = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    run_route_migrations(db.pool()).await.unwrap();
+    let store = ConnectionsStore::new(db.pool().clone());
+    sqlx::raw_sql(
+        "INSERT INTO computer_route_bindings
+         (node_id,owner_user_id,revision,allocation_id,allocation_name,state,connector_incarnation,activity_generation,created_at,updated_at)
+         VALUES ('mac','alice',1,'a','test','draining','old',30,1,1);
+         INSERT INTO computer_route_cleanup_jobs
+         (job_id,node_id,owner_user_id,revision,allocation_id,allocation_name,reason,state,cutoff_at,created_at,updated_at)
+         VALUES ('j','mac','alice',1,'a','test','planned_shutdown','draining_host',1,1,1);"
+    ).execute(db.pool()).await.unwrap();
+    let binding = store.get_route_binding("mac").await.unwrap().unwrap();
+    assert!(!store.restart_idle_drain(&binding, 2).await.unwrap());
+    sqlx::query("UPDATE computer_route_cleanup_jobs SET reason='idle_experiment'")
+        .execute(db.pool())
+        .await
+        .unwrap();
+    assert!(store.restart_idle_drain(&binding, 3).await.unwrap());
+    assert!(!store.restart_idle_drain(&binding, 4).await.unwrap());
+    assert_eq!(
+        store.get_route_binding("mac").await.unwrap().unwrap().state,
+        RouteBindingState::Starting
+    );
+    assert!(store
+        .get_active_cleanup_job("mac", 1)
+        .await
+        .unwrap()
+        .is_none());
+    for (instance, generation, expected) in [
+        ("new", 1, true),
+        ("new", 30, true),
+        ("new", 1, false),
+        ("next", 1, true),
+    ] {
+        let ready = store
+            .publish_route_binding_readiness("alice", "mac", 1, "a", instance, true, 5)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ready.last_activity_at, Some(5));
+        assert_eq!(
+            store
+                .update_route_binding_activity("alice", "mac", 1, generation, 0, 0, 5)
+                .await
+                .unwrap(),
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn offline_cleanup_rechecks_the_lease_before_claiming_provider_deletion() {
+    let h = TestHarness::start(ConnectionsConfig::default()).await;
+    let db = h.store.pool();
+    run_route_migrations(db).await.unwrap();
+    let mac = h.create_computer("alice-token", "mac").await;
+    let id = &mac.node.node_id;
+    sqlx::query("INSERT INTO computer_route_bindings
+        (node_id,owner_user_id,revision,allocation_id,allocation_name,state,recovery_capable,active_work_count,created_at,updated_at)
+        VALUES (?,'alice',1,'a','test','ready',1,1,1,1)")
+        .bind(id).execute(db).await.unwrap();
+    h.register_computer(id, &mac.credential.token, None).await;
+    let now = chrono::Utc::now().timestamp();
+    let binding = h.store.get_route_binding(id).await.unwrap().unwrap();
+    assert!(!h
+        .store
+        .observe_expired_binding(&binding, now)
+        .await
+        .unwrap());
+    sqlx::query("UPDATE agent_nodes SET lease_expires_at=? WHERE node_id=?")
+        .bind(now - 1)
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    assert!(h
+        .store
+        .observe_expired_binding(&binding, now)
+        .await
+        .unwrap());
+    let offline = h.store.get_route_binding(id).await.unwrap().unwrap();
+    assert_eq!(offline.disconnected_since, Some(now));
+    assert_eq!(offline.active_work_count, 0);
+    sqlx::query("INSERT INTO computer_route_cleanup_jobs
+        (job_id,node_id,owner_user_id,revision,allocation_id,allocation_name,reason,state,cutoff_at,created_at,updated_at)
+        VALUES ('j',?,'alice',1,'a','test','disconnected_timeout','pending',?,?,?)")
+        .bind(id).bind(now).bind(now).bind(now).execute(db).await.unwrap();
+    h.register_computer(id, &mac.credential.token, None).await;
+    assert!(matches!(
+        h.store
+            .claim_cleanup_job("j", false, CleanupJobState::DeletingProvider, now, now)
+            .await
+            .unwrap(),
+        ClaimCleanupResult::CancelledHostReturned
+    ));
 }

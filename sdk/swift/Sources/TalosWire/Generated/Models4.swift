@@ -936,10 +936,12 @@ extension GatewaySchema {
         case light, medium, high, xhigh, max
     }
     public struct ServerCapabilities: Codable, Sendable {
+        public var computerRoutes: GatewayField<ComputerRouteCapabilities>
         public var relay: Bool
         public var sessionArtifacts: Bool?
         public var swarm: Bool?
-        public init(relay: Bool, sessionArtifacts: Bool? = nil, swarm: Bool? = nil) {
+        public init(computerRoutes: GatewayField<ComputerRouteCapabilities> = .absent, relay: Bool, sessionArtifacts: Bool? = nil, swarm: Bool? = nil) {
+            self.computerRoutes = computerRoutes
             self.relay = relay
             self.sessionArtifacts = sessionArtifacts
             self.swarm = swarm

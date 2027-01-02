@@ -19,14 +19,26 @@ interface Talos {
     suspend fun verify(credential: Credential): Credential
     suspend fun computers(credential: Credential): List<Computer>
     suspend fun logout(credential: Credential)
+    fun retainSession(credential: Credential?) {}
     fun gateway(credential: Credential, nodeId: String): Gateway
 
     companion object {
         fun production(): Talos = TalosClient.production()
+        fun production(routes: ComputerRoutesConfig): Talos = TalosClient.production(routes)
     }
 }
 
+@kotlinx.serialization.Serializable
+data class ConnectionDevice(
+    val deviceKeyId: String,
+    val current: Boolean,
+    val createdAt: Long,
+    val revokedAt: Long? = null,
+)
+
 interface TalosClient : Talos {
+    suspend fun listDevices(credential: Credential): List<ConnectionDevice>
+    suspend fun revokeDevice(credential: Credential, deviceKeyId: String)
     override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt
     suspend fun health(): JsonObject
     suspend fun capabilities(): JsonObject
@@ -35,9 +47,15 @@ interface TalosClient : Talos {
     override fun gateway(credential: Credential, nodeId: String): GatewayClient
     fun forComputer(credential: Credential, nodeId: String): GatewayClient = gateway(credential, nodeId)
     fun withCredential(credential: Credential): BoundTalosClient = BoundTalosClient(this, credential)
+    fun onNetworkChanged() {}
 
     companion object {
         fun production(): TalosClient = Connections()
+        /** Supply platform signing, persistent key storage and local network eligibility. */
+        fun forOrigin(origin: String, keys: DeviceKeyStore, lanAccess: LanAccessChecker? = null): TalosClient =
+            Connections(gatewayOrigin(origin), deviceKeys = keys, lanAccess = lanAccess)
+        fun production(keys: DeviceKeyStore, lanAccess: LanAccessChecker? = null): TalosClient =
+            Connections(deviceKeys = keys, lanAccess = lanAccess)
         fun forOrigin(origin: String): TalosClient = Connections(gatewayOrigin(origin))
 
         /** Browser destination only. Does not issue a request or attach credentials. */
@@ -51,6 +69,8 @@ interface TalosClient : Talos {
             url.requireGatewayOrigin()
             return url
         }
+        fun forOrigin(origin: String, routes: ComputerRoutesConfig): TalosClient = Connections(gatewayOrigin(origin), routes)
+        fun production(routes: ComputerRoutesConfig): TalosClient = Connections(routesConfig = routes)
     }
 }
 
@@ -58,6 +78,8 @@ class BoundTalosClient internal constructor(
     private val client: TalosClient,
     private val credential: Credential,
 ) {
+    suspend fun listDevices(): List<ConnectionDevice> = client.listDevices(credential)
+    suspend fun revokeDevice(deviceKeyId: String) = client.revokeDevice(credential, deviceKeyId)
     suspend fun verify(): Credential = client.verify(credential)
     suspend fun computers(): List<Computer> = client.computers(credential)
     suspend fun logout() = client.logout(credential)
@@ -224,11 +246,12 @@ data class Admission(val turnId: String, val status: AdmissionStatus, val messag
 enum class AdmissionStatus { PENDING, ACCEPTED, FAILED, FAILED_NO_FIRST_EVENT }
 enum class StopOutcome { CANCELLED, COMPLETED, CLEANUP_UNCONFIRMED }
 
-class TalosException(
+open class TalosException(
     val reason: Reason, val code: String? = null,
     /** Validation failed before the turn request could reach the server. */
     val attachmentCheckFailed: Boolean = false,
-) : IOException(reason.name) {
+    message: String = reason.name,
+) : IOException(message) {
     internal val cursorExpired get() = code == "eventCursorExpired"
     enum class Reason { UNAUTHORIZED, FORBIDDEN, NETWORK, UNAVAILABLE, INVALID_RESPONSE, INVALID_REQUEST }
 }

@@ -160,4 +160,35 @@ describe("authenticated Server recovery", () => {
       await subscription;
     }
   });
+
+  it("rejects upgradeRequired instead of sending unsigned route control requests when signNativeRequest is absent", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(success({
+        relay: true,
+        sessionArtifacts: false,
+        swarm: false,
+        computerRoutes: { versions: [1], lanDirectVersions: [1] },
+      }));
+    const client = createBrowserTalosClient({
+      baseUrl: "https://control.talos.test",
+      getToken,
+      getUserId,
+      fetch: request,
+      computerRoutes: {
+        deviceProof: {
+          getDeviceKeyId: () => "ed25519-pub:device-1",
+          signDeviceProof: vi.fn(),
+          signRequestProof: vi.fn(),
+        },
+        platform: {
+          checkDirectEligibility: () => Promise.resolve({ eligible: false, reason: "platformVerificationUnavailable" }),
+          verifyHostProof: () => Promise.resolve(true),
+        },
+      },
+    });
+    await expect(client.forComputer("computer-a").sessions.get({ sessionId: "s1" }))
+      .rejects.toMatchObject({ kind: "upgradeRequired" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0]).toBe("https://control.talos.test/v1/capabilities");
+  });
 });
