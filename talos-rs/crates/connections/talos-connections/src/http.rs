@@ -49,6 +49,7 @@ pub struct ConnectionsConfig {
     pub public_origin: Option<String>,
     pub trust_forwarded_proto: bool,
     pub listener_tls: bool,
+    pub auth_issuer: Option<String>,
     pub cloud_auth_url: Option<String>,
     pub allowed_origins: Vec<String>,
     pub ticket_limits: TicketRouterLimits,

@@ -74,9 +74,10 @@ impl RouteControl {
         audience: impl Into<String>,
         authority: GrantAuthority,
     ) -> Self {
+        let issuer = normalize_issuer(&issuer.into());
         Self {
             public_forwarder,
-            issuer: issuer.into(),
+            issuer,
             audience: audience.into(),
             authority,
             device_proofs: Default::default(),
@@ -433,12 +434,43 @@ impl RouteControl {
     }
 }
 
+pub(crate) fn normalize_issuer(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "talos-cloud".to_owned();
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if matches!(parsed.scheme(), "http" | "https")
+            && parsed.has_host()
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.query().is_none()
+            && parsed.fragment().is_none()
+        {
+            let origin = parsed.origin().ascii_serialization();
+            let path = parsed.path().trim_end_matches('/');
+            return if path.is_empty() {
+                origin
+            } else {
+                format!("{origin}{path}")
+            };
+        }
+    }
+    trimmed.to_owned()
+}
+
+fn resolve_issuer(config: &ConnectionsConfig) -> String {
+    let raw = config
+        .auth_issuer
+        .as_deref()
+        .or(config.cloud_auth_url.as_deref())
+        .unwrap_or("talos-cloud");
+    normalize_issuer(raw)
+}
+
 pub(crate) fn initial_route_control(config: &ConnectionsConfig) -> Option<Arc<RouteControl>> {
     let forwarder = config.public_forwarder?;
-    let issuer = config
-        .cloud_auth_url
-        .clone()
-        .unwrap_or_else(|| "talos-cloud".to_owned());
+    let issuer = resolve_issuer(config);
     let audience = config
         .public_origin
         .clone()
@@ -474,8 +506,7 @@ impl ConnectionsServer {
             let issuer = current
                 .as_ref()
                 .map(|c| c.issuer().to_owned())
-                .or_else(|| self.config().cloud_auth_url.clone())
-                .unwrap_or_else(|| "talos-cloud".to_owned());
+                .unwrap_or_else(|| resolve_issuer(self.config()));
             let audience = current
                 .as_ref()
                 .map(|c| c.audience().to_owned())

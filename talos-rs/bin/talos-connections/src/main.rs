@@ -84,7 +84,7 @@ async fn run() -> TalosResult<()> {
     let auth: Arc<dyn AuthService> = cloud_auth.clone();
     let user_service: Arc<dyn UserService> = cloud_auth;
     let cloud_login = Arc::new(CloudLoginService::without_local_cache(
-        config.cloud.api_base_url,
+        config.cloud.api_base_url.clone(),
     ));
     let webui_dir = resolve_webui_dir();
     let server = ConnectionsServer::new(
@@ -96,6 +96,7 @@ async fn run() -> TalosResult<()> {
             public_origin: Some(connections.base_url),
             trust_forwarded_proto: connections.trust_forwarded_proto,
             listener_tls: false,
+            auth_issuer: Some(config.cloud.api_base_url),
             cloud_auth_url: Some(config.cloud.web_base_url),
             allowed_origins: connections.allowed_origins,
             public_forwarder,
