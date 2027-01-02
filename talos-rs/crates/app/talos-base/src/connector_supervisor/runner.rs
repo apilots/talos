@@ -220,7 +220,6 @@ pub(crate) async fn run_supervisor_loop(
 
         match pull_result {
             Ok(Ok((response, response_fence))) => {
-                consecutive_failures = 0;
                 let apply_now = deps.clock.now_unix_secs();
                 let outcome = {
                     let mut guard = shared.lock().expect("connector supervisor state lock");
@@ -244,6 +243,7 @@ pub(crate) async fn run_supervisor_loop(
 
                 match outcome {
                     AppliedResponseOutcome::Rejected(reason) => {
+                        consecutive_failures = 0;
                         tracing::warn!(?reason, "Rejected route-state response");
                         match reason {
                             RejectionReason::ConflictingPublicForwarder { .. }
@@ -271,6 +271,7 @@ pub(crate) async fn run_supervisor_loop(
                         }
                     }
                     AppliedResponseOutcome::Apply(transition) => {
+                        consecutive_failures = 0;
                         let clipped_expires_at = {
                             let mut guard = shared.lock().expect("connector supervisor state lock");
                             if guard.wake_generation != wake_generation
@@ -358,7 +359,7 @@ pub(crate) async fn run_supervisor_loop(
                             }
                             clipped
                         };
-                        execute_fenced_transition(
+                        let retry_needed = execute_fenced_transition(
                             &config,
                             &deps,
                             &shared,
@@ -367,6 +368,11 @@ pub(crate) async fn run_supervisor_loop(
                             fenced_transition,
                         )
                         .await;
+                        if retry_needed {
+                            consecutive_failures = consecutive_failures.saturating_add(1);
+                        } else {
+                            consecutive_failures = 0;
+                        }
 
                         let (new_readiness, new_ack, new_command_ack) = {
                             let guard = shared.lock().expect("connector supervisor state lock");

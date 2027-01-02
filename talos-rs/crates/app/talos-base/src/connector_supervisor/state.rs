@@ -52,6 +52,7 @@ pub(crate) struct SupervisorState {
     drained_generations_through: u64,
     reported_public_readiness: Option<RouteReadiness>,
     active_allocation: Option<ActiveAllocationSnapshot>,
+    tunnel_local_target: Option<String>,
     pending_hint_revision: Option<u64>,
     wake_pending: bool,
     pub(super) wake_generation: u64,
@@ -78,6 +79,7 @@ impl SupervisorState {
             drained_generations_through: 0,
             reported_public_readiness: None,
             active_allocation: None,
+            tunnel_local_target: None,
             pending_hint_revision: None,
             wake_pending: false,
             wake_generation: 0,
@@ -134,6 +136,14 @@ impl SupervisorState {
         self.active_allocation
             .as_ref()
             .map(|a| (a.allocation_id.clone(), a.binding_revision))
+    }
+
+    pub(crate) fn tunnel_local_target(&self) -> Option<&str> {
+        self.tunnel_local_target.as_deref()
+    }
+
+    pub(crate) fn set_tunnel_local_target(&mut self, local_target: Option<String>) {
+        self.tunnel_local_target = local_target;
     }
 
     pub(crate) fn record_heartbeat_hint(&mut self, hinted_revision: u64) -> bool {
@@ -299,6 +309,7 @@ impl SupervisorState {
         self.drained_generations_through = 0;
         self.reported_public_readiness = None;
         self.active_allocation = None;
+        self.tunnel_local_target = None;
         self.pending_hint_revision = None;
         self.command_fence.clear_all();
         had_lease
@@ -314,6 +325,7 @@ impl SupervisorState {
 
     pub(crate) fn clear_active_on_conflict(&mut self) {
         self.active_allocation = None;
+        self.tunnel_local_target = None;
         self.reported_public_readiness = None;
     }
 
@@ -342,6 +354,7 @@ impl SupervisorState {
             self.highest_allocation_generation = 0;
             self.drained_generations_through = 0;
             self.active_allocation = None;
+            self.tunnel_local_target = None;
             self.command_fence.clear_for_epoch_change();
         } else if self.authority_epoch.is_none() {
             self.authority_epoch = Some(response.authority_epoch.clone());
@@ -440,6 +453,7 @@ impl SupervisorState {
             self.highest_allocation_generation = 0;
             self.drained_generations_through = 0;
             self.active_allocation = None;
+            self.tunnel_local_target = None;
         } else if self.authority_epoch.is_none() {
             self.authority_epoch = Some(response.authority_epoch.clone());
         } else {
@@ -577,6 +591,7 @@ impl SupervisorState {
 
     pub(crate) fn record_stopped(&mut self, desired_revision: u64) {
         self.active_allocation = None;
+        self.tunnel_local_target = None;
         self.reported_public_readiness = None;
         self.acknowledged_desired_revision = Some(desired_revision);
     }
@@ -645,6 +660,7 @@ impl SupervisorState {
         self.drained_generations_through =
             self.drained_generations_through.max(allocation_generation);
         self.active_allocation = None;
+        self.tunnel_local_target = None;
         self.reported_public_readiness = Some(RouteReadiness::Unavailable);
         self.acknowledged_desired_revision = Some(desired_revision);
     }
@@ -683,6 +699,7 @@ impl SupervisorState {
             .tombstone_binding(allocation_id, binding_revision);
         self.command_fence.credential_binding = None;
         self.active_allocation = None;
+        self.tunnel_local_target = None;
         self.reported_public_readiness = Some(RouteReadiness::Unavailable);
         self.acknowledged_desired_revision = Some(desired_revision);
     }

@@ -17,6 +17,9 @@ use super::{
 
 /// Execute a validated [`FencedTransition`] against the Host's restricted
 /// listener, managed connector controller, and activity source.
+///
+/// Returns `true` when the transition left the route unavailable and the owning
+/// supervisor should retry reconciliation with bounded backoff.
 pub(crate) async fn execute_fenced_transition(
     config: &ConnectorSupervisorConfig,
     deps: &ConnectorSupervisorDeps,
@@ -24,10 +27,11 @@ pub(crate) async fn execute_fenced_transition(
     host_incarnation: &str,
     lease_expires_at: i64,
     transition: FencedTransition,
-) {
+) -> bool {
     match transition {
         FencedTransition::IdempotentAck { .. } => {
             // Preserve previously recorded ACK and connector state without restart.
+            false
         }
         FencedTransition::Run {
             desired_revision,
@@ -36,10 +40,14 @@ pub(crate) async fn execute_fenced_transition(
             connector_token,
             epoch_changed,
         } => {
-            let _ = deps
-                .restricted_listener
-                .unfence_tunnel_admissions(&command.allocation_id, command.binding_revision)
-                .await;
+            let was_draining = {
+                let guard = shared.lock().expect("connector supervisor state lock");
+                guard
+                    .snapshot()
+                    .active_allocation
+                    .as_ref()
+                    .is_some_and(|a| a.draining)
+            };
             let observed = start_or_reuse_tunnel(
                 deps,
                 shared,
@@ -51,6 +59,49 @@ pub(crate) async fn execute_fenced_transition(
                 epoch_changed,
             )
             .await;
+            if observed.is_some() {
+                match deps
+                    .restricted_listener
+                    .unfence_tunnel_admissions(&command.allocation_id, command.binding_revision)
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) if was_draining => {
+                        tracing::warn!(
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Restricted listener did not reopen Tunnel admissions during post-drain Run; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            Some(&origin),
+                            "Restricted listener did not reopen Tunnel admissions for the exact allocation.",
+                        );
+                        return true;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Failed to reopen Tunnel admissions during Run; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            Some(&origin),
+                            error.to_string(),
+                        );
+                        return true;
+                    }
+                }
+            }
             record_run_outcome(
                 shared,
                 desired_revision,
@@ -58,6 +109,7 @@ pub(crate) async fn execute_fenced_transition(
                 &origin,
                 observed.as_ref(),
             );
+            observed.is_none()
         }
         FencedTransition::Keep {
             desired_revision,
@@ -80,7 +132,7 @@ pub(crate) async fn execute_fenced_transition(
                     let mut guard = shared.lock().expect("connector supervisor state lock");
                     guard.record_error(error.to_string());
                     guard.command_fence.pending_ack = None;
-                    return;
+                    return true;
                 }
             }
             let matching = current_status.as_ref().filter(|s| {
@@ -125,6 +177,7 @@ pub(crate) async fn execute_fenced_transition(
                 ConnectorCommandAckOutcome::Unavailable
             };
             guard.command_fence.pending_ack = Some(make_simple_ack(&command, outcome));
+            outcome == ConnectorCommandAckOutcome::Unavailable
         }
         FencedTransition::Drain {
             desired_revision: _,
@@ -161,7 +214,7 @@ pub(crate) async fn execute_fenced_transition(
                         command.binding_revision,
                     );
                     guard.command_fence.pending_ack = None;
-                    return;
+                    return true;
                 }
                 Ok(None) => {
                     tracing::warn!(
@@ -179,7 +232,7 @@ pub(crate) async fn execute_fenced_transition(
                         command.binding_revision,
                     );
                     guard.command_fence.pending_ack = None;
-                    return;
+                    return true;
                 }
                 Err(error) => {
                     tracing::warn!(%error, "Failed to fence Tunnel admissions during Drain");
@@ -191,7 +244,7 @@ pub(crate) async fn execute_fenced_transition(
                         command.binding_revision,
                     );
                     guard.command_fence.pending_ack = None;
-                    return;
+                    return true;
                 }
             };
 
@@ -232,6 +285,7 @@ pub(crate) async fn execute_fenced_transition(
                 pending_count: Some(pending_count),
                 active_count: Some(active_count),
             });
+            false
         }
         FencedTransition::Stop {
             desired_revision,
@@ -244,7 +298,7 @@ pub(crate) async fn execute_fenced_transition(
                 let mut guard = shared.lock().expect("connector supervisor state lock");
                 guard.record_error(error.to_string());
                 guard.command_fence.pending_ack = None;
-                return;
+                return true;
             }
             let still_running = deps
                 .managed_connector
@@ -256,7 +310,7 @@ pub(crate) async fn execute_fenced_transition(
                 let mut guard = shared.lock().expect("connector supervisor state lock");
                 guard.record_error("Managed connector did not exit after Stop command.");
                 guard.command_fence.pending_ack = None;
-                return;
+                return true;
             }
 
             if let Err(error) = deps.restricted_listener.stop_tunnel().await {
@@ -264,7 +318,7 @@ pub(crate) async fn execute_fenced_transition(
                 let mut guard = shared.lock().expect("connector supervisor state lock");
                 guard.record_error(error.to_string());
                 guard.command_fence.pending_ack = None;
-                return;
+                return true;
             }
 
             let direct_active = config.keep_restricted_listener_for_direct
@@ -279,7 +333,7 @@ pub(crate) async fn execute_fenced_transition(
                     let mut guard = shared.lock().expect("connector supervisor state lock");
                     guard.record_error(error.to_string());
                     guard.command_fence.pending_ack = None;
-                    return;
+                    return true;
                 }
             }
 
@@ -293,6 +347,7 @@ pub(crate) async fn execute_fenced_transition(
                 &command,
                 ConnectorCommandAckOutcome::Stopped,
             ));
+            false
         }
         FencedTransition::Resume {
             desired_revision,
@@ -300,11 +355,6 @@ pub(crate) async fn execute_fenced_transition(
             origin_and_token,
             epoch_changed,
         } => {
-            let _ = deps
-                .restricted_listener
-                .unfence_tunnel_admissions(&command.allocation_id, command.binding_revision)
-                .await;
-
             if let Some((origin, connector_token)) = origin_and_token {
                 let observed = start_or_reuse_tunnel(
                     deps,
@@ -317,14 +367,101 @@ pub(crate) async fn execute_fenced_transition(
                     epoch_changed,
                 )
                 .await;
-                record_run_outcome(
-                    shared,
-                    desired_revision,
-                    &command,
-                    &origin,
-                    observed.as_ref(),
-                );
+                if observed.is_none() {
+                    record_run_outcome(shared, desired_revision, &command, &origin, None);
+                    return true;
+                }
+                match deps
+                    .restricted_listener
+                    .unfence_tunnel_admissions(&command.allocation_id, command.binding_revision)
+                    .await
+                {
+                    Ok(true) => {
+                        record_run_outcome(
+                            shared,
+                            desired_revision,
+                            &command,
+                            &origin,
+                            observed.as_ref(),
+                        );
+                        false
+                    }
+                    Ok(false) => {
+                        tracing::warn!(
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Restricted listener did not reopen Tunnel admissions during Resume; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            Some(&origin),
+                            "Restricted listener did not reopen Tunnel admissions for the exact allocation.",
+                        );
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Failed to reopen Tunnel admissions during Resume; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            Some(&origin),
+                            error.to_string(),
+                        );
+                        true
+                    }
+                }
             } else {
+                match deps
+                    .restricted_listener
+                    .unfence_tunnel_admissions(&command.allocation_id, command.binding_revision)
+                    .await
+                {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        tracing::warn!(
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Restricted listener did not reopen Tunnel admissions during credential-free Resume; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            None,
+                            "Restricted listener did not reopen Tunnel admissions for the exact allocation.",
+                        );
+                        return true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            allocation_id = %command.allocation_id,
+                            binding_revision = command.binding_revision,
+                            "Failed to reopen Tunnel admissions during credential-free Resume; keeping route unavailable"
+                        );
+                        let _ = deps.restricted_listener.status().await;
+                        record_resume_reopen_failure(
+                            shared,
+                            desired_revision,
+                            &command,
+                            None,
+                            error.to_string(),
+                        );
+                        return true;
+                    }
+                }
+
                 let current_status = deps.managed_connector.status().await;
                 let matching = current_status.as_ref().filter(|s| {
                     s.allocation_id == command.allocation_id
@@ -333,30 +470,52 @@ pub(crate) async fn execute_fenced_transition(
                         && matches!(s.health, ConnectorHealth::Ready | ConnectorHealth::Starting)
                 });
                 let mut guard = shared.lock().expect("connector supervisor state lock");
-                let outcome = match matching.map(|s| &s.health) {
-                    Some(ConnectorHealth::Ready) => {
-                        guard.record_keep_status(desired_revision, &command, RouteReadiness::Ready);
-                        ConnectorCommandAckOutcome::Ready
+                let has_cred = guard.command_fence.has_credential_for(
+                    &command.allocation_id,
+                    command.allocation_generation,
+                    command.binding_revision,
+                );
+                let outcome = if has_cred {
+                    match matching.map(|s| &s.health) {
+                        Some(ConnectorHealth::Ready) => {
+                            guard.record_keep_status(
+                                desired_revision,
+                                &command,
+                                RouteReadiness::Ready,
+                            );
+                            ConnectorCommandAckOutcome::Ready
+                        }
+                        Some(ConnectorHealth::Starting) => {
+                            guard.record_keep_status(
+                                desired_revision,
+                                &command,
+                                RouteReadiness::Starting,
+                            );
+                            ConnectorCommandAckOutcome::Starting
+                        }
+                        _ => {
+                            guard.command_fence.credential_binding = None;
+                            guard.set_tunnel_local_target(None);
+                            guard.record_keep_status(
+                                desired_revision,
+                                &command,
+                                RouteReadiness::Unavailable,
+                            );
+                            ConnectorCommandAckOutcome::Unavailable
+                        }
                     }
-                    Some(ConnectorHealth::Starting) => {
-                        guard.record_keep_status(
-                            desired_revision,
-                            &command,
-                            RouteReadiness::Starting,
-                        );
-                        ConnectorCommandAckOutcome::Starting
-                    }
-                    _ => {
-                        guard.command_fence.credential_binding = None;
-                        guard.record_keep_status(
-                            desired_revision,
-                            &command,
-                            RouteReadiness::Unavailable,
-                        );
-                        ConnectorCommandAckOutcome::Unavailable
-                    }
+                } else {
+                    guard.command_fence.credential_binding = None;
+                    guard.set_tunnel_local_target(None);
+                    guard.record_keep_status(
+                        desired_revision,
+                        &command,
+                        RouteReadiness::Unavailable,
+                    );
+                    ConnectorCommandAckOutcome::Unavailable
                 };
                 guard.command_fence.pending_ack = Some(make_simple_ack(&command, outcome));
+                outcome == ConnectorCommandAckOutcome::Unavailable
             }
         }
     }
@@ -395,7 +554,12 @@ async fn start_or_reuse_tunnel(
     };
 
     let current_status = deps.managed_connector.status().await;
+    let same_local_target = {
+        let guard = shared.lock().expect("connector supervisor state lock");
+        guard.tunnel_local_target() == Some(listener_status.local_target.as_str())
+    };
     let already_matching = !epoch_changed
+        && same_local_target
         && current_status.as_ref().is_some_and(|status| {
             status.allocation_id == command.allocation_id
                 && status.allocation_generation == command.allocation_generation
@@ -415,6 +579,7 @@ async fn start_or_reuse_tunnel(
             tracing::warn!(%error, "Failed to stop previous managed connector");
         }
     }
+    let local_target = listener_status.local_target;
     match deps
         .managed_connector
         .start(ManagedConnectorTarget {
@@ -424,11 +589,15 @@ async fn start_or_reuse_tunnel(
             binding_revision: command.binding_revision,
             origin: origin.to_owned(),
             connector_token,
-            local_target: listener_status.local_target,
+            local_target: local_target.clone(),
         })
         .await
     {
-        Ok(status) => Some(status),
+        Ok(status) => {
+            let mut guard = shared.lock().expect("connector supervisor state lock");
+            guard.set_tunnel_local_target(Some(local_target));
+            Some(status)
+        }
         Err(error) => {
             tracing::warn!(
                 %error,
@@ -439,10 +608,40 @@ async fn start_or_reuse_tunnel(
             );
             let _ = deps.restricted_listener.stop_tunnel().await;
             let mut guard = shared.lock().expect("connector supervisor state lock");
+            guard.set_tunnel_local_target(None);
             guard.record_error(error.to_string());
             None
         }
     }
+}
+
+fn record_resume_reopen_failure(
+    shared: &Arc<Mutex<SupervisorState>>,
+    desired_revision: u64,
+    command: &ConnectorCommand,
+    origin: Option<&str>,
+    error: impl Into<String>,
+) {
+    let mut guard = shared.lock().expect("connector supervisor state lock");
+    guard.record_error(error);
+    guard.command_fence.credential_binding = None;
+    guard.set_tunnel_local_target(None);
+    if let Some(origin) = origin {
+        guard.record_tunnel_status(
+            desired_revision,
+            &command.allocation_id,
+            command.allocation_generation,
+            command.binding_revision,
+            origin,
+            None,
+        );
+    } else {
+        guard.record_keep_status(desired_revision, command, RouteReadiness::Unavailable);
+    }
+    guard.command_fence.pending_ack = Some(make_simple_ack(
+        command,
+        ConnectorCommandAckOutcome::Unavailable,
+    ));
 }
 
 fn record_run_outcome(

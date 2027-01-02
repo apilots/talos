@@ -364,6 +364,9 @@ impl RestrictedListenerController for RestrictedGatewayListeners {
         }) else {
             return Ok(false);
         };
+        if active.listener.status().await.is_none() {
+            return Ok(false);
+        }
         let authority = active
             .authority
             .lock()
