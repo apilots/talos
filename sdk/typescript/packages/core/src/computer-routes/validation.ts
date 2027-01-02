@@ -66,8 +66,8 @@ function requireNonEmpty(value: unknown, message: string): string {
 }
 
 function validateVersionList(versions: unknown, allowEmpty: boolean): number[] {
-  if (!Array.isArray(versions)) {
-    throw new RouteSelectionError("malformedDiscovery", "Protocol version list must be an array.");
+  if (!Array.isArray(versions) || versions.length > 16) {
+    throw new RouteSelectionError("malformedDiscovery", "Expected at most 16 protocol versions.");
   }
   if (!allowEmpty && versions.length === 0) {
     throw new RouteSelectionError("malformedDiscovery", "Protocol version list must not be empty.");
@@ -75,7 +75,7 @@ function validateVersionList(versions: unknown, allowEmpty: boolean): number[] {
   const seen = new Set<number>();
   const out: number[] = [];
   for (const v of versions) {
-    if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
+    if (typeof v !== "number" || !Number.isInteger(v) || v <= 0 || v > 0xffff_ffff) {
       throw new RouteSelectionError("malformedDiscovery", "Protocol version must be a positive integer.");
     }
     if (seen.has(v)) {

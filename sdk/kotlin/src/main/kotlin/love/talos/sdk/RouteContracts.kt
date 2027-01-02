@@ -208,7 +208,7 @@ fun negotiateComputerRoutes(
 }
 
 private fun validateVersionList(versions: List<Int>, allowEmpty: Boolean) {
-    if (!allowEmpty && versions.isEmpty()) {
+    if (versions.size > 16 || (!allowEmpty && versions.isEmpty())) {
         throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
     }
     val seen = HashSet<Int>(versions.size)

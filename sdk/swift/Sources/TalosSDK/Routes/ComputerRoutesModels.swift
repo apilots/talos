@@ -633,7 +633,7 @@ public enum RouteOriginValidator {
 }
 
 private func validateVersionList(_ versions: [UInt32], allowEmpty: Bool) throws {
-    if !allowEmpty && versions.isEmpty { throw RouteError(.malformedDiscovery) }
+    if versions.count > 16 || (!allowEmpty && versions.isEmpty) { throw RouteError(.malformedDiscovery) }
     var seen = Set<UInt32>()
     for version in versions {
         if version == 0 || !seen.insert(version).inserted {
