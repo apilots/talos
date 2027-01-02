@@ -118,7 +118,15 @@ pub async fn negotiate_same_origin_capabilities(
     policy: &ClientNegotiationPolicy,
 ) -> TalosResult<NegotiatedRouteMode> {
     let origin = validated_origin(endpoint)?;
-    let http = capabilities_http_client(trust)?;
+    let http = crate::relay_host::build_client(trust.clone()).await?;
+    negotiate_origin_with_client(&http, &origin, policy).await
+}
+
+async fn negotiate_origin_with_client(
+    http: &reqwest::Client,
+    origin: &str,
+    policy: &ClientNegotiationPolicy,
+) -> TalosResult<NegotiatedRouteMode> {
     let url = format!("{origin}/v1/capabilities");
     let response = tokio::time::timeout(CAPABILITIES_TIMEOUT, http.get(url).send())
         .await
@@ -200,6 +208,19 @@ pub async fn negotiate_and_pin_capabilities(
     enforce_pinned_mode(pinned, negotiated)
 }
 
+/// Negotiate same-origin capabilities using an existing HTTP client and enforce
+/// pinned capability invariants across reconnects.
+pub(crate) async fn negotiate_and_pin_capabilities_with_client(
+    http: &reqwest::Client,
+    endpoint: &str,
+    policy: &ClientNegotiationPolicy,
+    pinned: &PinnedRouteModeSlot,
+) -> TalosResult<NegotiatedRouteMode> {
+    let origin = validated_origin(endpoint)?;
+    let negotiated = negotiate_origin_with_client(http, &origin, policy).await?;
+    enforce_pinned_mode(pinned, negotiated)
+}
+
 /// Enforce pinned capability monotonicity against a newly negotiated mode.
 pub fn enforce_pinned_mode(
     pinned: &PinnedRouteModeSlot,
@@ -259,36 +280,6 @@ pub fn enforce_pinned_mode(
             "Pinned Standalone deployment does not permit remote product relay.",
         )),
     }
-}
-
-fn capabilities_http_client(trust: &RelayTlsTrust) -> TalosResult<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .http1_only()
-        .connect_timeout(CAPABILITIES_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(pem) = trust.ca_pem() {
-        let certificates =
-            reqwest::Certificate::from_pem_bundle(pem.as_bytes()).map_err(|error| {
-                TalosError::from_source(
-                    ErrorCode::InvalidRequest,
-                    "Product relay CA is invalid.",
-                    error,
-                )
-            })?;
-        if certificates.is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Product relay CA contains no certificates.",
-            ));
-        }
-        builder = builder.tls_built_in_root_certs(false);
-        for certificate in certificates {
-            builder = builder.add_root_certificate(certificate);
-        }
-    }
-    builder.build().map_err(|error| {
-        TalosError::internal_with_source("Configure capability HTTP client.", error)
-    })
 }
 
 fn classify_discovery_transport_error(error: reqwest::Error) -> TalosError {

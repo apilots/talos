@@ -1,7 +1,7 @@
 //! Maintain the outgoing Relay socket for the current Computer lease.
 use crate::connections_session::{ConnectionLeaseUpdate, RelayTlsTrust};
 use crate::connector_supervisor::negotiation::{
-    is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities,
+    is_transient_discovery_error, native_wss_allowed, negotiate_and_pin_capabilities_with_client,
     validated_origin, PinnedCapabilityGuard,
 };
 use axum::Router;
@@ -78,7 +78,7 @@ pub(crate) fn spawn_with_failures_and_pilot_guard(
     tokio::spawn(async move {
         let result = tokio::select! {
             _ = stop.cancelled() => return,
-            result = build_client(trust.clone()) => result,
+            result = build_client(trust) => result,
         };
         let http = match result {
             Ok(value) => value,
@@ -138,9 +138,9 @@ pub(crate) fn spawn_with_failures_and_pilot_guard(
                         continue;
                     },
                     _ = tokio::time::sleep_until(deadline) => continue,
-                    res = negotiate_and_pin_capabilities(
+                    res = negotiate_and_pin_capabilities_with_client(
+                        &http,
                         &base_origin,
-                        &trust,
                         &guard.policy,
                         &guard.pinned,
                     ) => res,
@@ -268,7 +268,7 @@ fn lease_deadline(lease_expires_at: i64) -> Option<tokio::time::Instant> {
 
 // Root certificate loading can block. Limit both parallel builds and queued
 // blocking tasks so existing sockets and lease renewals continue making progress.
-async fn build_client(trust: RelayTlsTrust) -> TalosResult<reqwest::Client> {
+pub(crate) async fn build_client(trust: RelayTlsTrust) -> TalosResult<reqwest::Client> {
     static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let permit = BUILDS
         .acquire()
