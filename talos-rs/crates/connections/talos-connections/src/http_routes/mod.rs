@@ -54,6 +54,51 @@ pub(crate) struct PublishedHostState {
     pub(crate) incarnation_cancel: CancellationToken,
 }
 
+impl PublishedHostState {
+    pub(crate) fn is_live(&self) -> bool {
+        !self.lease_cancel.is_cancelled()
+            && !self.incarnation_cancel.is_cancelled()
+            && !self.host_incarnation.trim().is_empty()
+            && !self.host_verification_key.trim().is_empty()
+            && !self.host_key_ref.trim().is_empty()
+    }
+
+    pub(crate) fn has_live_direct_candidate(&self, now: i64) -> bool {
+        self.direct_endpoint.as_ref().is_some_and(|direct| {
+            direct.expires_at > now
+                && direct.host_key_ref == self.host_key_ref
+                && !direct.route_id.trim().is_empty()
+                && !direct.origin.trim().is_empty()
+                && !direct.capabilities.is_empty()
+        })
+    }
+}
+
+/// Read-locked in-memory Host route publication snapshot for O(1) directory
+/// availability checks without per-Computer SQL or provider/network calls.
+pub(crate) struct RouteAvailabilityGuard<'a> {
+    public_forwarder: PublicForwarderKind,
+    tunnel_lifecycle_active: bool,
+    host_states: std::sync::RwLockReadGuard<'a, HashMap<String, PublishedHostState>>,
+}
+
+impl RouteAvailabilityGuard<'_> {
+    pub(crate) fn is_host_selectable(&self, node_id: &str, now: i64) -> bool {
+        let Some(state) = self.host_states.get(node_id) else {
+            return false;
+        };
+        if !state.is_live() {
+            return false;
+        }
+        if state.has_live_direct_candidate(now) {
+            return true;
+        }
+        self.public_forwarder == PublicForwarderKind::Cloudflare
+            && self.tunnel_lifecycle_active
+            && state.tunnel_disconnected_rev.is_none()
+    }
+}
+
 /// Control-plane route authority, host route-state registry, pilot device enrollment,
 /// and optional Tunnel lifecycle integration.
 pub struct RouteControl {
@@ -335,6 +380,14 @@ impl RouteControl {
             .await?;
         self.check_device_approved(&identity.user_id, device_key_id)?;
         Ok(proof)
+    }
+
+    pub(crate) fn availability_guard(&self) -> RouteAvailabilityGuard<'_> {
+        RouteAvailabilityGuard {
+            public_forwarder: self.public_forwarder,
+            tunnel_lifecycle_active: self.tunnel_lifecycle.is_some(),
+            host_states: self.host_states.read().expect("host states lock"),
+        }
     }
 
     pub(crate) fn host_state_snapshot(&self, computer_id: &str) -> Option<PublishedHostState> {

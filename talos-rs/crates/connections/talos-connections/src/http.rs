@@ -101,10 +101,12 @@ impl ConnectionsServer {
             crate::http_routes::initial_route_control(&config),
         ));
         let route_control_revoker = Arc::clone(&route_control);
+        let route_control_availability = Arc::clone(&route_control);
         let presence = RelayPresence::new();
         let directory = Arc::new(
-            ConnectionsDirectory::new(store, presence.clone()).with_revocation_callback(Arc::new(
-                move |computer_id| {
+            ConnectionsDirectory::new(store, presence.clone())
+                .with_route_availability(config.public_forwarder, route_control_availability)
+                .with_revocation_callback(Arc::new(move |computer_id| {
                     tickets.revoke_computer(computer_id);
                     callbacks.revoke_computer(computer_id);
                     if let Some(rc) = route_control_revoker
@@ -114,8 +116,7 @@ impl ConnectionsServer {
                     {
                         rc.invalidate_computer(computer_id);
                     }
-                },
-            )),
+                })),
         );
         #[cfg(test)]
         let route_test_hooks = Arc::new(tokio::sync::Mutex::new(None));

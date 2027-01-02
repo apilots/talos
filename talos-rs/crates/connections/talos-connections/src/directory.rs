@@ -1,3 +1,6 @@
+mod availability;
+use availability::{is_node_available, RouteAvailabilitySource};
+
 #[path = "control/directory_authority.rs"]
 mod directory_authority;
 
@@ -15,8 +18,8 @@ use talos_types::{
     ComputerListRequest, ComputerListResponse, ConnectionAuth, ConnectionHeartbeatResponse,
     ConnectionLeaseResponse, ConnectionRegisterRequest, ConnectionUnregisterResponse,
     ConnectionVerifyResponse, CreateNodeRequest, CreatedNode, DeleteComputerResponse,
-    NodeCredential, NodeHealth, NodeInfo, NodeMode, NodeStatus, RenameComputerRequest,
-    SetComputerStatusRequest,
+    NodeCredential, NodeHealth, NodeInfo, NodeMode, NodeStatus, PublicForwarderKind,
+    RenameComputerRequest, SetComputerStatusRequest,
 };
 use tokio::sync::{watch, Mutex, OwnedMutexGuard, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -47,6 +50,7 @@ pub struct ConnectionsDirectory {
     lifecycle_locks: Arc<Mutex<HashMap<String, Weak<Mutex<()>>>>>,
     revocation_callback: Option<RevocationCallback>,
     presence: RelayPresence,
+    route_availability: RouteAvailabilitySource,
 }
 
 impl ConnectionsDirectory {
@@ -57,11 +61,25 @@ impl ConnectionsDirectory {
             lifecycle_locks: Arc::new(Mutex::new(HashMap::new())),
             revocation_callback: None,
             presence,
+            route_availability: RouteAvailabilitySource::default(),
         }
     }
 
     pub fn presence(&self) -> &RelayPresence {
         &self.presence
+    }
+
+    #[must_use]
+    pub(crate) fn with_route_availability(
+        mut self,
+        public_forwarder: Option<PublicForwarderKind>,
+        route_control: Arc<std::sync::RwLock<Option<Arc<crate::http_routes::RouteControl>>>>,
+    ) -> Self {
+        self.route_availability = RouteAvailabilitySource {
+            public_forwarder,
+            route_control: Some(route_control),
+        };
+        self
     }
 
     #[must_use]
@@ -78,14 +96,7 @@ impl ConnectionsDirectory {
         let Ok(Some(node)) = self.store.get_node(node_id).await else {
             return false;
         };
-        let relay_connected = self.presence.is_connected(&node.node_id);
-        let leases = self.leases.read().await;
-        is_node_online(
-            &node,
-            leases.get(&node.node_id),
-            relay_connected,
-            now_secs(),
-        )
+        self.is_stored_node_available(&node).await
     }
 
     pub async fn create_computer(
@@ -158,15 +169,29 @@ impl ConnectionsDirectory {
         };
 
         let now = now_secs();
+        let now_instant = tokio::time::Instant::now();
+        let native_wss_configured = self.route_availability.native_wss_configured();
+        let route_control = self.route_availability.current_route_control();
         let leases = self.leases.read().await;
+        let route_guard = route_control
+            .as_ref()
+            .map(|control| control.availability_guard());
         let data = nodes
             .into_iter()
             .map(|node| {
-                let connected = self.presence.is_connected(&node.node_id);
-                let online = is_node_online(&node, leases.get(&node.node_id), connected, now);
-                to_node_info(node, online)
+                let connected = native_wss_configured && self.presence.is_connected(&node.node_id);
+                let available = is_node_available(
+                    &node,
+                    leases.get(&node.node_id),
+                    connected,
+                    route_guard.as_ref(),
+                    now,
+                    now_instant,
+                );
+                to_node_info(node, available)
             })
             .collect();
+        drop(route_guard);
         drop(leases);
 
         let next_cursor =
@@ -568,16 +593,29 @@ impl ConnectionsDirectory {
         }
     }
 
-    async fn project_node_info(&self, node: StoredNode) -> NodeInfo {
-        let relay_connected = self.presence.is_connected(&node.node_id);
+    async fn is_stored_node_available(&self, node: &StoredNode) -> bool {
+        let now = now_secs();
+        let now_instant = tokio::time::Instant::now();
+        let native_wss_configured = self.route_availability.native_wss_configured();
+        let route_control = self.route_availability.current_route_control();
         let leases = self.leases.read().await;
-        let online = is_node_online(
-            &node,
+        let route_guard = route_control
+            .as_ref()
+            .map(|control| control.availability_guard());
+        let connected = native_wss_configured && self.presence.is_connected(&node.node_id);
+        is_node_available(
+            node,
             leases.get(&node.node_id),
-            relay_connected,
-            now_secs(),
-        );
-        to_node_info(node, online)
+            connected,
+            route_guard.as_ref(),
+            now,
+            now_instant,
+        )
+    }
+
+    async fn project_node_info(&self, node: StoredNode) -> NodeInfo {
+        let available = self.is_stored_node_available(&node).await;
+        to_node_info(node, available)
     }
 
     async fn authenticate_db_lease(
@@ -618,37 +656,6 @@ impl ConnectionsDirectory {
         }
         Ok((node, actual, now))
     }
-}
-
-fn heartbeat_is_recent(last_heartbeat_at: Option<i64>, now: i64) -> bool {
-    last_heartbeat_at
-        .is_some_and(|heartbeat| heartbeat <= now && now.saturating_sub(heartbeat) < 30)
-}
-
-fn is_node_online(
-    node: &StoredNode,
-    live: Option<&LiveLease>,
-    relay_connected: bool,
-    now: i64,
-) -> bool {
-    if !relay_connected
-        || node.revoked
-        || node.status != NodeStatus::Enabled
-        || node.health != NodeHealth::Healthy
-        || node.lease_expires_at.is_none_or(|exp| exp <= now)
-        || !heartbeat_is_recent(node.last_heartbeat_at, now)
-    {
-        return false;
-    }
-    let Some(stored_hash) = node.lease_token_hash.as_deref() else {
-        return false;
-    };
-    let Some(live) = live else {
-        return false;
-    };
-    !live.cancellation.is_cancelled()
-        && stored_hash.len() == live.lease_token_hash.len()
-        && bool::from(stored_hash.ct_eq(&live.lease_token_hash))
 }
 
 fn lease_response(
