@@ -790,3 +790,50 @@ async fn replacement_host_restarts_only_uncommitted_idle_drains() {
         );
     }
 }
+
+#[tokio::test]
+async fn offline_cleanup_rechecks_the_lease_before_claiming_provider_deletion() {
+    let h = TestHarness::start(ConnectionsConfig::default()).await;
+    let db = h.store.pool();
+    run_route_migrations(db).await.unwrap();
+    let mac = h.create_computer("alice-token", "mac").await;
+    let id = &mac.node.node_id;
+    sqlx::query("INSERT INTO computer_route_bindings
+        (node_id,owner_user_id,revision,allocation_id,allocation_name,state,recovery_capable,active_work_count,created_at,updated_at)
+        VALUES (?,'alice',1,'a','test','ready',1,1,1,1)")
+        .bind(id).execute(db).await.unwrap();
+    h.register_computer(id, &mac.credential.token, None).await;
+    let now = chrono::Utc::now().timestamp();
+    let binding = h.store.get_route_binding(id).await.unwrap().unwrap();
+    assert!(!h
+        .store
+        .observe_expired_binding(&binding, now)
+        .await
+        .unwrap());
+    sqlx::query("UPDATE agent_nodes SET lease_expires_at=? WHERE node_id=?")
+        .bind(now - 1)
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    assert!(h
+        .store
+        .observe_expired_binding(&binding, now)
+        .await
+        .unwrap());
+    let offline = h.store.get_route_binding(id).await.unwrap().unwrap();
+    assert_eq!(offline.disconnected_since, Some(now));
+    assert_eq!(offline.active_work_count, 0);
+    sqlx::query("INSERT INTO computer_route_cleanup_jobs
+        (job_id,node_id,owner_user_id,revision,allocation_id,allocation_name,reason,state,cutoff_at,created_at,updated_at)
+        VALUES ('j',?,'alice',1,'a','test','disconnected_timeout','pending',?,?,?)")
+        .bind(id).bind(now).bind(now).bind(now).execute(db).await.unwrap();
+    h.register_computer(id, &mac.credential.token, None).await;
+    assert!(matches!(
+        h.store
+            .claim_cleanup_job("j", false, CleanupJobState::DeletingProvider, now, now)
+            .await
+            .unwrap(),
+        ClaimCleanupResult::CancelledHostReturned
+    ));
+}
