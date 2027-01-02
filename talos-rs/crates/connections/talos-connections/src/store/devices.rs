@@ -28,10 +28,19 @@ pub(super) async fn migrate(conn: &mut sqlx::SqliteConnection) -> TalosResult<()
     Ok(())
 }
 
+const MAX_ACTIVE_DEVICES: i64 = 128;
+
 fn denied() -> TalosError {
     TalosError::new(
         ErrorCode::PermissionDenied,
         "This device or sign-in is no longer authorized.",
+    )
+}
+
+fn quota_exceeded() -> TalosError {
+    TalosError::new(
+        ErrorCode::UsageLimitExceeded,
+        "Active device limit reached. Revoke an unused device before enrolling another.",
     )
 }
 
@@ -60,21 +69,36 @@ impl Devices<'_> {
         let db = |e| storage_error("register Connections device")(e);
         let mut tx = self.pool.begin().await.map_err(db)?;
         let now = chrono::Utc::now().timestamp();
-        sqlx::query(
-            "INSERT OR IGNORE INTO connection_devices (issuer,owner,device,created_at)
-            SELECT ?1,?2,?3,?4 WHERE (SELECT count(*) FROM connection_devices
-            WHERE issuer=?1 AND owner=?2 AND revoked_at IS NULL) < 128",
+
+        // Check existing session binding first so a revoked or already-bound
+        // login receives a revocation/denial error rather than a quota error.
+        if let Some(row) = sqlx::query(
+            "SELECT s.device, s.expires_at, d.revoked_at
+            FROM connection_device_sessions s
+            JOIN connection_devices d USING (issuer,owner,device)
+            WHERE s.issuer=? AND s.owner=? AND s.fingerprint=?",
         )
         .bind(self.issuer)
         .bind(self.owner)
-        .bind(key)
-        .bind(now)
-        .execute(&mut *tx)
+        .bind(fingerprint)
+        .fetch_optional(&mut *tx)
         .await
-        .map_err(db)?;
-        let active: Option<i64> = sqlx::query_scalar(
-            "SELECT 1 FROM connection_devices WHERE
-            issuer=? AND owner=? AND device=? AND revoked_at IS NULL",
+        .map_err(db)?
+        {
+            let bound_device: String = row.get("device");
+            let bound_expires: Option<i64> = row.get("expires_at");
+            let bound_revoked: Option<i64> = row.get("revoked_at");
+            if bound_revoked.is_some() {
+                return Err(denied());
+            }
+            if bound_device != key && bound_expires.is_none_or(|exp| exp > now) {
+                return Err(denied());
+            }
+        }
+
+        let existing: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT revoked_at FROM connection_devices
+            WHERE issuer=? AND owner=? AND device=?",
         )
         .bind(self.issuer)
         .bind(self.owner)
@@ -82,12 +106,16 @@ impl Devices<'_> {
         .fetch_optional(&mut *tx)
         .await
         .map_err(db)?;
-        if active.is_none() {
+
+        if matches!(existing, Some(Some(_))) {
             return Err(denied());
         }
+        // Expired sessions cannot consume capacity. Keep revocation tombstones.
         sqlx::query(
             "DELETE FROM connection_device_sessions
-            WHERE issuer=? AND owner=? AND expires_at<=?",
+             WHERE issuer=?1 AND owner=?2 AND expires_at<=?3
+             AND device IN (SELECT device FROM connection_devices
+             WHERE issuer=?1 AND owner=?2 AND revoked_at IS NULL)",
         )
         .bind(self.issuer)
         .bind(self.owner)
@@ -95,6 +123,65 @@ impl Devices<'_> {
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+        if existing.is_none() {
+            let active_count: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM connection_devices
+                    WHERE issuer=? AND owner=? AND revoked_at IS NULL",
+            )
+            .bind(self.issuer)
+            .bind(self.owner)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+
+            if active_count >= MAX_ACTIVE_DEVICES {
+                // Reclaim only stale unrevoked keys whose sign-ins have all expired.
+                // Never discard a revoked identity to free space.
+                sqlx::query(
+                    "DELETE FROM connection_devices
+                        WHERE issuer=?1 AND owner=?2 AND revoked_at IS NULL
+                        AND NOT EXISTS (
+                            SELECT 1 FROM connection_device_sessions s
+                            WHERE s.issuer=connection_devices.issuer
+                              AND s.owner=connection_devices.owner
+                              AND s.device=connection_devices.device
+                              AND (s.expires_at IS NULL OR s.expires_at>?3)
+                        )",
+                )
+                .bind(self.issuer)
+                .bind(self.owner)
+                .bind(now)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+
+                let remaining_active: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM connection_devices
+                        WHERE issuer=? AND owner=? AND revoked_at IS NULL",
+                )
+                .bind(self.issuer)
+                .bind(self.owner)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db)?;
+                if remaining_active >= MAX_ACTIVE_DEVICES {
+                    return Err(quota_exceeded());
+                }
+            }
+
+            sqlx::query(
+                "INSERT INTO connection_devices (issuer,owner,device,created_at)
+                    VALUES(?1,?2,?3,?4)",
+            )
+            .bind(self.issuer)
+            .bind(self.owner)
+            .bind(key)
+            .bind(now)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        }
+
         // Use the actual Cloud expiry, never the shorter introspection cache TTL.
         sqlx::query(
             "INSERT OR IGNORE INTO connection_device_sessions
