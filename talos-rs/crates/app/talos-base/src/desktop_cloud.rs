@@ -13,8 +13,7 @@ use super::application_host::ApplicationHost;
 
 #[path = "desktop_cloud_clients.rs"]
 mod clients;
-pub(crate) use clients::ComputerClients;
-pub(crate) use clients::Selection;
+pub(crate) use clients::{ComputerClients, RequestFence, Selection};
 
 pub(super) const SERVER_TICKET: &str = "server:";
 

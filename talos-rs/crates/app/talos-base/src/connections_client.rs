@@ -2,7 +2,7 @@
 
 mod enrolled;
 pub use enrolled::{computer_client, notify_network_change};
-pub(crate) use enrolled::{Enrollment, EnrollmentScope};
+pub(crate) use enrolled::{Enrollment, EnrollmentError, EnrollmentScope};
 
 use std::{path::Path, time::Duration};
 

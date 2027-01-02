@@ -262,7 +262,12 @@ impl AppServerApplication for DesktopApplication {
                 ClientRequestParams::AuthLogout(_) | ClientRequestParams::AuthSessionClear(_)
             ) {
                 let _media_suspension = self.media.suspend();
-                self.host.invalidate_computer_clients();
+                if matches!(request.params, ClientRequestParams::AuthSessionClear(_)) {
+                    self.host.invalidate_computer_clients();
+                } else {
+                    self.host
+                        .invalidate_account_computer_clients(&actor.user_id);
+                }
                 // Enrollment may hold the connections lock while the server is unavailable.
                 // Cancel its account owner before taking that lock for logout.
                 let account = if matches!(request.params, ClientRequestParams::AuthSessionClear(_))

@@ -9,7 +9,8 @@ use std::{
 use talos_config::ConnectionsConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_sdk::computer_routes::{
-    proof::sha256_bytes, ComputerRouteConfig, EnrolledDevice, ReqwestRouteTransport,
+    proof::{derive_host_key_ref, sha256_bytes},
+    ComputerRouteConfig, EnrolledDevice, ReqwestRouteTransport,
 };
 use talos_sdk::AppServerClient;
 use talos_service::Actor;
@@ -75,6 +76,23 @@ pub(crate) struct EnrollmentScope {
     ca: Option<[u8; 32]>,
 }
 
+pub(crate) enum EnrollmentError {
+    /// Target-specific problem (invalid target, duplicate/malformed host entry,
+    /// or unreadable per-host direct CA). Must not disturb other targets or logins.
+    Target(TalosError),
+    /// Trust material for this login failed (CA bundle, profile, account mismatch,
+    /// or signing key). Affects only this login's cached clients.
+    LoginTrust(TalosError),
+}
+
+impl EnrollmentError {
+    pub(crate) fn into_error(self) -> TalosError {
+        match self {
+            Self::Target(error) | Self::LoginTrust(error) => error,
+        }
+    }
+}
+
 pub(crate) struct Enrollment {
     pub scope: EnrollmentScope,
     pub direct_trust: Option<[u8; 32]>,
@@ -89,25 +107,52 @@ impl Enrollment {
         (cfg!(unix) && origin.scheme() == "https") || std::env::var_os(PROFILE_ENV).is_some()
     }
 
+    pub(crate) fn validate_target(computer: &str) -> TalosResult<()> {
+        let trimmed = computer.trim();
+        if trimmed.is_empty()
+            || trimmed != computer
+            || matches!(trimmed, "." | "..")
+            || computer.contains(['\n', '\r', '\0'])
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     pub(crate) fn load(
         config: &ConnectionsConfig,
         actor: &Actor,
         computer: &str,
         home: &std::path::Path,
     ) -> TalosResult<Option<Self>> {
+        Self::load_classified(config, actor, computer, home).map_err(EnrollmentError::into_error)
+    }
+
+    pub(crate) fn load_classified(
+        config: &ConnectionsConfig,
+        actor: &Actor,
+        computer: &str,
+        home: &std::path::Path,
+    ) -> Result<Option<Self>, EnrollmentError> {
+        Self::validate_target(computer).map_err(EnrollmentError::Target)?;
         if let Some(path) = std::env::var_os(PROFILE_ENV) {
-            return Self::read(config, actor, computer, &path);
+            return Self::read_classified(config, actor, computer, &path);
         }
-        let token = access_token(actor)?;
-        let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)?;
+        let token = access_token(actor).map_err(EnrollmentError::LoginTrust)?;
+        let origin = talos_sdk::GatewayClientConfig::parse_origin(&config.base_url)
+            .map_err(EnrollmentError::LoginTrust)?;
         if origin.scheme() != "https" || actor.auth_disabled || actor.user_id.trim().is_empty() {
-            return Err(TalosError::authorization_denied());
+            return Err(EnrollmentError::LoginTrust(
+                TalosError::authorization_denied(),
+            ));
         }
         let issuer = origin.origin().ascii_serialization();
-        let ca = talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())?;
+        let ca = talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())
+            .map_err(EnrollmentError::LoginTrust)?;
         let identity = format!("{issuer}\n{}", actor.user_id);
-        let key = device_key(home, &identity)?;
-        let device = EnrolledDevice::automatic(&key, computer.into()).map_err(|_| invalid())?;
+        let key = device_key(home, &identity).map_err(EnrollmentError::LoginTrust)?;
+        let device = EnrolledDevice::automatic(&key, computer.into())
+            .map_err(|_| EnrollmentError::LoginTrust(invalid()))?;
         // The same signing identity may be encoded as either PKCS#8 version.
         let device_key_id = device.device_key_id();
         let scope = EnrollmentScope {
@@ -152,23 +197,24 @@ impl Enrollment {
     }
 
     #[cfg(not(unix))]
-    pub(crate) fn read(
+    fn read_classified(
         _: &ConnectionsConfig,
         _: &Actor,
         _: &str,
         _: &std::ffi::OsStr,
-    ) -> TalosResult<Option<Self>> {
-        Err(invalid())
+    ) -> Result<Option<Self>, EnrollmentError> {
+        Err(EnrollmentError::LoginTrust(invalid()))
     }
 
     #[cfg(unix)]
-    pub(crate) fn read(
+    fn read_classified(
         config: &ConnectionsConfig,
         actor: &Actor,
         computer: &str,
         path: &std::ffi::OsStr,
-    ) -> TalosResult<Option<Self>> {
+    ) -> Result<Option<Self>, EnrollmentError> {
         use crate::owned_file::read_owned;
+        use ring::signature::{Ed25519KeyPair, KeyPair};
         use serde::Deserialize;
         use std::path::PathBuf;
 
@@ -191,11 +237,15 @@ impl Enrollment {
             tunnel_zone: Option<String>,
         }
 
-        let token = access_token(actor)?;
-        let ca = talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())?;
-        let raw = read_owned(std::path::Path::new(path), true)?;
-        let profile: Profile = serde_json::from_slice(&raw).map_err(|_| invalid())?;
-        let origin = reqwest::Url::parse(&config.base_url).map_err(|_| invalid())?;
+        let token = access_token(actor).map_err(EnrollmentError::LoginTrust)?;
+        let ca = talos_service::read_trusted_ca(config.trusted_ca_file.as_deref())
+            .map_err(EnrollmentError::LoginTrust)?;
+        let raw =
+            read_owned(std::path::Path::new(path), true).map_err(EnrollmentError::LoginTrust)?;
+        let profile: Profile =
+            serde_json::from_slice(&raw).map_err(|_| EnrollmentError::LoginTrust(invalid()))?;
+        let origin = reqwest::Url::parse(&config.base_url)
+            .map_err(|_| EnrollmentError::LoginTrust(invalid()))?;
         if origin.origin().ascii_serialization() != profile.control_origin
             || profile.account_id != actor.user_id
             || actor.auth_disabled
@@ -205,7 +255,16 @@ impl Enrollment {
             || !origin.username().is_empty()
             || origin.password().is_some()
         {
-            return Err(TalosError::authorization_denied());
+            return Err(EnrollmentError::LoginTrust(
+                TalosError::authorization_denied(),
+            ));
+        }
+        let key =
+            read_owned(&profile.signing_key_file, true).map_err(EnrollmentError::LoginTrust)?;
+        let pair =
+            Ed25519KeyPair::from_pkcs8(&key).map_err(|_| EnrollmentError::LoginTrust(invalid()))?;
+        if derive_host_key_ref(pair.public_key().as_ref()) != profile.device_key_id {
+            return Err(EnrollmentError::LoginTrust(invalid()));
         }
         let mut hosts = profile
             .hosts
@@ -216,9 +275,8 @@ impl Enrollment {
         };
         if hosts.next().is_some() || (host.direct_origin.is_none() && host.direct_ca_file.is_some())
         {
-            return Err(invalid());
+            return Err(EnrollmentError::Target(invalid()));
         }
-        let key = read_owned(&profile.signing_key_file, true)?;
         let device = EnrolledDevice::new(
             &key,
             &profile.device_key_id,
@@ -227,11 +285,12 @@ impl Enrollment {
             host.direct_origin,
             host.tunnel_zone,
         )
-        .map_err(|_| invalid())?;
+        .map_err(|_| EnrollmentError::Target(invalid()))?;
         let direct_ca = host
             .direct_ca_file
             .map(|p| read_owned(&p, false))
-            .transpose()?;
+            .transpose()
+            .map_err(EnrollmentError::Target)?;
         let scope = EnrollmentScope {
             profile: sha256_bytes(&raw),
             signing_key: sha256_bytes(&key),
