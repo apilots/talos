@@ -31,8 +31,9 @@ pub type RevocationCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub(crate) struct LiveLease {
     pub(crate) owner_user_id: String,
-    // Clear before a persisted lifecycle mutation. If its future is dropped
-    // after commit, subsequent calls still have to consult the database.
+    // Clear before a persisted lifecycle mutation that revokes or replaces the
+    // credential. Same-credential lease renewal preserves still-valid admission
+    // until atomic replacement after persistence.
     pub(crate) authorized_until: Option<i64>,
     pub(crate) lease_token_hash: [u8; 32],
     pub(crate) cancellation: CancellationToken,
@@ -388,8 +389,17 @@ impl ConnectionsDirectory {
             ));
         }
         let lease_expires_at = (now + LEASE_SECONDS).min(cred_exp);
-        self.invalidate_admission(&node.node_id, &node.owner_user_id)
-            .await;
+        {
+            let mut leases = self.leases.write().await;
+            if let Some(live) = leases.get_mut(&node.node_id) {
+                let same_credential = live.owner_user_id == node.owner_user_id
+                    && !live.cancellation.is_cancelled()
+                    && bool::from(live.lease_token_hash.ct_eq(&lease_hash));
+                if !same_credential {
+                    live.authorized_until = None;
+                }
+            }
+        }
         let saved = self
             .store
             .save_lease(&node, &lease_hash, lease_expires_at, None, false, now)
