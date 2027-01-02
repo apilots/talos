@@ -307,6 +307,8 @@ internal class AccountModel(private val api: Talos, private val vault: Vault) : 
         replace {
             try {
                 vault.clear()
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 fail(AccountFailure.Cleanup)
                 return@replace
