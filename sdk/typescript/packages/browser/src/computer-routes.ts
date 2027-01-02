@@ -1,6 +1,6 @@
 import { prepareDesktopSocket } from "./desktop-route";
 import { readProductResponse } from "./response";
-import { computerRequestBinding, deviceAccessBinding, raceAbort, signedRequest } from "./signed-request";
+import { computerRequestBinding, deviceAccessBinding, raceAbort, reportBufferedUpload, signedRequest } from "./signed-request";
 import { EventStreamContentType, fetchEventSource } from "@microsoft/fetch-event-source";
 import {
   combineAbortSignals,
@@ -172,6 +172,7 @@ async function fetchNoRedirect(
   try {
     response = await fetchImpl(url, { ...init, redirect: "manual", credentials: "omit" });
   } catch (error) {
+    if (init.signal?.aborted) throw error;
     if (classifyTransport) throw classifyAlternateTransportError(error);
     throw error;
   }
@@ -377,16 +378,20 @@ function createBrowserAlternateTransport(
         if (typeof options?.body === "string") headers.set("content-type", "application/json");
         const range = new Headers(options?.headers).get("range");
         if (range) headers.set("range", range);
-        Object.assign(request, await signedRequest(url, request, context.signRequestProof));
+        Object.assign(request, await signedRequest(url, request, context.signRequestProof, options?.onUploadProgress));
       } else {
         headers.set(HEADER_ROUTE_DEVICE_PROOF, await context.signRequestProof(pathWithQuery));
       }
       context.assertActive();
-      const response = await fetchNoRedirect(fetchImpl, url, request, true);
-      context.assertActive();
-      if (request.body instanceof Uint8Array && options?.onUploadProgress) {
-        options.onUploadProgress({ loadedBytes: request.body.length, totalBytes: request.body.length });
+      let response: Response;
+      try {
+        response = await fetchNoRedirect(fetchImpl, url, request, true);
+      } catch (error) {
+        if (context.scopeSignal.aborted) context.assertActive();
+        throw error;
       }
+      context.assertActive();
+      reportBufferedUpload(request.body, options?.onUploadProgress);
       if (pathWithQuery === "/v1/desktop/open" && method === "POST") {
         const grant = await readEnvelope<DesktopViewGrant>(response, url, method);
         return await prepareDesktopSocket(grant, { ...context, origin, sessionToken: session.sessionToken }) as T;

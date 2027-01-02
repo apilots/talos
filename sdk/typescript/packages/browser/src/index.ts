@@ -1,7 +1,7 @@
 import { connectDesktopSocket, prepareDesktopSocket } from "./desktop-route";
 export { prepareDesktopSocket, connectDesktopSocket } from "./desktop-route";
 import { readProductResponse } from "./response";
-import { signedRequest } from "./signed-request";
+import { reportBufferedUpload, signedRequest } from "./signed-request";
 export { signedRequest, computerRequestBinding } from "./signed-request";
 import {
   EventStreamContentType,
@@ -9,6 +9,7 @@ import {
 } from "@microsoft/fetch-event-source";
 import {
   AppProtocol,
+  RouteSelectionError,
   TalosClient,
   TalosApiError,
   type HttpAdapter,
@@ -69,13 +70,14 @@ class BrowserServerSession {
     sign?: HttpRequestOptions["signNativeRequest"]) {
     if (sign) {
       this.assertSameActor();
-      const signed = await signedRequest(url, init, sign);
+      const signed = await signedRequest(url, init, sign, onUploadProgress);
       this.assertSameActor();
       const response = await this.fetchServer(url, { ...signed, redirect: "error", credentials: "omit" });
       this.assertSameActor();
-      if (signed.body && onUploadProgress) {
-        onUploadProgress({ loadedBytes: signed.body.byteLength, totalBytes: signed.body.byteLength });
+      if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+        throw new RouteSelectionError("redirectRejected", "HTTP redirect is forbidden.");
       }
+      reportBufferedUpload(signed.body, onUploadProgress);
       return response;
     }
     const send = () => this.fetchServer(url, {
@@ -113,7 +115,7 @@ class BrowserHttpAdapter implements HttpAdapter {
       : this.options);
     const isMultipart = options?.body instanceof FormData;
     const method = options?.method ?? "GET";
-    if (isMultipart && options?.onUploadProgress && !this.options.fetch && !options.signNativeRequest) {
+    if (isMultipart && options?.onUploadProgress && !this.options.fetch && !options.signNativeRequest && typeof XMLHttpRequest === "function") {
       return readJson<T>(await xhrRequest(url, options, session.token), url, method);
     }
     const response = await session.fetch(url, {
