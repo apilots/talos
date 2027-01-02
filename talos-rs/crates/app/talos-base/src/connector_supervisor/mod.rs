@@ -119,17 +119,8 @@ pub trait RouteStatePullClient: Send + Sync {
         &self,
         lease: &ConnectionAuth,
         request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse>;
-
-    async fn exchange_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-        _fence_headers: RouteStateRequestFenceHeaders,
-    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        let response = self.exchange_route_state(lease, request).await?;
-        Ok((response, RouteStateResponseFenceHeaders::default()))
-    }
+        fence_headers: RouteStateRequestFenceHeaders,
+    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)>;
 }
 
 /// Snapshot of a running restricted Host ingress listener.

@@ -74,29 +74,9 @@ impl RouteControlClientConfig {
     }
 }
 
-/// Narrow Host -> Control state exchange boundary for `ConnectorSupervisor`.
-#[async_trait]
-pub trait RouteControlStateTransport: Send + Sync {
-    async fn post_route_state(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse>;
-
-    async fn post_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-        _fence_headers: RouteStateRequestFenceHeaders,
-    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        let response = self.post_route_state(lease, request).await?;
-        Ok((response, RouteStateResponseFenceHeaders::default()))
-    }
-}
-
 /// Fixed-origin HTTPS Host -> Control client implementing both
 /// [`RemoteControlTransport`] (`redeem`, `authorization-sync`) and
-/// [`RouteControlStateTransport`] (`route-state`).
+/// [`RouteStatePullClient`] (`route-state`).
 #[derive(Debug, Clone)]
 pub struct RouteControlClient {
     http: reqwest::Client,
@@ -171,42 +151,6 @@ impl RouteControlClient {
 
     pub fn base_url(&self) -> &str {
         &self.base_url
-    }
-
-    /// `POST /v1/connections/route-state` authenticated by the active Host lease.
-    pub async fn post_route_state(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse> {
-        let (response, _) = self
-            .post_route_state_with_fence(lease, request, RouteStateRequestFenceHeaders::default())
-            .await?;
-        Ok(response)
-    }
-
-    /// `POST /v1/connections/route-state` with optional negotiated command-fence
-    /// request/response headers.
-    pub async fn post_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-        fence_headers: RouteStateRequestFenceHeaders,
-    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        request.validate().map_err(TalosError::from)?;
-        let extra_headers = encode_request_fence_headers(&fence_headers)?;
-        let (response, raw_headers): (HostRouteStateResponse, reqwest::header::HeaderMap) = self
-            .post_lease_json_with_headers(
-                PATH_HOST_ROUTE_STATE,
-                lease,
-                &request,
-                &extra_headers,
-                self.config.state_timeout,
-            )
-            .await?;
-        response.validate().map_err(TalosError::from)?;
-        let response_fence = decode_response_fence_headers(&raw_headers)?;
-        Ok((response, response_fence))
     }
 
     async fn post_lease_json<Req: Serialize, Resp: DeserializeOwned>(
@@ -285,42 +229,27 @@ impl RouteControlClient {
 }
 
 #[async_trait]
-impl RouteControlStateTransport for RouteControlClient {
-    async fn post_route_state(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse> {
-        RouteControlClient::post_route_state(self, lease, request).await
-    }
-
-    async fn post_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-        fence_headers: RouteStateRequestFenceHeaders,
-    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        RouteControlClient::post_route_state_with_fence(self, lease, request, fence_headers).await
-    }
-}
-
-#[async_trait]
 impl RouteStatePullClient for RouteControlClient {
     async fn exchange_route_state(
         &self,
         lease: &ConnectionAuth,
         request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse> {
-        RouteControlClient::post_route_state(self, lease, request).await
-    }
-
-    async fn exchange_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
         fence_headers: RouteStateRequestFenceHeaders,
     ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        RouteControlClient::post_route_state_with_fence(self, lease, request, fence_headers).await
+        request.validate().map_err(TalosError::from)?;
+        let extra_headers = encode_request_fence_headers(&fence_headers)?;
+        let (response, raw_headers): (HostRouteStateResponse, reqwest::header::HeaderMap) = self
+            .post_lease_json_with_headers(
+                PATH_HOST_ROUTE_STATE,
+                lease,
+                &request,
+                &extra_headers,
+                self.config.state_timeout,
+            )
+            .await?;
+        response.validate().map_err(TalosError::from)?;
+        let response_fence = decode_response_fence_headers(&raw_headers)?;
+        Ok((response, response_fence))
     }
 }
 

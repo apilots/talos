@@ -219,7 +219,7 @@ pub(crate) async fn run_supervisor_loop(
             }
             result = tokio::time::timeout(
                 pull_budget,
-                deps.pull_client.exchange_route_state_with_fence(
+                deps.pull_client.exchange_route_state(
                     &lease.auth,
                     request,
                     fence_request_headers,

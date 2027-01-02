@@ -25,13 +25,8 @@ mod replay;
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use talos_error::TalosResult;
-use talos_types::computer_routes::{
-    HostControlUpdate, HostRouteStateRequest, HostRouteStateResponse, PublicForwarderKind,
-    RouteBindingActivity, RouteStateRequestFenceHeaders, RouteStateResponseFenceHeaders,
-};
-use talos_types::ConnectionAuth;
+use talos_types::computer_routes::{HostControlUpdate, PublicForwarderKind, RouteBindingActivity};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -54,8 +49,8 @@ pub use authority::{
 #[cfg(unix)]
 pub use cloudflared::{CloudflaredConfig, CloudflaredController};
 pub use control_transport::{
-    RouteControlClient, RouteControlClientConfig, RouteControlStateTransport,
-    DEFAULT_CONTROL_CONNECT_TIMEOUT, DEFAULT_CONTROL_REDEEM_TIMEOUT, DEFAULT_CONTROL_STATE_TIMEOUT,
+    RouteControlClient, RouteControlClientConfig, DEFAULT_CONTROL_CONNECT_TIMEOUT,
+    DEFAULT_CONTROL_REDEEM_TIMEOUT, DEFAULT_CONTROL_STATE_TIMEOUT,
     DEFAULT_MAX_CONTROL_RESPONSE_BYTES,
 };
 pub use gateway_listeners::{DirectListenerSpec, RestrictedGatewayListeners, TunnelListenerSpec};
@@ -83,7 +78,7 @@ pub use proof::{
 /// restricted Direct/Tunnel listener wiring.
 pub struct RouteHostHandle {
     registry: Arc<RemoteSessionRegistry>,
-    state_transport: Arc<dyn RouteControlStateTransport>,
+    state_transport: Arc<dyn RouteStatePullClient>,
     host_signer: Arc<dyn HostProofSigner>,
     device_verifier: Arc<dyn DeviceProofVerifier>,
     clock: Arc<dyn RemoteSessionClock>,
@@ -102,7 +97,7 @@ impl RouteHostHandle {
         ingress_config: RouteIngressAuthorityConfig,
     ) -> Self {
         let control_transport: Arc<dyn RemoteControlTransport> = control_client.clone();
-        let state_transport: Arc<dyn RouteControlStateTransport> = control_client;
+        let state_transport: Arc<dyn RouteStatePullClient> = control_client;
         Self::start_with_parts(
             authority,
             control_transport,
@@ -120,7 +115,7 @@ impl RouteHostHandle {
     pub fn start_with_parts(
         authority: HostAuthorityContext,
         control_transport: Arc<dyn RemoteControlTransport>,
-        state_transport: Arc<dyn RouteControlStateTransport>,
+        state_transport: Arc<dyn RouteStatePullClient>,
         host_signer: Arc<dyn HostProofSigner>,
         device_verifier: Arc<dyn DeviceProofVerifier>,
         clock: Arc<dyn RemoteSessionClock>,
@@ -171,15 +166,6 @@ impl RouteHostHandle {
         Ok(Arc::new(authority))
     }
 
-    /// Publish Host route state and fetch desired connector state from Control.
-    pub async fn post_route_state(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse> {
-        self.state_transport.post_route_state(lease, request).await
-    }
-
     pub fn update_authority(&self, authority: HostAuthorityContext) -> bool {
         self.registry.update_authority(authority)
     }
@@ -213,7 +199,7 @@ impl RouteHostHandle {
     }
 
     /// Compose a live [`ConnectorSupervisor`] wired to this handle's
-    /// `RouteControlStateTransport`, `RemoteSessionRegistry` (via
+    /// `RouteStatePullClient`, `RemoteSessionRegistry` (via
     /// `RouteActivitySource` callbacks), concrete [`RestrictedGatewayListeners`],
     /// `ConnectionsSession::lease_updates` / `route_state_hints`, and a supplied
     /// managed connector.
@@ -259,9 +245,7 @@ impl RouteHostHandle {
             leases,
             route_state_hints,
             ConnectorSupervisorDeps {
-                pull_client: Arc::new(StateTransportPullAdapter {
-                    inner: Arc::clone(&self.state_transport),
-                }),
+                pull_client: Arc::clone(&self.state_transport),
                 restricted_listener: listeners,
                 managed_connector,
                 activity_source: Arc::clone(self) as Arc<dyn RouteActivitySource>,
@@ -318,32 +302,6 @@ impl Drop for PilotHostSupervisor {
         if let Some(task) = self.hint_task.take() {
             task.abort();
         }
-    }
-}
-
-struct StateTransportPullAdapter {
-    inner: Arc<dyn RouteControlStateTransport>,
-}
-
-#[async_trait]
-impl RouteStatePullClient for StateTransportPullAdapter {
-    async fn exchange_route_state(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-    ) -> TalosResult<HostRouteStateResponse> {
-        self.inner.post_route_state(lease, request).await
-    }
-
-    async fn exchange_route_state_with_fence(
-        &self,
-        lease: &ConnectionAuth,
-        request: HostRouteStateRequest,
-        fence_headers: RouteStateRequestFenceHeaders,
-    ) -> TalosResult<(HostRouteStateResponse, RouteStateResponseFenceHeaders)> {
-        self.inner
-            .post_route_state_with_fence(lease, request, fence_headers)
-            .await
     }
 }
 

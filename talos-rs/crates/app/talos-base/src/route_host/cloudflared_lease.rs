@@ -17,7 +17,7 @@ use crate::remote_sessions::HostAuthorityContext;
 
 use super::{
     CloudflaredConfig, CloudflaredController, PilotHostSupervisor, RestrictedGatewayListeners,
-    RouteHostHandle, StateTransportPullAdapter,
+    RouteHostHandle,
 };
 
 impl RouteHostHandle {
@@ -63,9 +63,7 @@ impl RouteHostHandle {
             leases,
             route_state_hints,
             ConnectorSupervisorDeps {
-                pull_client: Arc::new(StateTransportPullAdapter {
-                    inner: Arc::clone(&self.state_transport),
-                }),
+                pull_client: Arc::clone(&self.state_transport),
                 restricted_listener: listeners,
                 managed_connector: Arc::new(controller),
                 activity_source: Arc::new(ConnectorActivity {
