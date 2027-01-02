@@ -185,9 +185,12 @@ impl NodeEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            Ok(crate::agents::catalog::provider_availability(
-                self.definitions.as_ref(),
-            ))
+            let providers =
+                crate::agents::catalog::provider_availability(self.definitions.as_ref());
+            if let Some(agents) = &self.definitions {
+                agents.prefetch_catalogs(&context, &providers);
+            }
+            Ok(providers)
         })
     }
 

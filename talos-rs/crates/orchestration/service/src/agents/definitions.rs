@@ -22,6 +22,7 @@ pub struct AgentDefinitions {
     target_harnesses: crate::agents::InstanceHarnesses,
     retired: crate::agents::retired::RetiredHarnesses,
     prewarm_intent: Arc<tokio::sync::Mutex<()>>,
+    pub(super) catalog_prefetch: Arc<std::sync::OnceLock<super::catalog_prefetch::Prefetch>>,
 }
 
 impl AgentRuntime {
@@ -90,6 +91,7 @@ impl AgentDefinitions {
             target_harnesses,
             retired: crate::agents::retired::RetiredHarnesses::default(),
             prewarm_intent: Arc::default(),
+            catalog_prefetch: Arc::default(),
         })
     }
 

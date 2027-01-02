@@ -865,68 +865,8 @@ async fn agy_discovers_models_and_closes_the_probe_without_a_prompt() {
 }
 
 #[cfg(all(unix, feature = "acp"))]
-#[tokio::test]
-async fn tool_path_drives_provider_listing_creation_and_launch() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let home = tempfile::tempdir().unwrap();
-    let bin = tempfile::tempdir().unwrap();
-    for name in [
-        "codex",
-        "codex-acp",
-        "claude",
-        "claude-agent-acp",
-        "pi",
-        "pi-acp",
-        "agy",
-    ] {
-        let file = bin.path().join(name);
-        std::fs::write(
-            &file,
-            "#!/bin/sh\nprintf '%s' \"$PATH\" > \"$0.path\"\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let execution =
-        build_execution_runtime_with_path(home.path(), vec![bin.path().to_owned()]).await;
-    let environment = execution.environment();
-    let providers = environment.list_agent_providers(context()).await.unwrap();
-    assert_eq!(providers.data.len(), 5);
-    for provider in providers.data {
-        assert!(provider.available, "{provider:?}");
-    }
-    let mut params = create();
-    params.provider_kind = AgentProviderKind::Codex;
-    assert!(
-        execution
-            .agent_definitions()
-            .create_test_agent(params)
-            .await
-            .unwrap()
-            .provider_available
-    );
-    // The fake adapter records its child PATH and exits before the ACP handshake.
-    assert!(execution
-        .environment()
-        .list_models(
-            context(),
-            ModelListParams {
-                agent_id: None,
-                provider_kind: Some(AgentProviderKind::Codex),
-                refresh: false,
-                prewarm: None,
-            },
-        )
-        .await
-        .is_err());
-    let path = std::fs::read_to_string(bin.path().join("codex-acp.path")).unwrap();
-    assert_eq!(
-        std::env::split_paths(&path).next().as_deref(),
-        Some(bin.path())
-    );
-    execution.shutdown().await.unwrap();
-}
+#[path = "provider_listing_tests.rs"]
+mod provider_listing;
 
 #[cfg(feature = "acp-codex")]
 #[tokio::test]

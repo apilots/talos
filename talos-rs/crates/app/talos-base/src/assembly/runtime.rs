@@ -190,6 +190,8 @@ impl ExecutionRuntime {
             OutputLogMaintenance::new(self.config.clone()),
         )?;
         let _ = self.output_logs_changed.set(output_logs_changed);
+        self.agents
+            .register_catalog_prefetch(&self.background_tasks)?;
         self.background_tasks.register(
             talos_guard_task::GuardTaskSpec {
                 name: "official_browser_bootstrap",
