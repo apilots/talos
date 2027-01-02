@@ -70,12 +70,12 @@ impl RelayAuthority for ConnectionsRelayAuthority {
     }
 
     fn validate_dispatch(&self, context: &axum::http::Extensions) -> TalosResult<()> {
+        if let Some(guard) = context.get::<device_proof::Admission>() {
+            guard.check_dispatch()?;
+        }
         if context
-            .get::<device_proof::Admission>()
-            .is_some_and(|guard| !guard.valid())
-            || context
-                .get::<talos_relay_server::RelayAttachment>()
-                .is_some_and(|attachment| !attachment.active())
+            .get::<talos_relay_server::RelayAttachment>()
+            .is_some_and(|attachment| !attachment.active())
         {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,

@@ -266,6 +266,14 @@ impl Admission {
         self.attachment.active() && self.authorized()
     }
 
+    pub(crate) fn check_dispatch(&self) -> TalosResult<()> {
+        if self.valid() {
+            Ok(())
+        } else {
+            Err(self.interruption_error())
+        }
+    }
+
     // A lost transport also cancels admission. Only report it as unavailable
     // while the account, device and lease still authorize this request.
     pub(crate) fn interruption_error(&self) -> TalosError {
@@ -449,9 +457,7 @@ impl RouteControl {
             lease_cancel,
             proof: proof_ref,
         };
-        if !admission.valid() {
-            return Err(denied());
-        }
+        admission.check_dispatch()?;
         request
             .extensions_mut()
             .insert(admission.attachment.clone());
