@@ -639,26 +639,53 @@ impl RemoteIngressAuthority for HostRouteIngressAuthority {
             .expires_at
             .max(proof.expires_at)
             .saturating_add(max_skew);
-        self.consume_session_create_replay(
-            &challenge.challenge_nonce_id,
-            &request.device_key_id,
-            &proof.nonce,
-            retain_until,
-            now_unix,
-        )?;
+
+        // Hold the admission gate read lock across the short in-memory replay
+        // check and pending reservation so a concurrent drain fence cannot
+        // sample zero between checking the gate and registering the pending
+        // session. Release the lock before any Control I/O.
+        let reservation = {
+            let gate = self.binding.read().expect("route ingress binding poisoned");
+            if gate.admission_fenced {
+                return Err(TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Restricted route ingress is draining; new admissions are fenced.",
+                ));
+            }
+            if !gate
+                .binding
+                .as_ref()
+                .is_some_and(|active| Arc::ptr_eq(active, &binding))
+            {
+                return Err(TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "Route ingress listener changed during admission.",
+                ));
+            }
+            self.consume_session_create_replay(
+                &challenge.challenge_nonce_id,
+                &request.device_key_id,
+                &proof.nonce,
+                retain_until,
+                now_unix,
+            )?;
+            self.registry
+                .reserve_pending_admission(AdmitRemoteSessionRequest {
+                    grant_token: request.grant_token,
+                    route_id: binding.route_id.clone(),
+                    route_kind: binding.route_kind,
+                    origin: binding.origin.clone(),
+                    binding_revision: binding.binding_revision,
+                    device_key_id: request.device_key_id,
+                    target_session_id: proof.target_session_id,
+                    requested_operations: proof.requested_operations,
+                })
+                .map_err(TalosError::from)?
+        };
 
         let admitted = self
             .registry
-            .admit_session(AdmitRemoteSessionRequest {
-                grant_token: request.grant_token,
-                route_id: binding.route_id.clone(),
-                route_kind: binding.route_kind,
-                origin: binding.origin.clone(),
-                binding_revision: binding.binding_revision,
-                device_key_id: request.device_key_id,
-                target_session_id: proof.target_session_id,
-                requested_operations: proof.requested_operations,
-            })
+            .complete_pending_admission(reservation)
             .await
             .map_err(TalosError::from)?;
 

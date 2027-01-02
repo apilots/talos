@@ -71,6 +71,56 @@ impl Drop for AuthorizedRemoteOperation {
     }
 }
 
+/// Reserved pending route session admission created atomically with an
+/// ingress admission gate before performing outbound Control I/O.
+///
+/// Dropping an uncompleted reservation cancels and tombstones the pending
+/// entry so drain sampling and sync state stay consistent.
+pub struct PendingRemoteSessionAdmission {
+    request: Option<AdmitRemoteSessionRequest>,
+    setup: Option<PendingAdmissionSetup>,
+    state: Arc<Mutex<RegistryState>>,
+    clock: Arc<dyn RemoteSessionClock>,
+    expiry_notify: Arc<Notify>,
+}
+
+impl PendingRemoteSessionAdmission {
+    pub fn pending_id(&self) -> Option<&str> {
+        self.setup.as_ref().map(|setup| setup.pending_id.as_str())
+    }
+
+    fn take_for_completion(mut self) -> (AdmitRemoteSessionRequest, PendingAdmissionSetup) {
+        let request = self
+            .request
+            .take()
+            .expect("pending admission reservation already consumed");
+        let setup = self
+            .setup
+            .take()
+            .expect("pending admission reservation already consumed");
+        (request, setup)
+    }
+}
+
+impl Drop for PendingRemoteSessionAdmission {
+    fn drop(&mut self) {
+        if let Some(setup) = self.setup.take() {
+            let now_mono = self.clock.now_monotonic();
+            if let Ok(mut guard) = self.state.lock() {
+                guard.cancel_pending_entry(
+                    &setup.pending_id,
+                    RemoteSessionError::new(
+                        RouteFailureKind::AccessRevoked,
+                        "Pending admission reservation was dropped before completion.",
+                    ),
+                );
+                guard.remove_pending_with_tombstone(&setup.pending_id, now_mono);
+            }
+            self.expiry_notify.notify_one();
+        }
+    }
+}
+
 /// Host-side registry for pending and live alternate-route sessions, paired with
 /// one outbound batched authorization sync task and an independent expiry task.
 pub struct RemoteSessionRegistry {
@@ -207,18 +257,45 @@ impl RemoteSessionRegistry {
         Ok(acked)
     }
 
-    /// Admit a new Direct or Tunnel route session: create a cancellable pending entry,
-    /// redeem the single-use grant, wait for exact decision coverage via outbound sync,
-    /// and recheck all bindings under the serialization lock before publishing.
-    pub async fn admit_session(
+    /// Synchronously reserve a cancellable pending admission entry without
+    /// performing Control I/O. Callers enforcing an external admission gate
+    /// (such as Tunnel drain fencing) can call this while holding the gate
+    /// lock, release that lock, and then drive Control I/O via
+    /// [`Self::complete_pending_admission`].
+    pub fn reserve_pending_admission(
         &self,
         request: AdmitRemoteSessionRequest,
-    ) -> Result<AdmittedRemoteSession, RemoteSessionError> {
+    ) -> Result<PendingRemoteSessionAdmission, RemoteSessionError> {
         let now_mono = self.clock.now_monotonic();
-        let setup: PendingAdmissionSetup = {
+        let setup = {
             let mut guard = self.state.lock().expect("remote session state poisoned");
             guard.begin_pending_admission(&request, now_mono)?
         };
+        Ok(PendingRemoteSessionAdmission {
+            request: Some(request),
+            setup: Some(setup),
+            state: Arc::clone(&self.state),
+            clock: Arc::clone(&self.clock),
+            expiry_notify: Arc::clone(&self.expiry_notify),
+        })
+    }
+
+    /// Complete a previously reserved pending admission by performing outbound
+    /// Control grant redemption, waiting for exact decision coverage via
+    /// outbound sync, and rechecking all authority/epoch/lease invariants
+    /// before publishing.
+    pub async fn complete_pending_admission(
+        &self,
+        reservation: PendingRemoteSessionAdmission,
+    ) -> Result<AdmittedRemoteSession, RemoteSessionError> {
+        if !Arc::ptr_eq(&reservation.state, &self.state) {
+            drop(reservation);
+            return Err(RemoteSessionError::new(
+                RouteFailureKind::AccessRevoked,
+                "Pending admission reservation belongs to a different registry.",
+            ));
+        }
+        let (request, setup) = reservation.take_for_completion();
         let mut drop_guard = PendingAdmissionGuard {
             registry: self,
             pending_id: setup.pending_id.clone(),
@@ -328,6 +405,17 @@ impl RemoteSessionRegistry {
                 _ = notified => {}
             }
         }
+    }
+
+    /// Admit a new Direct or Tunnel route session: create a cancellable pending entry,
+    /// redeem the single-use grant, wait for exact decision coverage via outbound sync,
+    /// and recheck all bindings under the serialization lock before publishing.
+    pub async fn admit_session(
+        &self,
+        request: AdmitRemoteSessionRequest,
+    ) -> Result<AdmittedRemoteSession, RemoteSessionError> {
+        let reservation = self.reserve_pending_admission(request)?;
+        self.complete_pending_admission(reservation).await
     }
 
     /// Authorize an incoming HTTP request or SSE stream against a live route session.
