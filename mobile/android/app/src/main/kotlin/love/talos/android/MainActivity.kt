@@ -291,6 +291,16 @@ internal fun ConversationScreen(
         uploadAttachment = detail::upload, loadAttachment = detail::download,
         resolveAttachment = detail::resolveFile, onUploadBusy = detail::uploadBusy,
     )
+    view.confirmPermission?.let { mode ->
+        PermissionConfirmationDialog(
+            mode,
+            sideInfo?.title?.ifBlank { sideInfo.id } ?: detail.row?.title?.ifBlank { view.sessionId.orEmpty() },
+            detail.row?.providerKind ?: view.options?.provider ?: "kernel",
+            computer,
+            detail::dismissPermissionConfirmation,
+            sending = true,
+        ) { detail.confirmPermission(mode) }
+    }
 }
 
 private val Problem.message: Int get() = when (this) {

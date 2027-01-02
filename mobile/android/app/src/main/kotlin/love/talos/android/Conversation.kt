@@ -24,6 +24,7 @@ internal data class Chat(
     val files: List<Attachment> = emptyList(),
     val mode: Mode? = null,
     val options: ProviderOptions? = null,
+    val confirmPermission: String? = null,
     val gitPlacement: GitPlacement? = null,
     val revision: Int = 0,
     val submitting: Boolean = false,
@@ -64,6 +65,7 @@ internal class Conversation(
     private var pendingSource = row?.id
     private var visible = true
     private var restored = false
+    private var unconfirmedPermission: String? = null
     val projectId = row?.projectId ?: project?.id ?: side?.projectId
     private fun draftKey(id: String?) = side?.key(id) ?: conversationKey(projectId, id)
 
@@ -150,12 +152,16 @@ internal class Conversation(
             restored = true
             if (draft.requestId != null && draft.sessionId != null) {
                 pending = draft
-                state.update { it.copy(pending = draft.text, options = draft.options, gitPlacement = draft.gitPlacement, loading = false,
+                unconfirmedPermission = draft.options.elevatedPermission()
+                state.update { it.copy(pending = draft.text, options = draft.options, confirmPermission = null, gitPlacement = draft.gitPlacement, loading = false,
                     problem = if (draft.acceptedTurn == null) Problem.UNCONFIRMED else null,
                     sessionId = if (draft.acceptedTurn != null) draft.sessionId else row?.id) }
                 if (draft.acceptedTurn != null) observe()
             } else {
-                state.update { it.copy(draft = draft.text, files = draft.files, mode = initialMode ?: draft.mode, options = draft.options,
+                val options = draft.options.persisted(row?.id)
+                unconfirmedPermission = options.elevatedPermission()
+                state.update { it.copy(draft = draft.text, files = draft.files, mode = initialMode ?: draft.mode,
+                    options = options, confirmPermission = null,
                     gitPlacement = draft.gitPlacement, loading = row != null, problem = null) }
                 observe()
             }
@@ -198,7 +204,7 @@ internal class Conversation(
         visible = active
         if (!active) {
             stream?.cancel()
-            state.update { it.copy(loading = !it.sending && !it.stopping) }
+            state.update { it.copy(loading = !it.sending && !it.stopping, confirmPermission = null) }
             flush()
         } else if (restored) {
             if (state.value.sessionId == null || state.value.problem in setOf(Problem.UNCONFIRMED, Problem.STORAGE)) {
@@ -230,15 +236,44 @@ internal class Conversation(
         scope.cancel()
     }
 
+    private fun ProviderOptions?.elevatedPermission() =
+        if (side != null) this?.permission?.takeIf { it != "askForApproval" } else null
+
+    private fun ProviderOptions?.persisted(sessionId: String?): ProviderOptions? {
+        val options = this ?: return null
+        return when {
+            side != null -> options.takeIf { it.provider == "kernel" }
+                ?.takeUnless { it.model == null && it.effort == null && it.permission == null }
+            sessionId == null -> options.copy(permission = null)
+            else -> null
+        }
+    }
+
     private fun Chat.unsent() = Draft(draft, files = files, mode = mode,
-        options = if (sessionId == null) options?.copy(permission = null) else null, gitPlacement = gitPlacement)
+        options = options.persisted(sessionId), gitPlacement = gitPlacement)
 
     fun changeOptions(value: ProviderOptions) {
         if (!scope.isActive || !restored || pending != null || state.value.sending) return
         val now = state.value
-        if (now.sessionId != null && value.provider != (row?.providerKind ?: now.options?.provider ?: "kernel")) return
-        state.update { it.copy(options = value) }
+        if ((now.sessionId != null || side != null) && value.provider != (row?.providerKind ?: now.options?.provider ?: "kernel")) return
+        if (unconfirmedPermission != null && value.permission != unconfirmedPermission) {
+            unconfirmedPermission = if (unconfirmedPermission == "fullAccess" && value.permission == "approveForMe") value.permission else null
+        }
+        state.update { it.copy(options = value, confirmPermission = it.confirmPermission?.takeIf { mode -> mode == value.permission && mode == unconfirmedPermission }) }
         updateFiles(state.value.files)
+    }
+
+    fun confirmPermission(mode: String) {
+        val now = state.value
+        if (!scope.isActive || !visible || !restored || pending != null || now.sending || now.stopping || now.loading ||
+            now.confirmPermission != mode || now.options?.permission != mode || unconfirmedPermission != mode) return
+        unconfirmedPermission = null
+        state.update { it.copy(confirmPermission = null) }
+        send()
+    }
+
+    fun dismissPermissionConfirmation() {
+        state.update { it.copy(confirmPermission = null) }
     }
 
     fun changePlacement(value: GitPlacement?) {
@@ -263,6 +298,10 @@ internal class Conversation(
             (now.snapshot?.activeTurnId != null) != (route != null) || now.snapshot?.cancelling == true ||
             now.snapshot?.compacting == true || (route == FollowUpRoute.STEER && now.snapshot?.waitingForInput == true) ||
             (now.draft.isBlank() && (now.files.isEmpty() || now.mode != null)) || now.problem != null) return
+        if (side != null && route == null && now.options?.permission != null && now.options.permission == unconfirmedPermission) {
+            state.update { it.copy(confirmPermission = now.options.permission) }
+            return
+        }
         flush()
         val draft = Draft(now.draft, UUID.randomUUID().toString(), now.sessionId ?: UUID.randomUUID().toString(),
             files = now.files, mode = now.mode, activeTurn = now.snapshot?.activeTurnId, route = route,
@@ -317,7 +356,7 @@ internal class Conversation(
                     ensureActive()
                     pending = null
                     state.update { it.copy(pending = null, revision = it.revision + 1) }
-                    vault.write(user, computer, draftKey(source), Draft())
+                    vault.write(user, computer, draftKey(source), if (side != null) Draft(options = state.value.options.persisted(source)) else Draft())
                     ensureActive()
                     state.update { it.copy(sending = false) }
                     observe()
@@ -337,6 +376,7 @@ internal class Conversation(
                 val confirmed = request.copy(acceptedTurn = admission.turnId)
                 // An accepted receipt binds the destination even before the history catches up.
                 pending = confirmed
+                if (child != null) unconfirmedPermission = null
                 state.update { it.copy(sessionId = child?.sessionId ?: id, gitPlacement = null,
                     options = if (child != null) null else it.options, revision = it.revision + 1) }
                 vault.write(user, computer, draftKey(source), if (admission.status == AdmissionStatus.ACCEPTED) Draft() else confirmed)

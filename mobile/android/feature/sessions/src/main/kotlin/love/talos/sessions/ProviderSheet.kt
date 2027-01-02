@@ -217,22 +217,36 @@ fun ProviderSheet(
         }
     }
     confirmation?.let { pending ->
-        val session = current?.title?.ifBlank { sessionId.orEmpty() }
-            ?: stringResource(R.string.provider_new, providerName(kind))
-        val message = when (pending.mode) {
-            "approveForMe" -> R.string.provider_auto_desc
-            else -> R.string.provider_full_desc
+        PermissionConfirmationDialog(
+            pending.mode.orEmpty(),
+            current?.title?.ifBlank { sessionId.orEmpty() } ?: sideInfo?.title?.ifBlank { sideInfo.id },
+            kind, computer, { confirmation = null },
+        ) {
+            confirmation = null
+            change(pending, confirmed = true)
         }
-        AlertDialog(onDismissRequest = { confirmation = null },
-            title = { Text(stringResource(R.string.provider_confirm)) },
-            text = { Text(stringResource(message, session, computer)) },
-            dismissButton = { TextButton({ confirmation = null }) { Text(stringResource(R.string.pref_cancel)) } },
-            confirmButton = {
-                TextButton({ confirmation = null; change(pending, confirmed = true) }) {
-                    Text(stringResource(R.string.provider_change), color = MaterialTheme.colorScheme.error)
-                }
-            })
     }
+}
+
+@Composable
+fun PermissionConfirmationDialog(
+    mode: String, session: String?, provider: String, computer: String,
+    onDismiss: () -> Unit, sending: Boolean = false, onConfirm: () -> Unit,
+) {
+    val target = session?.ifBlank { null } ?: stringResource(R.string.provider_new, providerName(provider))
+    val message = when (mode) {
+        "approveForMe" -> R.string.provider_auto_desc
+        else -> R.string.provider_full_desc
+    }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.provider_confirm)) },
+        text = { Text(stringResource(message, target, computer)) },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.pref_cancel)) } },
+        confirmButton = {
+            TextButton(onConfirm) {
+                Text(stringResource(if (sending) R.string.chat_send else R.string.provider_change), color = MaterialTheme.colorScheme.error)
+            }
+        })
 }
 
 @Composable

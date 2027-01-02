@@ -63,7 +63,9 @@ Keep screenshots and local test scripts under the repository's `output/`.
   Older pages can be loaded above the current history and live turn.
 - Choose a Provider when creating a chat. Existing chats keep their Provider.
   Model, effort and permission choices are scoped to the selected computer.
-  An unsent draft does not restore an elevated permission override.
+  An unsent draft does not restore an elevated permission override. A Side
+  draft restores staged model and permission choices, but requires fresh
+  confirmation before sending an elevated permission.
   Git projects offer worktree placement before the first send.
 - Use the plus menu for media, files, plugins, Goal or Loop. A draft holds
   one mode at most. Use a dollar sign for a skill and a slash for commands.
