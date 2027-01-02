@@ -37,7 +37,9 @@ async fn auth_and_user_endpoints_match_gateway_http_contract() {
     let cloud_app = Router::new()
         .route(
             "/v1/auth/device/start",
-            post(|| async {
+            post(|Json(body): Json<Value>| async move {
+                assert_eq!(body["client_kind"], "mobile");
+                assert_eq!(body["client_name"], "Talos iOS");
                 Json(json!({
                     "session_id": "login-1",
                     "device_code": "device-1",
@@ -145,8 +147,8 @@ async fn auth_and_user_endpoints_match_gateway_http_contract() {
     assert_eq!(unauth_logout, StatusCode::UNAUTHORIZED);
 
     let start_req = CloudLoginStartRequest {
-        client_name: "Talos Web".into(),
-        client_kind: CloudLoginClientKind::Web,
+        client_name: "Talos iOS".into(),
+        client_kind: CloudLoginClientKind::Mobile,
     };
     let (start_status, start_bytes) = h
         .call(

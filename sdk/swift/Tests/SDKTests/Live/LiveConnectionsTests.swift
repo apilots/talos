@@ -19,7 +19,7 @@ struct LiveConnectionsTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PARITY_MODE"] == "public"))
     func publicLoginHandoff() async throws {
-        let connections = ConnectionClient()
+        let connections = ConnectionClient(profile: .testIOS)
         try await connections.checkService()
         let attempt = try await connections.startLogin()
         do {
@@ -96,7 +96,7 @@ struct LiveConnectionsTests {
     private func login(_ connections: ConnectionClient) async throws -> Credential {
         let owner = try required("USER_ID")
         let api = connections.loginAPI
-        let attempt = try await api.authLoginStart(.init(client_kind: .web, client_name: "Talos Swift"))
+        let attempt = try await api.authLoginStart(.init(client_kind: .mobile, client_name: "Talos iOS"))
         let cloud = try loopback("CLOUD", scheme: "http")
         var request = URLRequest(url: cloud.appending(path: "v1/auth/device/approve"))
         request.httpMethod = "POST"

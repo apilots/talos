@@ -3,6 +3,10 @@ import Foundation
 @testable import TalosSDK
 import Testing
 
+extension BrowserLoginProfile {
+    static let testIOS = BrowserLoginProfile(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile)
+}
+
 /// Keep responses local to this test session. Any unrecognized route fails closed.
 private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
     static let user = #"{"user_id":"owner","username":"Mina","disabled":false}"#
@@ -49,11 +53,8 @@ private final class ConnectionURLProtocol: URLProtocol, @unchecked Sendable {
         case ("GET", "/v1/capabilities") where !authorized:
             success(host == "missing.test" ? #"{"relay":false}"# : #"{"relay":true}"#)
         case ("POST", "/v1/auth/login/start") where !authorized:
-            let expected = host == "mobile.test"
-                ? ["client_kind": "mobile", "client_name": "Talos iOS"]
-                : ["client_kind": "web", "client_name": "Talos Swift"]
             guard target == nil, request.value(forHTTPHeaderField: "Authorization") == nil,
-                  fields() == expected else {
+                  fields() == ["client_kind": "mobile", "client_name": "Talos iOS"] else {
                 return respond("Unexpected login request", status: 400)
             }
             let loginHost = host == "rogue.test" ? "cloud.talos.love.other.test" : "cloud.talos.love"
@@ -114,19 +115,12 @@ struct ConnectionTests {
         return HTTPClient(origin: URL(string: "https://" + host)!, configuration: configuration)
     }
 
-    @Test func mobileLoginUsesTheAppIdentity() async throws {
-        let profile = BrowserLoginProfile(clientName: "Talos iOS", host: "cloud.talos.love", clientKind: .mobile)
-        let client = ConnectionClient(http: http("mobile.test"), profile: profile)
-        let attempt = try await client.startLogin()
-        #expect(attempt.id == "a+b")
-        #expect(attempt.url.host == profile.host)
-    }
-
     @Test func browserHandoffAndDirectory() async throws {
-        let client = ConnectionClient(http: http())
+        let client = ConnectionClient(http: http(), profile: .testIOS)
         try await client.checkService()
         let attempt = try await client.startLogin()
         #expect(attempt.id == "a+b")
+        #expect(attempt.url.host == BrowserLoginProfile.testIOS.host)
         #expect(attempt.interval == 1.5)
         #expect(attempt.expiresAt.timeIntervalSince1970 == 1_900_000_000)
         #expect(try await client.pollLogin(id: "pending") == .pending(interval: 2.1))
@@ -180,7 +174,7 @@ struct ConnectionTests {
 
     @Test func rejectUnverifiedSourcesAndInvalidDirectory() async throws {
         await #expect(throws: ServiceError.invalidResponse) {
-            try await ConnectionClient(http: http("rogue.test")).startLogin()
+            try await ConnectionClient(http: http("rogue.test"), profile: .testIOS).startLogin()
         }
         await #expect(throws: ServiceError.unavailable) {
             try await ConnectionClient(http: http("missing.test")).checkService()
