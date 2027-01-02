@@ -97,6 +97,7 @@ public struct SessionCompaction: Equatable, Sendable {
 
 public enum TurnFailureReason: Equatable, Sendable {
     case missingDecision, invalidDecision, staleDecision, decisionTooLong, attachment
+    case codexThreadActiveWriter
     case acpOperation, authentication, unavailable, permission, timeout, limit, context, modelNotConfigured
     case invalidRequest, cancelled, unknown
 }

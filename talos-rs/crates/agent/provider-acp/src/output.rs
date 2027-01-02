@@ -771,12 +771,42 @@ pub(crate) fn token_usage(usage: &schema::Usage) -> AgentResult<TokenUsage> {
     })
 }
 
+// codex-acp reports ownership on session/resume only. Never infer it from provider text.
+pub(crate) fn resume_error(
+    kind: talos_types::AgentProviderKind,
+    expected: &str,
+    error: TalosError,
+) -> TalosError {
+    let writer = kind == talos_types::AgentProviderKind::Codex
+        && !expected.is_empty()
+        && std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<agent_client_protocol::Error>())
+            .filter(|sdk| sdk.code == agent_client_protocol::ErrorCode::INVALID_REQUEST)
+            .and_then(|sdk| sdk.data.as_ref())
+            .is_some_and(|data| {
+                data.get("reason").and_then(serde_json::Value::as_str)
+                    == Some("thread_active_writer")
+                    && data.get("threadId").and_then(serde_json::Value::as_str) == Some(expected)
+            });
+    if writer {
+        TalosError::localized(talos_error::ErrorLocalization::CodexThreadActiveWriter)
+    } else {
+        error
+    }
+}
+
 /// Redact raw ACP SDK errors during Turn setup before foreground output exists.
 pub(crate) fn turn_setup_error(error: TalosError) -> TalosError {
-    match sanitize_turn_sdk_error(error) {
-        (error, false) => error,
-        (error, true) if error.is_code(ErrorCode::Cancelled) => error,
-        (error, true) => error.context("ACP turn failure: tool_call_count=0 last_tool_call=none"),
+    let (error, sdk_error) = sanitize_turn_sdk_error(error);
+    let writer = error.is_code(ErrorCode::Conflict)
+        && matches!(
+            error.to_api_error().localization,
+            Some(talos_error::ErrorLocalization::CodexThreadActiveWriter)
+        );
+    if (sdk_error || writer) && !error.is_code(ErrorCode::Cancelled) {
+        error.context("ACP turn failure: tool_call_count=0 last_tool_call=none")
+    } else {
+        error
     }
 }
 

@@ -127,6 +127,7 @@ pub enum ErrorLocalization {
         operation: BrowserCapabilityOperation,
         reason: BrowserCapabilityReason,
     },
+    CodexThreadActiveWriter,
     ComputerDeletionActive,
     ComputerRegistrationRemoved,
     ComputerDeletionUnverified,
@@ -167,6 +168,7 @@ impl ErrorLocalization {
                 | AutomationRequestReason::SystemSkillUnavailable => ErrorCode::ResourceNotFound,
             },
             Self::BrowserCapabilityUnavailable { .. } => ErrorCode::InvalidRequest,
+            Self::CodexThreadActiveWriter => ErrorCode::Conflict,
             Self::ComputerDeletionActive => ErrorCode::ActiveTurnRunning,
             Self::ComputerRegistrationRemoved => ErrorCode::ResourceExpired,
             Self::ComputerDeletionUnverified => ErrorCode::ServiceUnavailable,
@@ -192,6 +194,7 @@ impl ErrorLocalization {
                 let reason = match reason { BrowserCapabilityReason::NativeHost=>"this Computer does not share its native desktop", BrowserCapabilityReason::NotBundled=>"the required runtime is not bundled on this Computer", BrowserCapabilityReason::HostPolicy=>"the host policy does not allow it", BrowserCapabilityReason::UnsupportedVersion=>"this runtime version does not support it", BrowserCapabilityReason::ClientMismatch=>"this client is not the browser's Desktop host" };
                 format!("{operation} is unavailable: {reason}.")
             },
+            Self::CodexThreadActiveWriter => "This conversation is open in another Codex client. Close it there, then retry manually.".into(),
             Self::ComputerDeletionActive => "Finish or stop this Computer's active Turns before removing its registration.".into(),
             Self::ComputerRegistrationRemoved => "This Computer registration was removed. Use Connect a computer to enroll again.".into(),
             Self::ComputerDeletionUnverified => "Computer admission cannot be verified yet. Retry after its connection is restored or its lease expires.".into(),
@@ -218,7 +221,8 @@ impl ErrorLocalization {
         match self {
             Self::AutomationRequest { .. } => true,
             Self::BrowserCapabilityUnavailable { .. } => true,
-            Self::ComputerDeletionActive
+            Self::CodexThreadActiveWriter
+            | Self::ComputerDeletionActive
             | Self::ComputerRegistrationRemoved
             | Self::ComputerDeletionUnverified => true,
             Self::ModelNotConfigured { provider, model } => [provider, model].iter().all(|value| {

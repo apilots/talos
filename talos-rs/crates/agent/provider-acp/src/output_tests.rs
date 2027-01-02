@@ -688,3 +688,58 @@ async fn turn_error_filters_untrusted_tool_fields_redacts_sdk_error_and_preserve
         assert!(!diag.contains(SECRET) && !source.contains(SECRET));
     }
 }
+
+#[test]
+fn writer_conflict_requires_matching_codex_resume_metadata() {
+    use agent_client_protocol::{Error, ErrorCode as Code};
+    use serde_json::json;
+    use talos_types::AgentProviderKind::{Codex, Kernel};
+
+    let data = json!({"reason":"thread_active_writer","threadId":"private-id"});
+    let invalid = Code::INVALID_REQUEST;
+    let sdk = |code, data| {
+        crate::sdk_error(Error::new(code, "thread_active_writer SECRET_MARKER").data(data))
+    };
+    for (kind, thread, code, payload) in [
+        (Kernel, "private-id", invalid, data.clone()),
+        (Codex, "other", invalid, data.clone()),
+        (Codex, "private-id", Code::INVALID_PARAMS, data.clone()),
+        (Codex, "private-id", invalid, json!(null)),
+        (
+            Codex,
+            "private-id",
+            invalid,
+            json!({"threadId":"private-id"}),
+        ),
+        (
+            Codex,
+            "private-id",
+            invalid,
+            json!({"reason":"thread_active_writer"}),
+        ),
+        (
+            Codex,
+            "private-id",
+            invalid,
+            json!({"reason":"other","threadId":"private-id"}),
+        ),
+        (
+            Codex,
+            "",
+            invalid,
+            json!({"reason":"thread_active_writer","threadId":""}),
+        ),
+    ] {
+        let error = turn_setup_error(resume_error(kind, thread, sdk(code, payload)));
+        let public = error.to_api_error();
+        assert_eq!(public.code, ErrorCode::InvalidRequest);
+        assert_eq!(public.message, "ACP Agent operation failed");
+        assert_eq!(public.localization, None);
+        assert!(!error.diagnostic_message().contains("SECRET_MARKER"));
+    }
+    // The same payload outside resume must still take the generic path.
+    assert_eq!(
+        turn_setup_error(sdk(invalid, data)).error_code(),
+        ErrorCode::InvalidRequest
+    );
+}
