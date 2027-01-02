@@ -7,6 +7,7 @@ import love.talos.sdk.TalosException.Reason.*
 import java.util.UUID
 
 interface WorkerGateway {
+    suspend fun sideChats(sessionId: String): List<SideChat> = fail(UNAVAILABLE)
     suspend fun subagents(sessionId: String): List<SessionChild> = fail(UNAVAILABLE)
     suspend fun swarms(sessionId: String): List<SessionSwarm> = fail(UNAVAILABLE)
     suspend fun swarmBoard(sessionId: String, taskId: String, before: Long? = null): SwarmBoard = fail(UNAVAILABLE)
@@ -14,6 +15,11 @@ interface WorkerGateway {
         sessionId: String, task: SessionSwarm, action: SwarmAction, requestId: UUID,
     ): SessionSwarm = fail(UNAVAILABLE)
 }
+
+data class SideChat(
+    val id: String, val title: String, val status: SessionChild.Status, val statusAt: Long,
+    val model: String, val provider: String, val effort: String?, val permission: String,
+)
 
 data class SessionChild(val id: String, val path: String, val status: Status, val statusAt: Long) {
     @Serializable
@@ -30,26 +36,44 @@ data class SessionChild(val id: String, val path: String, val status: Status, va
 @Serializable
 private class ChildPage(val data: List<Row>, val nextCursor: String? = null) {
     @Serializable
-    class Row(val subagent: Reference, val status: SessionChild.Status, val statusAt: Long)
+    class Row(val subagent: Reference, val status: SessionChild.Status, val statusAt: Long,
+              val side: JsonObject? = null, val modelSelection: JsonObject? = null)
     @Serializable
-    class Reference(val sessionId: String, val path: String)
+    class Reference(val sessionId: String, val path: String, val parent: Identity? = null)
 }
 
 @Serializable
 private class Swarms(val enabled: Boolean, val tasks: List<SessionSwarm>)
 
 internal class ComputerWorkers(private val http: Transport) : WorkerGateway {
-    override suspend fun subagents(sessionId: String): List<SessionChild> {
+    override suspend fun subagents(sessionId: String) = children(sessionId, false).map {
+        SessionChild(it.subagent.sessionId, it.subagent.path, it.status, it.statusAt)
+    }
+
+    override suspend fun sideChats(sessionId: String) = children(sessionId, true).map {
+        val side = it.side ?: fail()
+        val selection = it.modelSelection ?: fail()
+        val model = selection.obj("modelRef")
+        val permission = side.required("effectiveMode")
+        if (permission !in knownPermissions) fail()
+        SideChat(it.subagent.sessionId, side.required("title"), it.status, it.statusAt,
+            model.required("id"), model.required("provider"), selection.string("reasoningEffort"), permission)
+    }
+
+    private suspend fun children(sessionId: String, sides: Boolean): List<ChildPage.Row> {
         if (!validSession(sessionId)) fail(INVALID_REQUEST)
         val cursors = mutableSetOf<String>()
-        val children = mutableMapOf<String, SessionChild>()
+        val children = mutableMapOf<String, ChildPage.Row>()
         var cursor: String? = null
         do {
-            val page = http.api.sessionSubagents(queryParams("sessionId" to sessionId, "limit" to "32", "cursor" to cursor)).read<ChildPage>()
+            val page = http.api.sessionSubagents(queryParams("sessionId" to sessionId, "limit" to "32", "cursor" to cursor,
+                "sides" to "true".takeIf { sides })).read<ChildPage>()
             for (row in page.data) {
                 val id = row.subagent.sessionId
                 if (!validSession(id) || id == sessionId) fail()
-                children.getOrPut(id) { SessionChild(id, row.subagent.path, row.status, row.statusAt) }
+                if (sides != (row.side != null)) fail()
+                if (sides) (row.subagent.parent ?: fail()).checked(sessionId)
+                children.getOrPut(id) { row }
             }
             cursor = page.nextCursor
             if (cursor != null && (cursor.isBlank() || !cursors.add(cursor))) fail()

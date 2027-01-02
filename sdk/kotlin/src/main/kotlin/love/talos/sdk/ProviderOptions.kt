@@ -51,7 +51,7 @@ fun encodeProviderOptions(options: ProviderOptions?): String? = options?.let { w
 
 fun decodeProviderOptions(value: String?): ProviderOptions? = value?.takeIf { it.isNotBlank() }?.let { decode<ProviderOptions>(it) }
 
-internal fun JsonObjectBuilder.putProviderOptions(newSession: Boolean, options: ProviderOptions?, attachments: List<Attachment>) {
+internal fun JsonObjectBuilder.putProviderOptions(newSession: Boolean, options: ProviderOptions?, attachments: List<Attachment>, side: Boolean = false) {
     if (!newSession && options != null) fail(INVALID_REQUEST)
     if (newSession) {
         val draft = options ?: ProviderOptions()
@@ -59,7 +59,7 @@ internal fun JsonObjectBuilder.putProviderOptions(newSession: Boolean, options: 
             (draft.model == null && draft.effort != null)) fail(INVALID_REQUEST)
         val kinds = draft.model?.input ?: draft.defaultInput
         if (kinds != null && attachments.any { (if (it.isImage) "image" else "file") !in kinds }) fail(INVALID_REQUEST)
-        put("providerKind", draft.provider)
+        if (!side) put("providerKind", draft.provider)
     }
     put("modelSelection", options?.model?.selection(options.effort ?: options.model.defaultEffort) ?: JsonNull)
     put("userPermissionMode", options?.permission)

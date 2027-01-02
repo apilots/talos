@@ -80,6 +80,13 @@ fun ChatScreen(
     withdrawing: Set<String> = emptySet(),
     withdrawal: WithdrawalOutcome? = null,
     withdrawalFailed: Boolean = false,
+    side: Boolean = false,
+    sideInfo: SideChat? = null,
+    inherited: ProviderSettings? = null,
+    sides: SideControls? = null,
+    appendAnswer: (() -> Unit)? = null,
+    mainStatus: MainChatStatus? = null,
+    onMainStatus: (() -> Unit)? = null,
 ) {
     var filesOpen by remember(gateway, sessionId, offline) { mutableStateOf(false) }
     if (filesOpen && !isNew && sessionFiles != null) {
@@ -89,10 +96,10 @@ fun ChatScreen(
     val cancelling = stopping || snapshot?.cancelling == true
     val ready = !loading && !offline && !sending && !cancelling
     val activity = remember(sessionId, gateway) {
-        if (sessionId != null && gateway != null) SessionActivity(gateway, sessionId) else null
+        if (sessionId != null && gateway != null) SessionActivity(gateway, sessionId, side) else null
     }
     activity?.Observe(provider, revision, active, !loading && !offline)
-    val route = activity?.policy?.route?.takeIf { active }?.let {
+    val route = if (side && active) FollowUpRoute.QUEUE else activity?.policy?.route?.takeIf { active }?.let {
         if (mode != null || snapshot?.waitingForInput == true) FollowUpRoute.QUEUE else it
     }
     val problem = error ?: if (offline) stringResource(R.string.chat_offline, computer) else null
@@ -105,57 +112,63 @@ fun ChatScreen(
     val kind = if (isNew) options?.provider ?: provider else provider
     val latestKind by rememberUpdatedState(kind)
     val latestSubmitted by rememberUpdatedState(sending || submitting || pendingText != null || sessionId != null)
-    LaunchedEffect(gateway, sessionId, projectId, kind, offline) {
-        if (isNew && projectId == null && !offline && gateway != null && kind != "kernel") {
+    LaunchedEffect(gateway, sessionId, projectId, kind, offline, side) {
+        if (!side && isNew && projectId == null && !offline && gateway != null && kind != "kernel") {
             runCatching { gateway.providerCatalog(kind, refresh = false, prewarm = "draft") }
         }
     }
-    DisposableEffect(gateway, sessionId, projectId) {
+    DisposableEffect(gateway, sessionId, projectId, side) {
         onDispose {
-            if (isNew && projectId == null && gateway != null && !latestSubmitted && latestKind != "kernel") {
+            if (!side && isNew && projectId == null && gateway != null && !latestSubmitted && latestKind != "kernel") {
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     gateway.leaveDraftPrewarm()
                 }
             }
         }
     }
-    val awaitingCatalog = isNew && options != null && options.defaultInput == null
+    val awaitingCatalog = !side && isNew && options != null && options.defaultInput == null
     val inputKinds = options?.model?.input ?: options?.defaultInput
-    val incompatible = isNew && inputKinds != null && attachments.any {
+    val incompatible = (isNew || side) && inputKinds != null && attachments.any {
         (if (it.isImage) "image" else "file") !in inputKinds
     }
     val writable = ready && problem == null && !active && pendingText == null
     var models by remember(gateway, sessionId) { mutableStateOf(false) }
     var git by remember(gateway, sessionId) { mutableStateOf(false) }
     if (gateway != null && models) {
-        ProviderSheet(gateway, computer, sessionId, kind, options, !writable, onOptions, { models = false }, projectId = projectId)
+        ProviderSheet(
+            gateway, computer, sessionId.takeUnless { side }, kind, options, !writable, onOptions,
+            { models = false }, projectId = projectId, side = side, sideInfo = sideInfo, inherited = inherited,
+        )
     }
     if (gateway != null && sessionId != null && git) {
         GitPanel(gateway, sessionId, writable) { git = false }
     }
     val commands = gateway?.let {
-        CommandsContext(it, sessionId, kind, snapshot, writable && !isNew && snapshot != null, onRetry,
-            if (ready && !offline) ({ models = true }) else null, projectId)
+        CommandsContext(it, sessionId, kind, snapshot, !side && writable && !isNew && snapshot != null, onRetry,
+            if (ready && !offline) ({ models = true }) else null, projectId, sides, side)
     }
-    val actions = if (gateway != null && sessionId != null && !offline) {
+    val actions = if (!side && gateway != null && sessionId != null && !offline) {
         rememberSessionActions(gateway, sessionId, projectId, computer, writable && !submitting, revision, onOpen, onDeleted)
     } else null
     val displayTitle = title.takeUnless { isNew || it.isBlank() || it == "Untitled Session" }
         ?: snapshot?.messages?.firstOrNull { it.isUser }?.text?.trim()?.takeIf { it.isNotEmpty() }
         ?: stringResource(R.string.chat_new)
 
-    Column(modifier.fillMaxSize().background(TalosColors.base).safeDrawingPadding()) {
-        ChatHeader(actions?.title?.takeIf { it.isNotBlank() } ?: displayTitle, computer, !offline && !loading && error == null, onBack, activity, actions,
+    // ModalBottomSheet already applies system and keyboard insets.
+    val container = modifier.fillMaxSize().background(TalosColors.base)
+    Column(if (side) container else container.safeDrawingPadding()) {
+        if (side) SideHeader(appendAnswer.takeIf { writable }, onBack)
+        else ChatHeader(actions?.title?.takeIf { it.isNotBlank() } ?: displayTitle, computer, !offline && !loading && error == null, onBack, activity, actions,
             if (isNew || offline || sessionFiles == null) null else ({ filesOpen = true }),
             if (projectId != null && sessionId != null && gateway != null) ({ git = true }) else null)
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when {
                 !snapshot?.messages.isNullOrEmpty() || pendingText != null || snapshot?.olderCursor != null || replyProgress != null ->
                     Transcript(snapshot?.messages.orEmpty(), provider, pendingText, sending, loadAttachment, resolveAttachment,
-                        replyProgress = replyProgress, actions = actions, onOlder = onOlder.takeIf { snapshot?.olderCursor != null && !offline },
+                        replyProgress = replyProgress, actions = actions, side = side, onOlder = onOlder.takeIf { snapshot?.olderCursor != null && !offline },
                         loadingOlder = loadingOlder, olderFailed = olderFailed,
                         withdrawing = withdrawing, onWithdraw = onWithdraw.takeUnless { offline || error != null })
-                isNew -> Welcome(kind)
+                isNew && !side -> Welcome(kind)
                 snapshot != null && !active && !loading ->
                     Text(stringResource(R.string.chat_empty), color = TalosColors.muted)
             }
@@ -165,7 +178,7 @@ fun ChatScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (projectId != null && sessionId != null && gateway != null) {
+            if (!side && projectId != null && sessionId != null && gateway != null) {
                 GitNotice(gateway, sessionId, ready && problem == null)
             }
             if (!loading && problem == null && (cancelling || (active && snapshot?.waitingForInput != true))) {
@@ -182,7 +195,7 @@ fun ChatScreen(
                     Text(stringResource(if (cancelling) R.string.chat_stopping else R.string.chat_stop))
                 }
             }
-            activity?.ActivityBar(computer, provider, snapshot, ready && problem == null && !submitting && pendingText == null, onRetry, loadAttachment, resolveAttachment)
+            activity?.ActivityBar(computer, provider, snapshot, ready && problem == null && !submitting && pendingText == null, onRetry, loadAttachment, resolveAttachment, sides)
             when {
                 loading -> ProgressLabel(stringResource(R.string.chat_loading))
                 problem != null -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -210,17 +223,26 @@ fun ChatScreen(
                     Text(stringResource(if (awaitingCatalog) R.string.provider_recheck else R.string.provider_input))
                 }
             }
+            val sideCommand = sideQuestion(draft) != null
+            if (sideCommand && sides?.enabled != true) {
+                Text(stringResource(R.string.side_unavailable), Modifier.status(), color = TalosColors.muted, fontSize = 13.sp)
+            }
+            if (side && mainStatus != null && onMainStatus != null) MainStatusPill(mainStatus, onMainStatus)
             ChatComposer(
                 draft = draft,
                 provider = kind,
                 commands = commands,
-                options = options, modelId = actions?.modelId, permission = actions?.permission,
+                options = options,
+                modelId = sideInfo?.model ?: inherited?.selected?.id ?: actions?.modelId,
+                permission = sideInfo?.permission ?: inherited?.effectivePermission ?: actions?.permission,
+                allowModes = !side,
+                focusOnOpen = side && isNew && !loading && !sending && pendingText == null,
                 gitPlacement = gitPlacement,
                 onPlacement = onPlacement,
                 sending = sending,
                 hasPendingMessage = pendingText != null,
                 replyProgress = replyProgress,
-                canSend = ready && snapshot?.compacting != true && !awaitingCatalog && !incompatible && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
+                canSend = if (sideCommand) sides?.enabled == true else ready && snapshot?.compacting != true && !awaitingCatalog && !incompatible && problem == null && (!active || route != null) && (isNew || snapshot != null) && pendingText == null,
                 onDraft = onDraft,
                 onSend = if (route == null) onSend else ({ onFollowUp(route) }),
                 mode = mode, onMode = onMode, route = route, modes = activity?.modes,

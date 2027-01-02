@@ -413,6 +413,8 @@ class ContractTest {
         stream("event: session/activeTurnChanged\ndata: {}\n\n")
         finish()
         val states = gateway.observePrimary("demo-session").take(3).toList()
+        val events = generateSequence { request() }.take(3).first { it.requestUrl?.encodedPath?.endsWith("/events") == true }
+        assertEquals("false", events.requestUrl?.queryParameter("close_when_idle"))
         assertTrue(states.none { it.reconnecting })
         assertNull(states[1].activeTurnId)
         assertNull(states[1].primaryCompletion)

@@ -21,7 +21,7 @@ counts with each PR.
 | M07 | Read effective permissions, confirm a change and read back. | Check the warning and rejected changes. A model switch must not retain elevated access. |
 | M08 | Run a delayed turn, leave and return. Exercise queue operations, steer rejection and interruption through the SDK. | Verify the original turn in server history. A lost receipt must not trigger a second send. |
 | M09 | Resolve a pending request from a second client and answer a question on Android. | Confirm that stale controls disappear without tapping them. |
-| M10 | Exercise Goal pause, resume and clear, two independent Loops, child details and Swarm decisions. | Check stale revisions and mode exclusion. Child details remain read-only. |
+| M10 | Exercise Goal pause, resume and clear, two independent Loops, child details and Swarm decisions. | Check stale revisions and mode exclusion. Delegated subagents remain read-only. Verify that `/side` creates an independent conversation, then reopen it and stop its exact turn while the parent runs. |
 | M11 | Send to two members, inspect each receipt and open the same peer again for a later exchange. | Check sender identity, message order, direct chat and return to the selected receipt. |
 | M12 | Validate project directories, rename, check Git checkout, upload, preview and reject a cross-scope reference. Check day groups, search beyond the current project, filter files and stage a reference without sending. | Duplicate names must not affect file identity. |
 | M13 | Read Skills, MCP, installed plugins and memory search. | Empty live collections do not prove writes. Compose tests cover plugin selection and denied or failed memory reads. |

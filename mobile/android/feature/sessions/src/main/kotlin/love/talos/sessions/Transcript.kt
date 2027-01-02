@@ -3,7 +3,7 @@ package love.talos.sessions
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +47,7 @@ internal fun Transcript(
     pendingFiles: List<Attachment> = emptyList(),
     withdrawing: Set<String> = emptySet(),
     onWithdraw: ((Message) -> Unit)? = null,
+    side: Boolean = false,
 ) {
     // Negative indices address team status, links and files, including turns without messages.
     val order: List<Int>? = remember(messages, team?.turns, team?.links) {
@@ -70,9 +71,8 @@ internal fun Transcript(
         }
     }
     fun position(index: Int) = if (order == null) messages.lastIndex - index else order[order.lastIndex - index]
-    // Reopening a chat always starts at the newest message. Only a local submission
-    // can interrupt reading older messages while the stream is active.
-    val state = remember { LazyListState() }
+    // Preserve the reading position when returning to a saved Side chat.
+    val state = rememberLazyListState()
     LaunchedEffect(pendingText != null) {
         if (pendingText != null) state.scrollToItem(0)
     }
@@ -149,7 +149,7 @@ internal fun Transcript(
                         }
                         if (message.text.isNotEmpty()) AssistantMarkdown(message.text)
                         message.reply?.let {
-                            ReplyFooter(message.text, it, actions?.forkAction(message.turnId))
+                            ReplyFooter(message.text, it, actions?.forkAction(message.turnId), compact = side)
                         }
                     }
                 }

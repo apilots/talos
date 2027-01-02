@@ -65,7 +65,7 @@ internal fun ProviderOptions.withFreshModels(models: List<ProviderModel>): Provi
 fun ProviderSheet(
     gateway: Gateway, computer: String, sessionId: String?, provider: String, options: ProviderOptions?,
     locked: Boolean, onOptions: (ProviderOptions) -> Unit, onDismiss: () -> Unit, agentId: String? = null,
-    projectId: String? = null,
+    projectId: String? = null, side: Boolean = false, sideInfo: SideChat? = null, inherited: ProviderSettings? = null,
 ) {
     val creating = sessionId == null
     var draft by remember(gateway, sessionId, agentId, projectId) { mutableStateOf(options ?: ProviderOptions(provider)) }
@@ -87,7 +87,7 @@ fun ProviderSheet(
             if (sessionId == null) {
                 // Only overlap a previously verified choice. Revalidate before
                 // publishing either selection, even when its catalog returns first.
-                val prewarm = if (projectId == null) "draft" else null
+                val prewarm = if (projectId == null && !side) "draft" else null
                 val fresh = coroutineScope {
                     val early = if (kind in providers) async { gateway.providerCatalog(kind, refresh = refresh, prewarm = prewarm) } else null
                     val available = gateway.providers()
@@ -108,7 +108,7 @@ fun ProviderSheet(
                     permission = draft.permission?.takeIf { it in fresh.permissions },
                     defaultInput = fresh.defaultInput,
                 )
-                onOptions(draft)
+                if (!side) onOptions(draft)
             } else {
                 val fresh = gateway.providerSettings(sessionId, kind, agentId, refresh)
                 currentCoroutineContext().ensureActive()
@@ -121,10 +121,12 @@ fun ProviderSheet(
             loading = false
         }
     }
+    // Inherited values are display defaults, never implicit overrides on a later send.
+    val inheritedAccess = sideInfo?.permission ?: inherited?.effectivePermission
     fun change(update: ProviderChange, confirmed: Boolean = false) {
         if (!writable || saving || catalog == null) return
         val previous = current
-        val access = if (creating) draft.permission ?: catalog?.defaultPermission else previous?.effectivePermission
+        val access = if (creating) draft.permission ?: inheritedAccess ?: catalog?.defaultPermission else previous?.effectivePermission
         if (update is ProviderChange.Permission && !confirmed && update.requiresConfirmation(access)) {
             confirmation = update
             return
@@ -185,7 +187,7 @@ fun ProviderSheet(
                 }
                 Text(stringResource(R.string.provider_locked), color = TalosColors.muted)
             } else {
-                val allowChange = creating && !locked && providers.isNotEmpty()
+                val allowChange = !side && creating && !locked && providers.isNotEmpty()
                 ModelField("Agent Provider", providerName(kind), allowChange,
                     if (allowChange) Icons.Default.ExpandMore else Icons.Default.Lock, kind) { showProviders = true }
                 val problem = failure
@@ -195,18 +197,23 @@ fun ProviderSheet(
                     TextButton({ revision++ }) { Text(stringResource(R.string.chat_retry)) }
                 }
                 if (available != null) {
-                    key(gateway, sessionId, kind, agentId) {
-                        val selected = if (creating) draft.model else current?.selected
-                        val effort = if (creating) draft.effort else current?.effort
-                        ProviderModels(available, selected, effort, creating, writable, { choice ->
+                    key(gateway, sessionId, kind, agentId, side, sideInfo?.id) {
+                        val selected = if (!creating) current?.selected else draft.model ?: inherited?.selected
+                            ?: available.models.find { it.provider == sideInfo?.provider && it.id == sideInfo.model }
+                        val effort = when {
+                            !creating -> current?.effort
+                            draft.model != null -> draft.effort
+                            else -> sideInfo?.effort ?: inherited?.effort
+                        }
+                        ProviderModels(available, selected, effort, creating && !side, writable, { choice ->
                             if (choice == null && creating) {
                                 draft = draft.copy(model = null, effort = null)
                                 onOptions(draft)
                             } else if (choice != null) change(ProviderChange.Model(choice, choice.defaultEffort))
-                        }) { value -> if (selected != null) change(ProviderChange.Model(selected, value)) }
+                        }, allowReset = !creating) { value -> if (selected != null) change(ProviderChange.Model(selected, value)) }
                         if (agentId == null) {
                             val override = if (creating) draft.permission else current?.permission
-                            val effective = override ?: available.defaultPermission
+                            val effective = override ?: inheritedAccess ?: available.defaultPermission
                             if (effective == "fullAccess") Text(stringResource(R.string.provider_warning), color = TalosColors.gold)
                             if (available.permissions.isNotEmpty() || effective != null) {
                                 Text(stringResource(R.string.provider_access), color = TalosColors.muted)
@@ -224,22 +231,36 @@ fun ProviderSheet(
         }
     }
     confirmation?.let { pending ->
-        val session = current?.title?.ifBlank { sessionId.orEmpty() }
-            ?: stringResource(R.string.provider_new, providerName(kind))
-        val message = when (pending.mode) {
-            "approveForMe" -> R.string.provider_auto_desc
-            else -> R.string.provider_full_desc
+        PermissionConfirmationDialog(
+            pending.mode.orEmpty(),
+            current?.title?.ifBlank { sessionId.orEmpty() } ?: sideInfo?.title?.ifBlank { sideInfo.id },
+            kind, computer, { confirmation = null },
+        ) {
+            confirmation = null
+            change(pending, confirmed = true)
         }
-        AlertDialog(onDismissRequest = { confirmation = null },
-            title = { Text(stringResource(R.string.provider_confirm)) },
-            text = { Text(stringResource(message, session, computer)) },
-            dismissButton = { TextButton({ confirmation = null }) { Text(stringResource(R.string.pref_cancel)) } },
-            confirmButton = {
-                TextButton({ confirmation = null; change(pending, confirmed = true) }) {
-                    Text(stringResource(R.string.provider_change), color = MaterialTheme.colorScheme.error)
-                }
-            })
     }
+}
+
+@Composable
+fun PermissionConfirmationDialog(
+    mode: String, session: String?, provider: String, computer: String,
+    onDismiss: () -> Unit, sending: Boolean = false, onConfirm: () -> Unit,
+) {
+    val target = session?.ifBlank { null } ?: stringResource(R.string.provider_new, providerName(provider))
+    val message = when (mode) {
+        "approveForMe" -> R.string.provider_auto_desc
+        else -> R.string.provider_full_desc
+    }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.provider_confirm)) },
+        text = { Text(stringResource(message, target, computer)) },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.pref_cancel)) } },
+        confirmButton = {
+            TextButton(onConfirm) {
+                Text(stringResource(if (sending) R.string.chat_send else R.string.provider_change), color = MaterialTheme.colorScheme.error)
+            }
+        })
 }
 
 @Composable

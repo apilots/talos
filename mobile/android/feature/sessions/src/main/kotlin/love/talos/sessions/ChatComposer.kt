@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import love.talos.ui.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +73,7 @@ internal fun ChatComposer(
     stopping: Boolean = false,
     mode: Mode? = null,
     allowModes: Boolean = true,
+    focusOnOpen: Boolean = false,
     modelId: String? = null,
     permission: String? = null,
     onMode: (Mode?) -> Unit = {},
@@ -93,6 +96,10 @@ internal fun ChatComposer(
     val hasContent = draft.isNotBlank() || (mode == null && attachments.isNotEmpty())
     val enabled = editable && canSend && !uploads.busy && hasContent && value.composition == null
     val shape = RoundedCornerShape(26.dp)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focusOnOpen) {
+        if (focusOnOpen && editable) focus.requestFocus()
+    }
     val hint = when {
         replyProgress != null && (recipient != null || route == null) -> stringResource(replyProgress)
         recipient != null -> stringResource(R.string.chat_recipient, recipient)
@@ -114,7 +121,7 @@ internal fun ChatComposer(
                 input = it
                 if (draft != it.text) onDraft(it.text)
             },
-            modifier = Modifier.fillMaxWidth().padding(end = 8.dp).semantics { contentDescription = hint },
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).padding(end = 8.dp).semantics { contentDescription = hint },
             enabled = editable,
             maxLines = 5,
             textStyle = TextStyle(color = TalosColors.ink, fontSize = 17.sp, lineHeight = 23.sp),
@@ -142,7 +149,7 @@ internal fun ChatComposer(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (open != null) Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp))
             }
-            if (commands != null && commands.sessionId == null && commands.projectId != null) {
+            if (commands != null && !commands.side && commands.sessionId == null && commands.projectId != null) {
                 GitComposer(commands.gateway, commands.projectId, gitPlacement, editable, onPlacement)
             }
             if (mode != null) {
