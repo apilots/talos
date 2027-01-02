@@ -410,6 +410,10 @@ impl TestHarness {
                             }
                             RelayToHost::End { stream_id } => {
                                 if let Some(head) = pending_http.remove(&stream_id) {
+                                    if head.path_and_query == "/v1/workspace/info?disconnect" {
+                                        let _ = socket.send(Message::Close(None)).await;
+                                        break;
+                                    }
                                     handle_mock_http(&mut socket, label, &preview_id_for_task, &oauth_counter, head).await;
                                 } else { media_seq.remove(&stream_id); }
                             }
@@ -844,7 +848,17 @@ async fn two_computers_relay_http_preview_oauth_and_offline_isolation() {
         .is_success());
     assert_eq!(host_a.oauth_callbacks.load(Ordering::SeqCst), 1);
 
-    host_b.disconnect.cancel();
+    // Drop the socket after admission, before the response head. The device is still authorized.
+    let (interrupted, _) = h
+        .call::<()>(
+            Method::GET,
+            "/v1/workspace/info?disconnect",
+            Some("alice-token"),
+            Some(&id_b),
+            None,
+        )
+        .await;
+    assert_eq!(interrupted, StatusCode::SERVICE_UNAVAILABLE);
     let _ = host_b.task.await;
     let mut offline = StatusCode::OK;
     for _ in 0..40 {
