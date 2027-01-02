@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use bytes::Bytes;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, COOKIE};
-use talos_types::computer_routes::{RouteFailureKind, RouteKind};
+use talos_types::computer_routes::{is_approved_private_unicast, RouteFailureKind, RouteKind};
 use talos_types::ApiResponse;
 
 use super::super::discovery::classify_api_error;
@@ -170,29 +170,6 @@ fn is_tls_error_message(msg: &str) -> bool {
         || lower.contains("x509")
         || lower.contains("ssl")
         || lower.contains("alert")
-}
-
-fn is_approved_private_unicast(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_private()
-                && !v4.is_loopback()
-                && !v4.is_link_local()
-                && !v4.is_unspecified()
-                && !v4.is_broadcast()
-                && !v4.is_multicast()
-        }
-        std::net::IpAddr::V6(v6) => {
-            let is_unique_local = (v6.segments()[0] & 0xfe00) == 0xfc00;
-            let is_link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
-            is_unique_local
-                && !is_link_local
-                && v6.to_ipv4_mapped().is_none()
-                && !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-        }
-    }
 }
 
 fn is_direct_role(role: RemoteTransportRole) -> bool {

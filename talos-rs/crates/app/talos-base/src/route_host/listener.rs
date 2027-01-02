@@ -8,7 +8,7 @@
 //! publishes/withdraws lease-bound [`DirectEndpointPublication`] descriptors.
 
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +18,8 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::computer_routes::{
-    validate_https_origin, DirectEndpointPublication, RouteKind, RouteOperation,
+    is_approved_private_unicast, validate_https_origin, DirectEndpointPublication, RouteKind,
+    RouteOperation,
 };
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
@@ -555,28 +556,5 @@ pub(super) fn format_https_origin_host(host: &str, port: u16) -> String {
         format!("https://{host}")
     } else {
         format!("https://{host}:{port}")
-    }
-}
-
-fn is_approved_private_unicast(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_private()
-                && !v4.is_loopback()
-                && !v4.is_link_local()
-                && !v4.is_unspecified()
-                && !v4.is_broadcast()
-                && !v4.is_multicast()
-        }
-        IpAddr::V6(v6) => {
-            let is_unique_local = (v6.segments()[0] & 0xfe00) == 0xfc00;
-            let is_link_local = (v6.segments()[0] & 0xffc0) == 0xfe80;
-            is_unique_local
-                && !is_link_local
-                && v6.to_ipv4_mapped().is_none()
-                && !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-        }
     }
 }

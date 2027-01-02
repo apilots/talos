@@ -88,7 +88,10 @@ pub fn validate_https_origin(origin: &str, kind: RouteKind) -> Result<(), RouteC
     }
 }
 
-fn is_approved_private_unicast(ip: IpAddr) -> bool {
+/// Return whether `ip` is an approved RFC 1918 IPv4 or ULA IPv6 private
+/// unicast address (excluding loopback, link-local, unspecified, broadcast,
+/// multicast, and IPv4-mapped IPv6 addresses).
+pub fn is_approved_private_unicast(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             v4.is_private()

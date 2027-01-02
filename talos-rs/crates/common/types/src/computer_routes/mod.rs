@@ -20,7 +20,7 @@ mod sync;
 pub use command_fence::*;
 pub use failure::*;
 pub use negotiation::*;
-pub use origin::validate_https_origin;
+pub use origin::{is_approved_private_unicast, validate_https_origin};
 pub use resolve::*;
 pub use session::*;
 pub use sync::*;
