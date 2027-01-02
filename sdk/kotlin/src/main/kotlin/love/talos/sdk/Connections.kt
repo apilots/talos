@@ -40,10 +40,13 @@ private class User(val user_id: String, val username: String, val disabled: Bool
     }
 }
 
-internal suspend fun Transport.verifyAccount(credential: Credential): Credential {
+internal suspend fun Transport.verifyAccount(credential: Credential): Credential = try {
     val user = api.userCurrent().obj("user").read<User>()
     if (user.user_id != credential.userId) fail(UNAUTHORIZED)
-    return user.credential(credential.token)
+    user.credential(credential.token)
+} catch (e: TalosException) {
+    if (e.reason == UNAUTHORIZED) invalidateOwnerAccount(credential)
+    throw e
 }
 
 @Serializable
@@ -170,7 +173,7 @@ internal class Connections(
     override suspend fun verify(credential: Credential): Credential = try {
         root.scoped(credential).verifyAccount(credential)
     } catch (e: TalosException) {
-        if (deviceKeys != null && e.reason == UNAUTHORIZED) invalidateAccount(credential)
+        if (policy != null && e.reason == UNAUTHORIZED) invalidateAccount(credential)
         throw e
     }
 
@@ -216,11 +219,30 @@ internal class Connections(
     internal fun invalidateAccount(credential: Credential) {
         val fp = tokenFingerprint(credential.token)
         val prefix = "${credential.userId}\u0000"
-        if (deviceKeys != null) retired.add(prefix + fp)
+        if (policy != null) retired.add(prefix + fp)
         val keys = managers.keys.filter { it.startsWith(prefix) }
         for (key in keys) {
             managers[key]?.let { if (it.tokenFingerprint == fp && managers.remove(key, it)) it.invalidate() }
         }
+        root.cancelSubscriptionsFor(credential)
+    }
+
+    @Synchronized
+    override fun retainSession(credential: Credential?) {
+        val keepUser = credential?.userId
+        val keepFp = credential?.let { tokenFingerprint(it.token) }
+        val evicted = mutableListOf<ComputerConnectionManager>()
+        for ((id, manager) in managers.entries.toList()) {
+            val user = id.substringBefore('\u0000')
+            if (user != keepUser || manager.tokenFingerprint != keepFp) {
+                if (managers.remove(id, manager)) {
+                    if (policy != null) retired.add("$user\u0000${manager.tokenFingerprint}")
+                    evicted.add(manager)
+                }
+            }
+        }
+        evicted.forEach { it.invalidate() }
+        root.cancelSubscriptionsExcept(credential)
     }
 
     @Synchronized
@@ -230,14 +252,12 @@ internal class Connections(
         val manager = policy?.let {
             val key = "${credential.userId}\u0000$nodeId"
             val fp = tokenFingerprint(credential.token)
-            if (deviceKeys != null) {
-                val prefix = "${credential.userId}\u0000"
-                if (prefix + fp in retired) fail(UNAUTHORIZED)
-                for ((id, old) in managers) {
-                    if (id.startsWith(prefix) && old.tokenFingerprint != fp && managers.remove(id, old)) {
-                        retired.add(prefix + old.tokenFingerprint)
-                        old.invalidate()
-                    }
+            val prefix = "${credential.userId}\u0000"
+            if (prefix + fp in retired) fail(UNAUTHORIZED)
+            for ((id, old) in managers) {
+                if (id.startsWith(prefix) && old.tokenFingerprint != fp && managers.remove(id, old)) {
+                    retired.add(prefix + old.tokenFingerprint)
+                    old.invalidate()
                 }
             }
             var replaced: ComputerConnectionManager? = null

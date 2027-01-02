@@ -19,6 +19,7 @@ interface Talos {
     suspend fun verify(credential: Credential): Credential
     suspend fun computers(credential: Credential): List<Computer>
     suspend fun logout(credential: Credential)
+    fun retainSession(credential: Credential?) {}
     fun gateway(credential: Credential, nodeId: String): Gateway
 
     companion object {

@@ -25,7 +25,10 @@ internal fun accountModel(context: Context): AccountModel {
         override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = client.onNetworkChanged()
     }
     network.registerDefaultNetworkCallback(observer)
-    model.addCloseable(AutoCloseable { network.unregisterNetworkCallback(observer) })
+    model.addCloseable(AutoCloseable {
+        network.unregisterNetworkCallback(observer)
+        client.retainSession(null)
+    })
     return model
 }
 

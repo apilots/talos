@@ -206,8 +206,25 @@ internal class Transport(
     fun cancelSubscriptions() {
         val account = credential ?: fail(INVALID_REQUEST)
         owner?.invalidateAccount(account)
+        cancelSubscriptionsFor(account)
+    }
+
+    internal fun invalidateOwnerAccount(account: Credential) {
+        owner?.invalidateAccount(account)
+    }
+
+    internal fun cancelSubscriptionsFor(account: Credential) {
         val jobs = synchronized(subscriptions) {
-            subscriptions.filterValues { it.userId == account.userId && it.token == account.token }.keys
+            subscriptions.filterValues { it.userId == account.userId && it.token == account.token }.keys.toList()
+        }
+        jobs.forEach { it.cancel() }
+    }
+
+    internal fun cancelSubscriptionsExcept(account: Credential?) {
+        val jobs = synchronized(subscriptions) {
+            subscriptions.filterValues {
+                account == null || it.userId != account.userId || it.token != account.token
+            }.keys.toList()
         }
         jobs.forEach { it.cancel() }
     }
