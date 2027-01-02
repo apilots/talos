@@ -312,11 +312,21 @@ pub(super) async fn claim_cleanup_job_tx(
         return Ok(ClaimCleanupResult::CancelledStale);
     }
 
-    let host_returned = matches!(
+    let offline_cleanup = matches!(
         job.reason,
         CleanupReason::DisconnectedTimeout | CleanupReason::NeverConnectedTimeout
-    ) && binding.state == RouteBindingState::Ready
-        && binding.disconnected_since.is_none();
+    );
+    // Registration and this claim both hold the SQLite writer. A Host that
+    // returned after the scan need not have published readiness yet.
+    let host_returned = offline_cleanup && (
+        (binding.state == RouteBindingState::Ready && binding.disconnected_since.is_none())
+        || binding.disconnected_since.is_some_and(|at| at > job.created_at)
+        || sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM agent_nodes WHERE node_id=? AND owner_user_id=?
+                AND revoked=0 AND status='enabled' AND lease_token_hash IS NOT NULL AND lease_expires_at>?)"
+        ).bind(&job.node_id).bind(&job.owner_user_id).bind(now)
+        .fetch_one(&mut *conn).await.map_err(storage_error("verify offline lease on cleanup claim"))?
+    );
     if host_returned {
         cancel_job_on(conn, job_id, "host returned before claim", now).await?;
         return Ok(ClaimCleanupResult::CancelledHostReturned);

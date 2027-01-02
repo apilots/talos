@@ -64,12 +64,31 @@ impl ConnectorManager {
         }
         let mut observed = HashSet::new();
         let expired_lease_nodes = if let Some(directory) = directory {
-            for b in &bindings {
+            for b in &mut bindings {
                 if directory
                     .live_lease_snapshot(&b.node_id, &b.owner_user_id)
                     .await
                     .is_none()
                 {
+                    if !report_only
+                        && b.recovery_capable
+                        && (b.disconnected_since.is_none()
+                            || b.pending_work_count != 0
+                            || b.active_work_count != 0)
+                        && matches!(
+                            b.state,
+                            RouteBindingState::Ready
+                                | RouteBindingState::Starting
+                                | RouteBindingState::Draining
+                        )
+                    {
+                        if !self.store.observe_expired_binding(b, now).await? {
+                            continue;
+                        }
+                        b.disconnected_since.get_or_insert(now);
+                        b.pending_work_count = 0;
+                        b.active_work_count = 0;
+                    }
                     observed.insert(b.node_id.clone());
                 }
             }

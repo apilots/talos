@@ -31,6 +31,28 @@ impl ConnectionsStore {
         Ok(tx)
     }
 
+    /// A crashed Host cannot report its own disconnect. Only retire its work
+    /// snapshot after the durable lease has expired. A renewed lease wins the race.
+    pub(crate) async fn observe_expired_binding(
+        &self,
+        binding: &StoredRouteBinding,
+        now: i64,
+    ) -> TalosResult<bool> {
+        let updated = sqlx::query(
+            "UPDATE computer_route_bindings SET
+                disconnected_since=COALESCE(disconnected_since, ?),
+                pending_work_count=0, active_work_count=0, updated_at=?
+             WHERE node_id=? AND owner_user_id=? AND revision=? AND allocation_id=?
+               AND state IN ('starting','ready','draining') AND recovery_capable=1
+               AND EXISTS (SELECT 1 FROM agent_nodes n WHERE n.node_id=computer_route_bindings.node_id
+                   AND n.owner_user_id=computer_route_bindings.owner_user_id AND n.revoked=0
+                   AND (n.lease_token_hash IS NULL OR COALESCE(n.lease_expires_at,0)<=?))",
+        ).bind(now).bind(now).bind(&binding.node_id).bind(&binding.owner_user_id)
+            .bind(binding.revision as i64).bind(&binding.allocation_id).bind(now)
+            .execute(&self.pool).await.map_err(storage_error("observe expired Host lease"))?;
+        Ok(updated.rows_affected() == 1)
+    }
+
     /// Only a planned, uncommitted drain can preserve existing admissions.
     /// Revocation, unlink and provider deletion always take precedence.
     pub(crate) async fn awaiting_planned_drain(
@@ -367,6 +389,7 @@ impl ConnectionsStore {
         Ok(true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_cleanup_job_progress(
         &self,
         job_id: &str,
