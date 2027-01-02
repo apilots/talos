@@ -1,10 +1,10 @@
 //! Device possession and replay protection at the Connections HTTP boundary.
 //! The Relay sees only the authorized request, never the signature or Cloud token.
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::body::{to_bytes, Body, Bytes};
+use axum::body::{Body, Bytes};
 use axum::http::{header, Request};
 use axum::response::Response;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -14,7 +14,6 @@ use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_relay_server::{RelayAttachment, RelayAuthority};
 use talos_types::{computer_request_binding, native_request_transcript, PublicForwarderKind};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -30,11 +29,20 @@ const TTL: i64 = 30;
 const SKEW: i64 = 5;
 const MAX_NONCES: usize = 1_000_000;
 const MAX_BODY: usize = 64 * 1024 * 1024;
+const GLOBAL_BODY_BUDGET: usize = 2 * MAX_BODY;
+const INITIAL_BODY_CHUNK: usize = 4096;
 
 fn denied() -> TalosError {
     TalosError::new(
         ErrorCode::PermissionDenied,
         "Invalid or expired device proof.",
+    )
+}
+
+fn buffer_full() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "Native request buffer is full.",
     )
 }
 
@@ -59,16 +67,123 @@ impl Nonces {
     }
 }
 
+#[derive(Default)]
+struct BodyBudgetState {
+    global_used: usize,
+    accounts: HashMap<String, usize>,
+}
+
+struct BodyBudget {
+    global_limit: usize,
+    account_limit: usize,
+    state: Mutex<BodyBudgetState>,
+}
+
+impl BodyBudget {
+    fn new(global_limit: usize, account_limit: usize) -> Self {
+        Self {
+            global_limit,
+            account_limit,
+            state: Mutex::default(),
+        }
+    }
+
+    fn try_reserve(&self, account: &str, amount: usize) -> TalosResult<()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let next_global = state
+            .global_used
+            .checked_add(amount)
+            .filter(|&next| next <= self.global_limit)
+            .ok_or_else(buffer_full)?;
+        let current_account = state.accounts.get(account).copied().unwrap_or(0);
+        let next_account = current_account
+            .checked_add(amount)
+            .filter(|&next| next <= self.account_limit)
+            .ok_or_else(buffer_full)?;
+        state.global_used = next_global;
+        if let Some(used) = state.accounts.get_mut(account) {
+            *used = next_account;
+        } else {
+            state.accounts.insert(account.to_owned(), next_account);
+        }
+        Ok(())
+    }
+
+    fn release(&self, account: &str, amount: usize) {
+        if amount == 0 {
+            return;
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        debug_assert!(state.global_used >= amount);
+        state.global_used = state.global_used.saturating_sub(amount);
+        if let Some(used) = state.accounts.get_mut(account) {
+            debug_assert!(*used >= amount);
+            *used = used.saturating_sub(amount);
+            if *used == 0 {
+                state.accounts.remove(account);
+            }
+        }
+        if state.accounts.is_empty() && state.accounts.capacity() > 64 {
+            state.accounts.shrink_to_fit();
+        }
+    }
+}
+
+struct BodyPermit {
+    budget: Arc<BodyBudget>,
+    account: String,
+    reserved: usize,
+}
+
+impl BodyPermit {
+    fn empty(budget: Arc<BodyBudget>) -> Self {
+        Self {
+            budget,
+            account: String::new(),
+            reserved: 0,
+        }
+    }
+
+    fn reserved(&self) -> usize {
+        self.reserved
+    }
+
+    fn reserve_more(&mut self, account: &str, amount: usize) -> TalosResult<()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        debug_assert!(self.reserved == 0 || self.account == account);
+        self.budget.try_reserve(account, amount)?;
+        if self.reserved == 0 {
+            self.account.clear();
+            self.account.push_str(account);
+        }
+        self.reserved += amount;
+        Ok(())
+    }
+}
+
+impl Drop for BodyPermit {
+    fn drop(&mut self) {
+        if self.reserved > 0 {
+            self.budget.release(&self.account, self.reserved);
+        }
+    }
+}
+
 pub(crate) struct DeviceProofs {
     nonces: Mutex<Nonces>,
-    bytes: Arc<Semaphore>,
+    bytes: Arc<BodyBudget>,
 }
 
 // Keep the reservation with the backing storage, including slices held by
 // a slow forwarder. Completing admission must not free the buffer budget.
 struct ReservedBody {
     data: Bytes,
-    _permit: OwnedSemaphorePermit,
+    _permit: BodyPermit,
 }
 
 impl AsRef<[u8]> for ReservedBody {
@@ -81,7 +196,7 @@ impl Default for DeviceProofs {
     fn default() -> Self {
         Self {
             nonces: Mutex::default(),
-            bytes: Arc::new(Semaphore::new(2 * MAX_BODY)),
+            bytes: Arc::new(BodyBudget::new(GLOBAL_BODY_BUDGET, MAX_BODY)),
         }
     }
 }
@@ -308,11 +423,8 @@ impl RouteControl {
         };
         let (body, permit) = tokio::time::timeout(
             Duration::from_secs(30),
-            self.device_proofs.read_body(
-                std::mem::take(request.body_mut()),
-                limit,
-                length.is_none(),
-            ),
+            self.device_proofs
+                .read_body(&actor.user_id, std::mem::take(request.body_mut()), limit),
         )
         .await
         .map_err(|_| denied())??;
@@ -442,47 +554,39 @@ impl RouteControl {
 impl DeviceProofs {
     async fn read_body(
         &self,
+        account: &str,
         body: Body,
         limit: usize,
-        unknown_length: bool,
-    ) -> TalosResult<(Bytes, OwnedSemaphorePermit)> {
+    ) -> TalosResult<(Bytes, BodyPermit)> {
         if limit > MAX_BODY {
             return Err(denied());
         }
-        let reserve = |size: usize| {
-            self.bytes
-                .clone()
-                .try_acquire_many_owned(size as u32)
-                .map_err(|_| {
-                    TalosError::new(
-                        ErrorCode::ServiceUnavailable,
-                        "Native request buffer is full.",
-                    )
-                })
-        };
-        if !unknown_length || limit == 0 {
-            let permit = reserve(limit)?;
-            let data = to_bytes(body, limit).await.map_err(|_| denied())?;
-            return Ok((data, permit));
-        }
-
-        // Charge the allocated capacity before growing. Never wait for more
-        // permits while holding part of the budget for an incomplete upload.
-        let mut permit = reserve(4096)?;
+        // Charge allocated capacity incrementally as chunks arrive, even when
+        // Content-Length is declared. Never wait for more permits while holding
+        // part of the budget for an incomplete upload.
+        let mut permit = BodyPermit::empty(Arc::clone(&self.bytes));
         let mut data = Vec::new();
         let mut chunks = body.into_data_stream();
         while let Some(chunk) = chunks.next().await {
             let chunk = chunk.map_err(|_| denied())?;
+            if chunk.is_empty() {
+                continue;
+            }
             let size = data.len().checked_add(chunk.len()).ok_or_else(denied)?;
             if size > limit {
                 return Err(denied());
             }
+            if size > permit.reserved() {
+                let min_chunk = INITIAL_BODY_CHUNK.min(self.bytes.account_limit);
+                let capacity = size
+                    .checked_next_power_of_two()
+                    .unwrap_or(limit)
+                    .max(min_chunk)
+                    .min(limit);
+                permit.reserve_more(account, capacity - permit.reserved())?;
+            }
             if size > data.capacity() {
-                let capacity = size.next_power_of_two().max(4096);
-                if capacity > permit.num_permits() {
-                    permit.merge(reserve(capacity - permit.num_permits())?);
-                }
-                data.reserve_exact(capacity - data.len());
+                data.reserve_exact(permit.reserved() - data.len());
             }
             data.extend_from_slice(&chunk);
         }
