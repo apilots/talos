@@ -1,3 +1,4 @@
+import { isRouteDrainingConflictResponse } from "@talos/sdk-core";
 import type { RouteMedia } from "./route-media";
 import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import {
@@ -53,6 +54,16 @@ export interface DesktopIpcComputerRoutesOptions {
   getUserId: () => string | null | undefined;
   computerRoutes: Omit<BrowserComputerRoutesOptions, "alternateFetch">;
   alternateTransportFetch?: typeof globalThis.fetch;
+}
+
+function isTimeoutFailure(error: unknown, reason?: unknown): boolean {
+  for (const candidate of [error, reason]) {
+    if (!(candidate instanceof Error)) continue;
+    if (candidate.name === "TimeoutError") return true;
+    const code = (candidate as { code?: unknown }).code;
+    if (typeof code === "string" && code.includes("TIMEOUT")) return true;
+  }
+  return false;
 }
 
 function isApprovedAlternateOrigin(origin: string): boolean {
@@ -252,7 +263,24 @@ export function createDesktopCloudRouteFetch(
           init = await signedRequest(target, { ...init, method: request.method, body: bytes }, binding.signRequestProof!);
         }
         binding.assertActive();
-        const response = await alternateFetch(target, init);
+        let response: Response;
+        try {
+          response = await alternateFetch(target, init);
+        } catch (error) {
+          if (!request.signal.aborted || isTimeoutFailure(error, request.signal.reason)) {
+            manager.evictSession(binding.session!.routeSessionId, scope.sessionId);
+          }
+          throw error;
+        }
+        if (
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 409 ||
+          response.status === 410 ||
+          isRouteDrainingConflictResponse(response.status, response.headers)
+        ) {
+          manager.evictSession(binding.session!.routeSessionId, scope.sessionId);
+        }
         binding.assertActive();
         if (url.pathname === "/v1/desktop/open" && request.method === "POST" && response.ok) {
           if (!options.media) throw new RouteSelectionError("operationNotAllowed", "Desktop media is unavailable.");
