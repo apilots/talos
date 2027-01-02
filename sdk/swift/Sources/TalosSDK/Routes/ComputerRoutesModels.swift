@@ -186,8 +186,8 @@ public struct ComputerRouteCapabilities: Codable, Sendable, Equatable {
         }
         let box = try decoder.container(keyedBy: CodingKeys.self)
         versions = try box.decode([UInt32].self, forKey: .versions)
-        lanDirectVersions = try box.decodeIfPresent([UInt32].self, forKey: .lanDirectVersions) ?? []
-        nativeControlVersions = try box.decodeIfPresent([UInt32].self, forKey: .nativeControlVersions) ?? []
+        lanDirectVersions = box.contains(.lanDirectVersions) ? try box.decode([UInt32].self, forKey: .lanDirectVersions) : []
+        nativeControlVersions = box.contains(.nativeControlVersions) ? try box.decode([UInt32].self, forKey: .nativeControlVersions) : []
     }
 
     public func validate(relay: Bool) throws -> PublicForwarderKind {

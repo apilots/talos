@@ -113,8 +113,11 @@ export function negotiateComputerRoutes(
     throw new RouteSelectionError("upgradeRequired", "Standalone gateway mode is not permitted for a remote Computer.");
   }
 
-  if (typeof advertised !== "object") {
-    throw new RouteSelectionError("malformedDiscovery", "computerRoutes capability must be an object.");
+  if (
+    typeof advertised !== "object" ||
+    Object.keys(advertised).some(key => !["versions", "lanDirectVersions", "nativeControlVersions"].includes(key))
+  ) {
+    throw new RouteSelectionError("malformedDiscovery", "Invalid computerRoutes capability fields.");
   }
   const versions = validateVersionList(advertised.versions, false);
   const lanDirectVersions =

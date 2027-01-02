@@ -99,7 +99,7 @@ internal class Connections(
             if (elem is JsonNull) null
             else if (elem is JsonObject) {
                 try {
-                    wire.decodeFromJsonElement<ComputerRouteCapabilities>(elem)
+                    Json.decodeFromJsonElement<ComputerRouteCapabilities>(elem)
                 } catch (_: SerializationException) {
                     throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY)
                 }
