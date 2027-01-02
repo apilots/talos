@@ -2,23 +2,9 @@ import { useEffect, useState } from "react";
 
 import { useModelsQuery } from "@/features/chat";
 import { useConnectionSettings } from "@/features/connection";
+import { getDesktopBridge } from "@/shared/api/desktop-client";
 
-export type SettingsSection =
-  | "profile"
-  | "general"
-  | "appearance"
-  | "agent-providers"
-  | "models"
-  | "personalization"
-  | "web-search"
-  | "browser"
-  | "mcp-servers"
-  | "git"
-  | "worktrees"
-  | "server"
-  | "contributors";
-
-const settingsSections: SettingsSection[] = [
+const settingsSections = [
   "profile",
   "general",
   "appearance",
@@ -31,11 +17,15 @@ const settingsSections: SettingsSection[] = [
   "git",
   "worktrees",
   "server",
+  "updates",
   "contributors",
-];
+] as const;
+
+export type SettingsSection = (typeof settingsSections)[number];
 
 export function isSettingsSection(section?: string): section is SettingsSection {
-  return Boolean(section && settingsSections.includes(section as SettingsSection));
+  if (!settingsSections.some((id) => id === section)) return false;
+  return section !== "updates" || (import.meta.env.VITE_TALOS_DESKTOP === "1" && Boolean(getDesktopBridge()?.updates));
 }
 
 export function useSettingsPage() {

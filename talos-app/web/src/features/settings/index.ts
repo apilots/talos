@@ -19,6 +19,7 @@ export {
   SettingsNavigation,
   SettingsProfileSection,
   SettingsServerSection,
+  SettingsUpdatesSection,
   SettingsWebSearchSection,
   SettingsWorktreesSection,
 } from "./components";

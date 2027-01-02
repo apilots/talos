@@ -15,6 +15,7 @@ import {
   SettingsNavigation,
   SettingsProfileSection,
   SettingsServerSection,
+  SettingsUpdatesSection,
   SettingsWebSearchSection,
   SettingsWorktreesSection,
   isSettingsSection,
@@ -116,6 +117,8 @@ export function SettingsPage() {
                 setLocale={setLocale}
               />
             ) : null}
+
+            {activeSection === "updates" ? <SettingsUpdatesSection /> : null}
 
             {activeSection === "contributors" ? (
               <ContributorsEmbedView locale={locale} uiTheme={uiTheme} />

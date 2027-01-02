@@ -7,6 +7,7 @@ export { SettingsMcpServersSection } from "./SettingsMcpServersSection";
 export { SettingsModelsSection } from "./SettingsModelsSection";
 export { SettingsProfileSection } from "./SettingsProfileSection";
 export { SettingsServerSection } from "./SettingsServerSection";
+export { SettingsUpdatesSection } from "./SettingsUpdatesSection";
 export { SettingsWebSearchSection } from "./SettingsWebSearchSection";
 export { SettingsWorktreesSection } from "./worktrees/SettingsWorktreesSection";
 export { SettingsNavigation } from "./SettingsNavigation";
