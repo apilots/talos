@@ -53,6 +53,7 @@ pub(super) async fn sync_tunnel_state_from_host(
     let authority_epoch = control.authority_epoch();
     let mut generation = 0;
     let last_epoch;
+    let initial_allocation;
     let mut short_circuit: Option<(u64, DesiredConnectorState, RouteStateResponseFenceHeaders)> =
         None;
 
@@ -97,7 +98,9 @@ pub(super) async fn sync_tunnel_state_from_host(
             .store()
             .get_route_binding(node_id)
             .await?;
-        if let Some(binding) = raw_binding.filter(|b| b.owner_user_id == owner_user_id) {
+        let owned = raw_binding.filter(|b| b.owner_user_id == owner_user_id);
+        initial_allocation = owned.as_ref().map(|b| b.allocation_id.clone());
+        if let Some(binding) = owned {
             let revision = binding.revision;
             let allocation_id = binding.allocation_id.as_str();
             let checkpoint = server
@@ -388,32 +391,60 @@ pub(super) async fn sync_tunnel_state_from_host(
         .authenticate_live_lease_in_memory(auth)
         .await?;
     require_published_incarnation(control, node_id, &req.host_incarnation)?;
-    if let FencedDesiredTunnel::Run {
-        revision,
-        allocation_id,
-        ..
-    } = &desired
-    {
-        if !server
-            .directory()
-            .store()
-            .get_route_binding(node_id)
-            .await?
-            .is_some_and(|b| {
-                b.revision == *revision
-                    && b.allocation_id == *allocation_id
-                    && b.owner_user_id == owner_user_id
-                    && matches!(
-                        b.state,
-                        RouteBindingState::Ready | RouteBindingState::Starting
-                    )
-            })
-        {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Connector binding changed during recovery.",
-            ));
+    // Revalidate the command fence as well as the provider result. Another
+    // pull can replace an allocation or advance its epoch during recovery.
+    let store = server.directory().store();
+    let current = store
+        .get_route_binding(node_id)
+        .await?
+        .filter(|b| b.owner_user_id == owner_user_id);
+    let valid = match (&desired, &current) {
+        (
+            FencedDesiredTunnel::Run {
+                revision,
+                allocation_id,
+                ..
+            },
+            Some(b),
+        ) => {
+            b.revision == *revision
+                && b.allocation_id == *allocation_id
+                && matches!(
+                    b.state,
+                    RouteBindingState::Ready | RouteBindingState::Starting
+                )
         }
+        (
+            FencedDesiredTunnel::Drain {
+                revision,
+                allocation_id,
+                ..
+            },
+            Some(b),
+        ) => {
+            b.revision == *revision
+                && b.allocation_id == *allocation_id
+                && b.state == RouteBindingState::Draining
+        }
+        (FencedDesiredTunnel::None, _) => true,
+        _ => false,
+    };
+    let changed = || {
+        TalosError::new(
+            ErrorCode::Conflict,
+            "Connector binding changed during recovery.",
+        )
+    };
+    if !valid || current.as_ref().map(|b| &b.allocation_id) != initial_allocation.as_ref() {
+        return Err(changed());
+    }
+    if let Some(b) = &current {
+        let checkpoint = store.command_checkpoint(b).await?;
+        if checkpoint.generation != generation || checkpoint.epoch != last_epoch {
+            return Err(changed());
+        }
+    } else if store.orphan_command_checkpoint(node_id).await?.epoch != last_epoch {
+        return Err(changed());
     }
     let result = control
         .commands
