@@ -21,7 +21,9 @@ use tokio::time::Instant;
 use super::demand::DemandReleaseGuard;
 use super::discovery::{validate_cloud_access_token, validate_control_origin, RouteControlClient};
 use super::network::NetworkObserverState;
-use super::transport::{RemotePlatformAdapter, RemoteRouteTransport, RouteError};
+use super::transport::{
+    RemotePlatformAdapter, RemoteRouteTransport, RouteError, HEADER_ROUTE_DRAINING,
+};
 
 pub const DEFAULT_COLD_LAN_PROBE_BUDGET: Duration = Duration::from_millis(150);
 pub const DEFAULT_LAN_SUPPRESSION_TTL: Duration = Duration::from_secs(30);
@@ -85,6 +87,31 @@ impl ActiveAlternateSession {
             && self.host_incarnation == descriptor.host_incarnation
             && self.authority_epoch == resolved.authority_epoch
             && self.origin == origin
+    }
+
+    pub(super) fn matches_cached_resolve(&self, resolved: &ResolveComputerRouteResponse) -> bool {
+        let descriptor = match self.route_kind {
+            RouteKind::Direct => resolved.direct.as_ref(),
+            RouteKind::Tunnel => resolved.public_forwarder.descriptor.as_ref(),
+            RouteKind::Native => None,
+        };
+        descriptor.is_some_and(|desc| {
+            desc.kind == self.route_kind
+                && desc
+                    .origin
+                    .as_deref()
+                    .is_some_and(|origin| self.matches_resolved_binding(resolved, desc, origin))
+        })
+    }
+
+    fn matches_binding(&self, other: &Self) -> bool {
+        self.route_kind == other.route_kind
+            && self.route_id == other.route_id
+            && self.binding_revision == other.binding_revision
+            && self.deployment_revision == other.deployment_revision
+            && self.host_incarnation == other.host_incarnation
+            && self.authority_epoch == other.authority_epoch
+            && self.origin == other.origin
     }
 }
 
@@ -401,6 +428,83 @@ impl ComputerConnectionManager {
             },
             Instant::now() + self.lan_suppression_ttl,
         );
+    }
+
+    /// Invalidate a stale cached Alternate session after an HTTP rejection or
+    /// explicit route draining response. Never replays or falls back; affects
+    /// future route selection only.
+    pub(crate) fn observe_alternate_http_response(
+        &self,
+        route: &SelectedRoute,
+        status: u16,
+        route_draining: bool,
+    ) -> bool {
+        if !route_draining && !matches!(status, 401 | 403 | 410 | 503) {
+            return false;
+        }
+        let SelectedRoute::Alternate(session) = route else {
+            return false;
+        };
+        self.invalidate_stale_alternate_session(session, route_draining);
+        true
+    }
+
+    /// Inspect a `reqwest::Response` for Alternate session staleness or
+    /// explicit route draining without consuming its body.
+    pub(crate) fn observe_alternate_reqwest_response(
+        &self,
+        route: &SelectedRoute,
+        response: &reqwest::Response,
+    ) -> bool {
+        let route_draining = response
+            .headers()
+            .get_all(HEADER_ROUTE_DRAINING)
+            .iter()
+            .any(|value| value.to_str().is_ok_and(|raw| raw.trim() == "1"));
+        self.observe_alternate_http_response(route, response.status().as_u16(), route_draining)
+    }
+
+    /// Evict only the issuing Alternate session (`route_session_id` +
+    /// `session_token`) so a concurrent replacement is preserved, and clear any
+    /// matching cached stale resolve descriptor unless a live replacement for
+    /// the same scope and binding is already cached.
+    pub(crate) fn invalidate_stale_alternate_session(
+        &self,
+        session: &ActiveAlternateSession,
+        route_draining: bool,
+    ) {
+        let now_instant = Instant::now();
+        let now_wall = self.now_secs();
+        let mut state = self.state.lock().expect("manager state");
+        let before = state.session_cache.len();
+        state.session_cache.retain(|_, cached| {
+            !(cached.route_session_id == session.route_session_id
+                && cached.session_token == session.session_token)
+        });
+        let removed_session = state.session_cache.len() != before;
+        let has_live_replacement = !removed_session
+            && state.session_cache.values().any(|cached| {
+                cached.monotonic_expires_at > now_instant
+                    && cached.expires_at > now_wall
+                    && cached.lifecycle_generation == session.lifecycle_generation
+                    && cached.device_key_id == session.device_key_id
+                    && cached.target_session_id == session.target_session_id
+                    && cached.matches_binding(session)
+                    && session
+                        .allowed_operations
+                        .iter()
+                        .all(|op| cached.allowed_operations.contains(op))
+                    && (session.route_kind != RouteKind::Direct
+                        || cached.network_generation == session.network_generation)
+            });
+        if route_draining || removed_session || !has_live_replacement {
+            state.resolve_cache.retain(|key, entry| {
+                !(key.device_key_id == session.device_key_id
+                    && (session.route_kind != RouteKind::Direct
+                        || key.network_generation == session.network_generation)
+                    && session.matches_cached_resolve(&entry.response))
+            });
+        }
     }
 
     pub(crate) fn ensure_active(&self, expected_lifecycle: u64) -> Result<String, RouteError> {

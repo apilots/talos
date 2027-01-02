@@ -8,9 +8,10 @@ use tokio::time::Instant;
 
 use super::super::selection::{remaining_budget, ComputerConnectionManager, SelectedRoute};
 use super::super::transport::{
-    validate_request_credentials, RemoteHttpRequest, RemoteHttpResponse, RemoteTransportRole,
-    RequestProofInput, RouteError, HEADER_COMPUTER_TARGET, HEADER_DEVICE_KEY_ID,
-    HEADER_NEGOTIATED_NATIVE_FALLBACK, HEADER_ROUTE_DEVICE_PROOF, HEADER_ROUTE_SESSION_TOKEN,
+    is_route_draining_header, validate_request_credentials, RemoteHttpRequest, RemoteHttpResponse,
+    RemoteTransportRole, RequestProofInput, RouteError, HEADER_COMPUTER_TARGET,
+    HEADER_DEVICE_KEY_ID, HEADER_NEGOTIATED_NATIVE_FALLBACK, HEADER_ROUTE_DEVICE_PROOF,
+    HEADER_ROUTE_SESSION_TOKEN,
 };
 use super::SessionRead;
 
@@ -40,7 +41,18 @@ impl ComputerConnectionManager {
                 range,
             },
             ProductScope::Computer,
-            |request, _, _, _| self.transport.send_json(request),
+            |request, _, _, route| {
+                let route = route.clone();
+                async move {
+                    let response = self.transport.send_json(request).await?;
+                    self.observe_alternate_http_response(
+                        &route,
+                        response.status,
+                        is_route_draining_header(&response.headers),
+                    );
+                    Ok(response)
+                }
+            },
         )
         .await
     }
@@ -150,6 +162,10 @@ impl ComputerConnectionManager {
             let (SelectedRoute::Alternate(session), Err(error)) = (&route, &result) else {
                 return result;
             };
+            if error.is_route_draining() {
+                self.invalidate_stale_alternate_session(session, true);
+                return result;
+            }
             // A response timeout does not establish that a write was unsent.
             if kind != RouteKind::Direct
                 || !matches!(

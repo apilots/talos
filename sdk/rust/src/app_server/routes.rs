@@ -369,6 +369,7 @@ impl RoutedComputer {
                 scope,
                 |mut request, generation, kind, route| {
                     let mut fence = fence.clone();
+                    let route = route.clone();
                     let issuer = desktop.then(|| DesktopIssuer {
                         route: route.clone(),
                         network,
@@ -396,7 +397,7 @@ impl RoutedComputer {
                             fence.network = None;
                         }
                         let mut response = self
-                            .dispatch(request, generation, timeout, None, &mut fence)
+                            .dispatch(&route, request, generation, timeout, None, &mut fence)
                             .await?;
                         if events {
                             response.extensions_mut().insert(fence);
@@ -421,6 +422,7 @@ impl RoutedComputer {
 
     async fn dispatch(
         &self,
+        route: &SelectedRoute,
         request: RemoteHttpRequest,
         generation: u64,
         timeout: Option<std::time::Duration>,
@@ -435,7 +437,7 @@ impl RoutedComputer {
             ));
         }
         let budget = timeout.unwrap_or(request.timeout);
-        fence
+        let response = fence
             .guard(tokio::time::timeout(
                 budget,
                 self.transport.send_prepared(request, timeout, upgrade),
@@ -451,7 +453,26 @@ impl RoutedComputer {
                     "Computer request timed out.",
                 )
                 .with_api_code(ErrorCode::Timeout)
-            })?
+            })??;
+        if self
+            .manager
+            .observe_alternate_reqwest_response(route, &response)
+        {
+            if let SelectedRoute::Alternate(session) = route {
+                self.pending
+                    .lock()
+                    .expect("desktop grants")
+                    .retain(|_, item| {
+                        !matches!(
+                            &item.issuer.route,
+                            SelectedRoute::Alternate(pending)
+                                if pending.route_session_id == session.route_session_id
+                                    && pending.session_token == session.session_token
+                        )
+                    });
+            }
+        }
+        Ok(response)
     }
 
     pub(super) fn retain_desktop(
@@ -526,14 +547,16 @@ impl RoutedComputer {
                     range: None,
                 },
                 ProductScope::Desktop(&issuer.route),
-                |request, generation, kind, _| {
+                |request, generation, kind, route| {
                     let mut fence = fence.clone();
+                    let route = route.clone();
                     async move {
                         let admission =
                             self.desktop_admission(&request, generation, kind, ticket)?;
                         fence.public_media = kind != RouteKind::Direct;
                         let response = self
                             .dispatch(
+                                &route,
                                 request,
                                 generation,
                                 Some(APP_SERVER_REQUEST_TIMEOUT),
