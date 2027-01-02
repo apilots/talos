@@ -22,7 +22,7 @@ function scopedUrl(reference: string, url: string, root: string) {
   try {
     const asset = reference.startsWith("/") ? new URL(reference.slice(1), root) : new URL(reference, url);
     if (asset.origin !== new URL(root).origin || !asset.href.startsWith(root) ||
-        asset.username || asset.password || asset.search || asset.hash || !previewResource(asset.href)) return;
+        asset.username || asset.password || asset.search || asset.hash) return;
     return asset.href;
   } catch {
     return;
@@ -38,7 +38,7 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
   const read = previewResource(url);
   if (!read || read.root !== root) throw new Error("Preview grant unavailable.");
   const response = await read(signal);
-  if (!response.ok || response.headers.get("content-type")?.split(";")[0].toLowerCase() !== "text/html") {
+  if (!response.ok || response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "text/html") {
     throw new Error("Preview document unavailable.");
   }
   const template = document.createElement("template");
@@ -47,8 +47,7 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
   const scripts: string[] = [];
   const links: string[] = [];
   const pageId = crypto.randomUUID();
-  const nonce = crypto.randomUUID().replace(/-/g, "");
-  const policyName = `talos-preview-${nonce}`;
+  const jsTypes = new Set(["text/javascript", "application/javascript", "application/x-javascript"]);
   let remaining = 64;
   for (const node of [...template.content.querySelectorAll("*")]) {
     const tag = node.localName;
@@ -75,7 +74,8 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
     if (!(image || stylesheet || script) || !asset || remaining <= 0) continue;
     // Inline and module scripts are deliberately excluded. Classic external scripts
     // are loaded from the grant and executed after the document has been parsed.
-    if (script && node.getAttribute("type") && node.getAttribute("type") !== "text/javascript") continue;
+    const scriptType = script && node.getAttribute("type")?.trim().toLowerCase();
+    if (scriptType && !jsTypes.has(scriptType)) continue;
     const resource = previewResource(asset);
     if (!resource || resource.root !== root) continue;
     remaining--;
@@ -88,22 +88,26 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
         const style = document.createElement("style");
         style.textContent = (await result.text()).replace(/<\/style/gi, "<\\/style");
         node.replaceWith(style);
-      } else if (result.ok && script && (type === "text/javascript" || type === "application/javascript" ||
-                 type === "application/x-javascript")) {
+      } else if (result.ok && script && type && jsTypes.has(type)) {
         scripts.push(await result.text());
       } else await result.body?.cancel();
     } catch {
       signal.throwIfAborted();
     }
   }
+  if (!scripts.length && !links.length) {
+    const staticPolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+    return { pageId, links, interactive: false,
+      html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${staticPolicy}">${template.innerHTML}` };
+  }
+  const nonce = crypto.randomUUID().replace(/-/g, "");
   // Only inline bootstrap and grant-loaded scripts can execute. No URL-bearing
   // script source, connection, form submission, or nested browsing context is allowed.
-  const policy = `default-src 'none'; script-src 'nonce-${nonce}'; img-src data:; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types ${policyName}`;
+  const policy = `default-src 'none'; script-src 'nonce-${nonce}'; img-src data:; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`;
   const bootstrap = `(() => {
     const page = ${scriptJson(pageId)};
     const scripts = ${scriptJson(scripts)};
     const nonce = ${scriptJson(nonce)};
-    const trusted = window.trustedTypes?.createPolicy(${scriptJson(policyName)}, { createScript: source => source });
     const append = Node.prototype.appendChild;
     const create = Document.prototype.createElement;
     const setText = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, "text").set;
@@ -119,30 +123,25 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
         post({ type: "talos-preview-link", page, index: Number(index) }, "*");
       }
     }, true);
-    document.addEventListener("DOMContentLoaded", () => {
+    // Run before DOMContentLoaded so reports can register their own startup handlers.
+    document.addEventListener("readystatechange", () => {
       for (const source of scripts) {
         const script = create.call(document, "script");
         script.nonce = nonce;
-        setText.call(script, trusted ? trusted.createScript(source) : source);
+        setText.call(script, source);
         append.call(document.head, script);
         script.remove();
       }
     }, { once: true });
   })();`;
-  if (!scripts.length && !links.length) {
-    const staticPolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
-    return { pageId, links, interactive: false,
-      html: `<!doctype html><meta http-equiv="Content-Security-Policy" content="${staticPolicy}">${template.innerHTML}` };
-  }
   // Enforce both policies. The second blocks remote script URLs even if an
-  // authorized script reuses its nonce in a browser without Trusted Types.
+  // authorized script reuses its nonce. Only the isolated document can run its scripts.
   const documentHtml = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><meta http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'"><script nonce="${nonce}">${bootstrap}</script>${template.innerHTML}`;
   // The trusted outer frame denies frame navigation through its CSP. An inner
   // opaque frame runs the document, while the outer frame relays link indices.
   const relay = `(() => {
     const page = ${scriptJson(pageId)};
     const count = ${links.length};
-    const trusted = window.trustedTypes?.createPolicy(${scriptJson(policyName)}, { createHTML: source => source });
     const frame = document.createElement("iframe");
     frame.title = "Preview document";
     frame.setAttribute("sandbox", "allow-scripts");
@@ -155,8 +154,7 @@ export async function previewHtml(url: string, root: string, signal: AbortSignal
           !Number.isSafeInteger(message.index) || message.index < 0 || message.index >= count) return;
       window.parent.postMessage({ type: "talos-preview-link", page, index: message.index }, "*");
     });
-    const source = ${scriptJson(documentHtml)};
-    frame.srcdoc = trusted ? trusted.createHTML(source) : source;
+    frame.srcdoc = ${scriptJson(documentHtml)};
     document.body.appendChild(frame);
   })();`;
   const html = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${policy}"><style>html,body{width:100%;height:100%;margin:0;overflow:hidden}</style><body><script nonce="${nonce}">${relay}</script></body>`;

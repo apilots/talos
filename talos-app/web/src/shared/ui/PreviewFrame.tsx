@@ -11,7 +11,6 @@ function ScopedHtml({ url, root, title }: { url: string; root: string; title: st
   const [content, setContent] = useState<Awaited<ReturnType<typeof previewHtml>> | null>();
   useEffect(() => {
     const controller = new AbortController();
-    setContent(undefined);
     void previewHtml(documentUrl, root, controller.signal).then(
       value => { if (!controller.signal.aborted) setContent(value); },
       () => { if (!controller.signal.aborted) setContent(null); },
@@ -19,7 +18,7 @@ function ScopedHtml({ url, root, title }: { url: string; root: string; title: st
     return () => controller.abort();
   }, [root, documentUrl]);
   useEffect(() => {
-    if (!content) return;
+    if (!content?.links.length) return;
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow || event.origin !== "null") return;
       const message = event.data as { type?: unknown; page?: unknown; index?: unknown } | null;
