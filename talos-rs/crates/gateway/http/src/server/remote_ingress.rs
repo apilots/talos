@@ -58,6 +58,7 @@ pub(super) struct RestrictedIngressState {
     pub(super) desktop_slots: Arc<tokio::sync::Semaphore>,
     pub(super) desktop_pending_slots: Arc<tokio::sync::Semaphore>,
     desktop_handshake_timeout: Duration,
+    pub(super) viewer_tickets: super::desktop::ViewerTickets,
     callbacks: talos_gateway::McpCallbackListener,
     config: Arc<ValidatedIngressConfig>,
     authority: Arc<dyn RemoteIngressAuthority>,
@@ -203,6 +204,7 @@ impl HttpServer {
                 DESKTOP_PENDING_HANDSHAKE_SLOTS,
             )),
             desktop_handshake_timeout: DESKTOP_PENDING_HANDSHAKE_TIMEOUT,
+            viewer_tickets: Default::default(),
             callbacks: Default::default(),
             config: validated.clone(),
             authority,
@@ -493,6 +495,11 @@ async fn restricted_ingress_middleware(
                 req.extensions_mut()
                     .insert(talos_app_protocol::relay::AccessScope(access_scope));
                 req.extensions_mut().insert(super::auth::RelayDelegatedAuth);
+                req.extensions_mut().insert(
+                    state
+                        .viewer_tickets
+                        .issuer(access_scope, authorized.cancellation.clone()),
+                );
                 req.extensions_mut()
                     .insert(talos_gateway::McpCallbackBinding {
                         listener: state.callbacks.clone(),

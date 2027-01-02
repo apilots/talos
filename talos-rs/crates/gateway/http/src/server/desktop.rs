@@ -1,7 +1,9 @@
 //! Same-origin viewer endpoint. Browser credentials appear only in the first message.
+mod exchange;
 use super::remote_auth::RemoteRequestProof;
 use super::remote_ingress::RestrictedIngressState;
 use super::request_scope::ProductJson;
+pub(super) use exchange::{TicketIssuer, ViewerTickets};
 use tokio_util::sync::CancellationToken;
 
 #[derive(serde::Deserialize)]
@@ -42,14 +44,20 @@ pub(super) async fn open_desktop_response(
     state: &HttpApiState,
     actor: &talos_auth::Actor,
     delegated: bool,
+    issuer: Option<TicketIssuer>,
     request: talos_types::DesktopOpenRequest,
 ) -> Result<Response, ApiError> {
-    let grant = state
+    let mut grant = state
         .gateway
         .open_desktop(actor, request)
         .await
         .map_err(ApiError::from_talos_error)?;
-    let registration = if delegated {
+    let registration = if let Some(issuer) = issuer {
+        issuer
+            .issue(&mut grant)
+            .map_err(ApiError::from_talos_error)?;
+        None
+    } else if delegated {
         Some(
             talos_app_protocol::relay::RelayRouteRegistration::from_desktop_grant(&grant)
                 .map_err(ApiError::from_talos_error)?,
@@ -72,10 +80,18 @@ pub(super) async fn open(
     State(state): State<Arc<HttpApiState>>,
     auth: axum::extract::Extension<RequestIdentity>,
     delegated: Option<axum::extract::Extension<RelayDelegatedAuth>>,
+    issuer: Option<axum::Extension<TicketIssuer>>,
     ProductJson(request): ProductJson<talos_types::DesktopOpenRequest>,
 ) -> Result<Response, ApiError> {
     let actor = delegated_actor(&auth.0, delegated.as_ref().map(|ext| &ext.0));
-    open_desktop_response(&state, &actor, delegated.is_some(), request).await
+    open_desktop_response(
+        &state,
+        &actor,
+        delegated.is_some(),
+        issuer.map(|i| i.0),
+        request,
+    )
+    .await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,7 +196,15 @@ async fn view(
     socket: &mut axum::extract::ws::WebSocket,
     slot: &mut Option<OwnedSemaphorePermit>,
 ) -> TalosResult<()> {
-    let (actor, ticket, cancel) = admit_stream(state, remote, &uri, socket, slot).await?;
+    let (actor, ticket, cancel) = admit_stream(
+        state,
+        remote,
+        &uri,
+        query.stream_id.as_deref(),
+        socket,
+        slot,
+    )
+    .await?;
     let session = async {
         let mut media = state
             .gateway
@@ -195,11 +219,12 @@ async fn admit_stream(
     state: &HttpApiState,
     remote: Option<&Arc<RestrictedIngressState>>,
     uri: &axum::http::Uri,
+    stream: Option<&str>,
     socket: &mut axum::extract::ws::WebSocket,
     slot: &mut Option<OwnedSemaphorePermit>,
 ) -> TalosResult<(talos_auth::Actor, String, CancellationToken)> {
     if let Some(remote) = remote {
-        admit_remote_stream(remote, uri, socket, slot).await
+        admit_remote_stream(remote, uri, stream.ok_or_else(denied)?, socket, slot).await
     } else {
         let message = tokio::time::timeout(Duration::from_secs(5), socket.recv())
             .await
@@ -225,6 +250,7 @@ async fn admit_stream(
 async fn admit_remote_stream(
     remote: &Arc<RestrictedIngressState>,
     uri: &axum::http::Uri,
+    stream: &str,
     socket: &mut axum::extract::ws::WebSocket,
     slot: &mut Option<OwnedSemaphorePermit>,
 ) -> TalosResult<(talos_auth::Actor, String, CancellationToken)> {
@@ -276,6 +302,8 @@ async fn admit_remote_stream(
         None if remote.is_quiescing_or_later() => return Err(shutdown_error()),
         None => return Err(viewer_capacity_exhausted()),
     };
+    let scope = auth.principal.access_scope.ok_or_else(denied)?;
+    let ticket = remote.viewer_tickets.redeem(&ticket, stream, scope)?;
     *slot = Some(active_slot);
     let actor = delegated_actor(
         &auth.principal.to_request_identity(),

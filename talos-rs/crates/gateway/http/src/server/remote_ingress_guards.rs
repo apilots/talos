@@ -53,6 +53,7 @@ pub(super) enum RestrictedRoute {
 pub(super) fn strip_in_process_auth_extensions(req: &mut Request) {
     let extensions = req.extensions_mut();
     extensions.remove::<RequestIdentity>();
+    extensions.remove::<super::desktop::TicketIssuer>();
     extensions.remove::<talos_app_protocol::relay::AccessScope>();
     extensions.remove::<talos_gateway::McpCallbackBinding>();
     extensions.remove::<talos_gateway::McpCallbackListener>();

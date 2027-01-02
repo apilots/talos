@@ -40,6 +40,7 @@ impl super::HttpServer {
 pub(super) struct DispatchContext {
     identity: RequestIdentity,
     access: Option<talos_app_protocol::relay::AccessScope>,
+    viewer_issuer: Option<super::desktop::TicketIssuer>,
     binding: Option<talos_gateway::McpCallbackBinding>,
     delegated: Option<RelayDelegatedAuth>,
     callback_origin: Option<talos_app_protocol::relay::RelayCallbackOrigin>,
@@ -60,6 +61,7 @@ impl<S: Send + Sync> FromRequestParts<S> for DispatchContext {
         Ok(Self {
             identity,
             access: parts.extensions.get().copied(),
+            viewer_issuer: parts.extensions.get().cloned(),
             binding: parts.extensions.get().cloned(),
             delegated: parts.extensions.get::<RelayDelegatedAuth>().copied(),
             callback_origin: parts
@@ -110,6 +112,7 @@ pub(super) async fn dispatch(
                 &state,
                 &actor,
                 ctx.delegated.is_some(),
+                ctx.viewer_issuer,
                 request,
             )
             .await;
