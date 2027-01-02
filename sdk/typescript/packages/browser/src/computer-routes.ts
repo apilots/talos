@@ -49,6 +49,7 @@ export interface BrowserComputerRoutesOptions {
   nowMs?: () => number;
   coldProbeBudgetMs?: number;
   reachabilitySuppressionMs?: number;
+  operationDeadlineMs?: number;
   maxDemandAttempts?: number;
   createNonce?: () => string;
   /** Optional separate fetch for alternate Direct/Tunnel origins. */
@@ -449,6 +450,7 @@ export function createBrowserComputerConnectionRegistry(
     nowMs: options.nowMs,
     coldProbeBudgetMs: options.coldProbeBudgetMs,
     reachabilitySuppressionMs: options.reachabilitySuppressionMs,
+    operationDeadlineMs: options.operationDeadlineMs,
     maxDemandAttempts: options.maxDemandAttempts,
     createNonce: options.createNonce,
   });

@@ -292,6 +292,43 @@ export class ComputerConnectionManager {
     );
   }
 
+  private createDeadlineController(
+    deadlineMs: number,
+    parentSignal: AbortSignal,
+  ): {
+    signal: AbortSignal;
+    timedOut: () => boolean;
+    dispose: () => void;
+  } {
+    const controller = new AbortController();
+    let expired = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onParentAbort = () => controller.abort(parentSignal.reason);
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+      const remaining = deadlineMs - this.nowMs();
+      if (remaining <= 0) {
+        expired = true;
+        controller.abort();
+      } else {
+        timer = setTimeout(() => {
+          expired = true;
+          controller.abort();
+        }, remaining);
+      }
+    }
+    return {
+      signal: controller.signal,
+      timedOut: () => expired && !parentSignal.aborted,
+      dispose: () => {
+        if (timer !== undefined) clearTimeout(timer);
+        parentSignal.removeEventListener("abort", onParentAbort);
+      },
+    };
+  }
+
   private async resolveCoalesced(
     deviceKeyId: string,
     targetSessionId: string,
@@ -300,17 +337,23 @@ export class ComputerConnectionManager {
     authGen: number,
     netGen: number,
     callerSignal?: AbortSignal,
+    bypassCache = false,
   ): Promise<ResolveComputerRouteResponse> {
     if (callerSignal?.aborted) {
       throw new RouteSelectionError("accessRevoked", "Operation aborted.");
     }
     const key = keyOf([authGen, netGen, deviceKeyId, targetSessionId, operations.join(","), lanDirectVersion]);
-    const cached = this.resolveCache.get(key);
-    if (cached && cached.expiresAtMs > this.nowMs()) {
-      return cached.response;
+    if (!bypassCache) {
+      const cached = this.resolveCache.get(key);
+      if (cached && cached.expiresAtMs > this.nowMs()) {
+        return cached.response;
+      }
     }
     let work = this.resolveInFlight.get(key);
     if (!work || work.isAborted()) {
+      if (bypassCache) {
+        this.resolveCache.delete(key);
+      }
       work = createSharedWork(
         this.authController.signal,
         async (workSignal) => {
@@ -643,22 +686,84 @@ export class ComputerConnectionManager {
               resolved.publicForwarder.descriptor?.capabilities.includes("computerRequest"))) {
             throw new RouteSelectionError("upgradeRequired", "Demand requires a Native device signer.", "tunnel");
           }
-          const demand = await this.acquireDemandCoalesced(deviceKeyId, targetSessionId, [operation], authGen, signal);
+          const opDeadline = this.createDeadlineController(deadlineMs, authSignal);
+          let demand: AcquireRouteDemandResponse;
+          try {
+            demand = await this.acquireDemandCoalesced(deviceKeyId, targetSessionId, [operation], authGen, opDeadline.signal);
+          } catch (error) {
+            if (opDeadline.timedOut()) {
+              throw new RouteSelectionError(
+                "reachabilityTimeout",
+                "Tunnel activation did not become ready before deadline.",
+                "tunnel",
+              );
+            }
+            throw error;
+          } finally {
+            opDeadline.dispose();
+          }
           demandId = demand.demandId;
           this.demandRefs.set(demandId, (this.demandRefs.get(demandId) ?? 0) + 1);
-          const maxAttempts = this.config.maxDemandAttempts ?? 4;
-          let waitBackoffMs = Math.max(10, demand.retryAfterMs || 25);
-          for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+          const demandDeadlineMs = Math.min(demand.expiresAt * 1000, deadlineMs);
+          let waitBackoffMs = Math.max(10, Math.min(demand.retryAfterMs || 25, 5_000));
+          let firstPoll = true;
+          while (true) {
             this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
             if (resolved.publicForwarder.readiness === "ready" && resolved.publicForwarder.descriptor) break;
             if (resolved.publicForwarder.readiness === "unavailable") break;
-            const remainingMs = Math.min(demand.expiresAt * 1000, deadlineMs) - this.nowMs();
-            if (remainingMs <= 0) break;
-            const waitMs = Math.min(waitBackoffMs, remainingMs);
-            await sleep(waitMs, authSignal);
-            this.resolveCache.clear();
-            resolved = await this.resolveCoalesced(deviceKeyId, targetSessionId, [operation], null, authGen, netGen, signal);
-            waitBackoffMs = Math.min(waitBackoffMs * 2, 2000);
+            const remainingMs = demandDeadlineMs - this.nowMs();
+            if (remainingMs <= 0) {
+              throw new RouteSelectionError(
+                "reachabilityTimeout",
+                "Tunnel activation did not become ready before deadline.",
+                "tunnel",
+              );
+            }
+            if (!firstPoll || demand.readiness !== "ready") {
+              const waitMs = Math.min(waitBackoffMs, remainingMs);
+              await sleep(waitMs, authSignal);
+              this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
+              if (this.nowMs() >= demandDeadlineMs) {
+                throw new RouteSelectionError(
+                  "reachabilityTimeout",
+                  "Tunnel activation did not become ready before deadline.",
+                  "tunnel",
+                );
+              }
+            }
+            firstPoll = false;
+            const pollDeadline = this.createDeadlineController(demandDeadlineMs, authSignal);
+            try {
+              resolved = await this.resolveCoalesced(
+                deviceKeyId,
+                targetSessionId,
+                [operation],
+                null,
+                authGen,
+                netGen,
+                pollDeadline.signal,
+                true,
+              );
+            } catch (error) {
+              if (pollDeadline.timedOut()) {
+                throw new RouteSelectionError(
+                  "reachabilityTimeout",
+                  "Tunnel activation did not become ready before deadline.",
+                  "tunnel",
+                );
+              }
+              throw error;
+            } finally {
+              pollDeadline.dispose();
+            }
+            if (resolved.publicForwarder.provider !== "cloudflare") {
+              throw new RouteSelectionError(
+                "conflictingRouteMode",
+                "Resolved public forwarder conflicts with pinned deployment.",
+                "tunnel",
+              );
+            }
+            waitBackoffMs = Math.min(waitBackoffMs * 2, 2_000);
           }
         }
 
@@ -749,7 +854,26 @@ export class ComputerConnectionManager {
           await sleep(Math.min(attemptError.retryAfterMs, 2000, remainingMs), authSignal);
           this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
         }
-        resolved = await this.resolveCoalesced(deviceKeyId, targetSessionId, [operation], null, authGen, netGen, signal);
+        const reopenDeadline = this.createDeadlineController(deadlineMs, authSignal);
+        try {
+          resolved = await this.resolveCoalesced(
+            deviceKeyId,
+            targetSessionId,
+            [operation],
+            null,
+            authGen,
+            netGen,
+            reopenDeadline.signal,
+            true,
+          );
+        } catch (error) {
+          if (reopenDeadline.timedOut()) {
+            throw new RouteSelectionError("reachabilityTimeout", "Tunnel reopen exceeded original operation deadline.", "tunnel");
+          }
+          throw error;
+        } finally {
+          reopenDeadline.dispose();
+        }
         this.assertFenced(authGen, undefined, authSignal, deviceKeyId);
         if (resolved.publicForwarder.provider !== "cloudflare") {
           throw new RouteSelectionError(
