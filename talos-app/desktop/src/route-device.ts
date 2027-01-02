@@ -164,8 +164,15 @@ export function desktopRouteDevice(runtime: DesktopAppServerController, control:
       lan.invalidate();
       send.notifyNetworkChange();
     };
+    const tokenRefreshed = (refreshed: NonNullable<DesktopAppServerController["routeAccount"]>) => {
+      if (refreshed.signal !== account.signal || account.signal.aborted) return;
+      lan.invalidate();
+      send.invalidateAuth();
+    };
+    const stopTokenRefresh = runtime.onRouteTokenRefreshed(tokenRefreshed);
     const dispose = () => {
       if (current?.signal === account.signal) current = undefined;
+      stopTokenRefresh();
       account.signal.removeEventListener("abort", dispose);
       powerMonitor.removeListener("resume", networkChanged);
       powerMonitor.removeListener("suspend", networkChanged);

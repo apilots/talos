@@ -256,7 +256,12 @@ export function createDesktopCloudRouteFetch(
         binding.assertActive();
         if (url.pathname === "/v1/desktop/open" && request.method === "POST" && response.ok) {
           if (!options.media) throw new RouteSelectionError("operationNotAllowed", "Desktop media is unavailable.");
-          return options.media.prepare(response, binding, trustedToken, undefined, options.openDirectSocket);
+          return options.media.prepare(response, binding, trustedToken, undefined, options.openDirectSocket, {
+            userId: trustedUserId,
+            signal: options.accountSignal,
+            getToken: options.getToken,
+            getUserId: options.getUserId,
+          });
         }
         return response;
       }
@@ -273,7 +278,12 @@ export function createDesktopCloudRouteFetch(
       binding.assertActive();
       if (binding.signNativeRequest && url.pathname === "/v1/desktop/open" && request.method === "POST" && response.ok) {
         if (!options.media) throw new RouteSelectionError("operationNotAllowed", "Desktop media is unavailable.");
-        return options.media.prepare(response, binding, trustedToken, await controlFetch.desktopSocket());
+        return options.media.prepare(response, binding, trustedToken, await controlFetch.desktopSocket(), undefined, {
+          userId: trustedUserId,
+          signal: options.accountSignal,
+          getToken: options.getToken,
+          getUserId: options.getUserId,
+        });
       }
       return response;
     } catch (error) {

@@ -67,15 +67,25 @@ export class DesktopAppServerController {
   private subscriptionEpoch = 0;
   private accountLifetime = new AbortController();
   private verifiedAccount?: { token: string; userId: string; signal: AbortSignal };
+  private readonly tokenRefreshListeners = new Set<(account: { token: string; userId: string; signal: AbortSignal }) => void>();
 
   /** Only a verified user/current response can grant access to the main-process signer. */
   get routeAccount() { return this.verifiedAccount; }
   invalidateRouteAccount() { this.clearSubscriptions(); }
+  onRouteTokenRefreshed(listener: (account: { token: string; userId: string; signal: AbortSignal }) => void): () => void {
+    this.tokenRefreshListeners.add(listener);
+    return () => { this.tokenRefreshListeners.delete(listener); };
+  }
   private get subscriptionAccount() { return this.verifiedAccount; }
   private set subscriptionAccount(next: { token: string; userId: string } | undefined) {
     if (!next && !this.verifiedAccount) return;
     if (next && this.verifiedAccount?.userId === next.userId) {
+      const rotated = this.verifiedAccount.token !== next.token;
       this.verifiedAccount.token = next.token;
+      if (rotated) {
+        const account = this.verifiedAccount;
+        for (const listener of [...this.tokenRefreshListeners]) listener(account);
+      }
       return;
     }
     const previous = this.accountLifetime;

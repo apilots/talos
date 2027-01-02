@@ -183,8 +183,15 @@ export class FilePreviewProtocol {
       catch (error) { console.error("Preview temporary file cleanup failed", error); }
     }
   }
+  private credentials(preview: NativePreview): AppProtocol.ActorCredentials | null | undefined {
+    const account = this.runtime.routeAccount;
+    if (preview.accountSignal && account?.signal === preview.accountSignal && !account.signal.aborted) {
+      return { credential: { type: "existing_session_token", token: account.token } };
+    }
+    return preview.actorCredentials;
+  }
   private close(preview: NativePreview, previewId: string): Promise<AppProtocol.FilePreviewCloseResponse> {
-    return preview.cloud?.close({ previewId }) ?? this.runtime.invoke("file/preview/close", { previewId }, { actorCredentials: preview.actorCredentials });
+    return preview.cloud?.close({ previewId }) ?? this.runtime.invoke("file/preview/close", { previewId }, { actorCredentials: this.credentials(preview) });
   }
   private async release(previewId: string, preview: NativePreview): Promise<void> {
     const release = this.close(preview, previewId).catch(error => {
@@ -196,7 +203,7 @@ export class FilePreviewProtocol {
   }
   private async read(preview: NativePreview, previewId: string, resourcePath: string, offset: number, limit: number): Promise<AppProtocol.FilePreviewContent> {
     const part = { previewId, resourcePath, offset, limit };
-    return preview.cloud?.read(part) ?? this.runtime.invoke("file/preview/read", part, { actorCredentials: preview.actorCredentials });
+    return preview.cloud?.read(part) ?? this.runtime.invoke("file/preview/read", part, { actorCredentials: this.credentials(preview) });
   }
   private async respond(request: Request): Promise<Response> {
     try {
