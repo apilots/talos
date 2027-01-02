@@ -284,7 +284,7 @@ class AccountModelTest {
             if (stalled) kotlinx.coroutines.awaitCancellation()
         }
         override suspend fun startLogin(request: CloudLoginStartRequest): LoginAttempt {
-            assertEquals(CloudLoginClientKind.web, request.client_kind)
+            assertEquals(CloudLoginClientKind.mobile, request.client_kind)
             assertEquals("Talos Android", request.client_name)
             starts++
             return LoginAttempt("login", "https://example.test", "CODE", Long.MAX_VALUE, 10)

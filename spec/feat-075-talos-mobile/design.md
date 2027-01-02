@@ -49,7 +49,7 @@ is a local visual reference, with independent example phones.
 
 | Integration boundary | Resolution and owner |
 | --- | --- |
-| [Cloud login](../../talos-rs/crates/infra/auth/src/cloud.rs) adds `mobile` alongside `web`, `desktop`, `tui` and `cli`. | Use `mobile` with `Talos iOS` or `Talos Android` as the client name. Gateway re-exports the Cloud SDK 0.1.4 client kind. Keep the existing app profiles until the deployed Cloud and Connections services support mobile. Never retry a mobile request as web. Verify real device approval, routing, expiry and logout before distribution. |
+| [Cloud login](../../talos-rs/crates/infra/auth/src/cloud.rs) adds `mobile` alongside `web`, `desktop`, `tui` and `cli`. | Use `mobile` with `Talos iOS` or `Talos Android` as the client name. Gateway re-exports the Cloud SDK 0.1.4 client kind. Deploy Cloud and Connections together before distributing the mobile apps. Never retry a mobile request as web. Verify real device approval, routing, expiry and logout before distribution. |
 | Tagged Turn inputs must preserve the pending action or queued message ID. | The shared schema and SDK cases cover both variants. Verify [the inputs](../../mobile/contracts/README.md#tagged-turn-inputs) through Connections before release. |
 | The generated Agent creation request supports `teamId`. | Bind to the generated definitions and authorized exchange identifiers. A selected Team must never silently become an unassigned Agent. No guessed membership, fabricated receipts or access to arbitrary Sessions. |
 | `profile/read` exposes daily usage and a separate model summary. | Keep aggregate model totals labelled independently until the service provides matching period-specific rows. |

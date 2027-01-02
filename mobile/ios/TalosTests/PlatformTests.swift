@@ -7,6 +7,14 @@ import XCTest
 
 final class PlatformTests: XCTestCase {
     @MainActor
+    func testMobileLoginProfile() {
+        let profile = TalosApp.loginProfile
+        XCTAssertEqual(profile.clientKind, .mobile)
+        XCTAssertEqual(profile.clientName, "Talos iOS")
+        XCTAssertEqual(profile.host, "cloud.talos.love")
+    }
+
+    @MainActor
     func testKeychainUpdateAndOriginIsolation() async throws {
         let origin = try XCTUnwrap(URL(string: "https://\(UUID().uuidString).invalid"))
         let other = try XCTUnwrap(URL(string: "https://\(UUID().uuidString).invalid"))

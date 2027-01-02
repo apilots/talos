@@ -21,8 +21,8 @@ StreamKey   = (SessionKey, historyGeneration)
    Neither proves identity, Computer availability or Team support.
 2. Follow [Cloud login](../../talos-app/web/src/features/auth/api.ts).
    POST `/v1/auth/login/start` with `client_kind: mobile` and the client
-   name `Talos iOS` or `Talos Android` once Cloud and the SDK linked by
-   Connections support it. Until then both apps explicitly use `web`.
+   name `Talos iOS` or `Talos Android`. Deploy Cloud and Connections
+   with mobile support together before distributing the apps.
    Never retry a rejected mobile request as web. Open the
    vetted HTTPS `login_url` in the system browser. Poll
    `GET /v1/auth/login/status?login_id=…` at the returned `interval_ms`.

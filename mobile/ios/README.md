@@ -184,9 +184,9 @@ runs before the package tests. The iPhone app links the [Swift SDK](../../sdk/sw
 Features library products. Features groups several modules for the app.
 
 The production origin is fixed to `https://connections.talos.love`.
-The browser flow identifies `Talos iOS` using the existing `web` kind
-and accepts only HTTPS on `cloud.talos.love`. Switch the browser profile
-to `.mobile` when [Cloud and Connections support it](../contracts/README.md#identity-and-routing).
+The [browser login flow](../contracts/README.md#identity-and-routing)
+sends `mobile` with the name `Talos iOS` and accepts only HTTPS on
+`cloud.talos.love`.
 Validate login with an authorized account before distribution.
 No app password field, embedded login, redirect token or provider key is used.
 
