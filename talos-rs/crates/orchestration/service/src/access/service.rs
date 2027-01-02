@@ -115,7 +115,7 @@ impl ResourceAccessService {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
                     "Standard Sessions have no Agent binding.",
-                ))
+                ));
             }
             (Some(SessionKind::Primary | SessionKind::Work), id)
                 if id.is_none_or(|id| id.trim().is_empty()) =>
@@ -123,7 +123,7 @@ impl ResourceAccessService {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
                     "Primary and Work lists require an Agent binding.",
-                ))
+                ));
             }
             _ => {}
         }
@@ -262,6 +262,35 @@ impl ResourceAccessService {
                     return Err(TalosError::authorization_denied());
                 }
             }
+        }
+        Ok((record, identity))
+    }
+
+    /// Authorize only an owner-controlled Side in the current root generation.
+    pub(crate) async fn owned_side_binding(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<(SessionBinding, SessionTreeIdentity)> {
+        let (record, identity) = self.observed_session(actor, session_id).await?;
+        let root_id = record
+            .tree_root_session_id
+            .as_deref()
+            .ok_or_else(TalosError::authorization_denied)?;
+        let root = self.visible_binding(actor, root_id).await?;
+        if root.tree_root_session_id.is_some()
+            || root.session_kind != SessionKind::Standard
+            || root.provider_kind != talos_types::AgentProviderKind::Kernel
+            || root.bound_agent_id.is_some()
+            || record.session_kind != SessionKind::Standard
+            || record.provider_kind != talos_types::AgentProviderKind::Kernel
+            || record.bound_agent_id.is_some()
+            || identity.tree_root_session_id() != Some(root_id)
+            || identity.side().is_none()
+            || !matches!(&identity, SessionTreeIdentity::Subagent { path, parent, .. }
+                if path.depth() == 1 && parent.session_id == root_id)
+        {
+            return Err(TalosError::authorization_denied());
         }
         Ok((record, identity))
     }

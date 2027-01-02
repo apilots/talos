@@ -22,6 +22,13 @@ impl talos_agent::SessionHistoryReader for InvocationHistory {
     > {
         self.history.read(params)
     }
+    fn fork_messages(
+        &self,
+        session_id: String,
+    ) -> talos_agent::AgentFuture<'_, talos_agent::AgentResult<Vec<talos_agent_api::AgentMessage>>>
+    {
+        self.history.fork_messages(session_id)
+    }
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,

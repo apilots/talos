@@ -51,7 +51,6 @@ impl TurnService {
                 });
                 Box::pin(std::future::ready(rx))
             }),
-            None,
         );
         let completion = {
             let _gate = self

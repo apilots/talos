@@ -17,6 +17,13 @@ pub const MAX_LOCAL_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 pub struct ExecutionHistory(pub Arc<SqliteExecutionStore>);
 
 impl SessionHistoryReader for ExecutionHistory {
+    fn fork_messages(
+        &self,
+        session_id: String,
+    ) -> talos_agent::AgentFuture<'_, talos_agent::AgentResult<Vec<talos_agent_api::AgentMessage>>>
+    {
+        Box::pin(async move { self.0.fork_messages(&session_id).await })
+    }
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,

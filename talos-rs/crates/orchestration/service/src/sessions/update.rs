@@ -10,7 +10,27 @@ impl TalosService {
         patch: SessionPatch,
     ) -> ServiceResult<SessionInfo> {
         if patch.is_metadata_only() {
-            let session = self.access.load_session(actor, session_id).await?;
+            // A title-only patch is the sole product mutation exposed for a Side.
+            let (binding, _) = self.access.observed_session(actor, session_id).await?;
+            let is_side_title = binding.tree_root_session_id.is_some()
+                && patch.title.is_some()
+                && patch.pinned.is_none();
+            let _execution = if is_side_title {
+                Some(
+                    self.execution_gate
+                        .for_key(talos_types::LOCAL_COMPUTER_ID)
+                        .read_owned()
+                        .await,
+                )
+            } else {
+                None
+            };
+            let session = if is_side_title {
+                let (binding, _) = self.access.owned_side_binding(actor, session_id).await?;
+                self.sessions.resolve_settings(binding).await?
+            } else {
+                self.access.load_session(actor, session_id).await?
+            };
             let patched = self.sessions.patch_existing_session(session, patch).await?;
             return self
                 .session_for_client(actor, self.sessions.session_info(&patched.record).await?)

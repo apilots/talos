@@ -270,6 +270,7 @@ impl SqliteExecutionStore {
         session: &AgentSessionContext,
         events: &[AgentEvent],
         requires_active_turn: bool,
+        inherited: Option<&agent_protocol::ForkContext>,
         lease: WriteLease,
     ) -> TalosResult<(u64, Vec<RecordRange>)> {
         let identity = &events.first().ok_or_else(conflict)?.identity;
@@ -309,11 +310,13 @@ impl SqliteExecutionStore {
             (0, 0, None)
         };
         if (requires_active_turn && active.is_none())
-            || active.is_some_and(|turn| turn != identity.turn_id)
+            || active
+                .as_ref()
+                .is_some_and(|turn| turn != &identity.turn_id)
         {
             return Err(conflict());
         }
-        let records: Vec<_> = events
+        let mut records: Vec<_> = events
             .iter()
             .map(serde_json::to_vec)
             .collect::<Result<_, _>>()
@@ -328,6 +331,12 @@ impl SqliteExecutionStore {
                 talos_error::ErrorCode::InvalidRequest,
                 "Agent event exceeds the bounded execution event limit.",
             ));
+        }
+        if let Some(seed) = inherited {
+            if end != 0 || generation != 0 || active.is_some() {
+                return Err(conflict());
+            }
+            records.insert(0, super::inherited::encode_seed(seed)?);
         }
         let session = session.session_id.clone();
         let ranges = self

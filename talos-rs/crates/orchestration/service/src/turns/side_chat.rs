@@ -11,8 +11,6 @@ use talos_types::{
 
 use super::queue::LocalInputSource;
 
-mod progress;
-
 impl TalosService {
     pub async fn session_side_chat(
         &self,
@@ -133,7 +131,7 @@ impl TalosService {
         {
             return Err(TalosError::authorization_denied());
         }
-        let mut initial_progress = None;
+        let mut fork_context = None;
         let mut context = self
             .sessions
             .agent_context(&root, child, String::new(), None)
@@ -144,25 +142,17 @@ impl TalosService {
             context.permission_mode = saved.permission_mode;
             context.tree_identity = existing;
         } else {
-            let (parent, progress) = self.turns.side_progress(&scope, generation).await?;
-            initial_progress = Some(progress);
-            let text = input
-                .content
-                .iter()
-                .find_map(|part| match part {
-                    AgentUserContent::Text { text } if !text.trim().is_empty() => Some(text.trim()),
-                    _ => None,
-                })
-                .unwrap_or(talos_types::DEFAULT_SESSION_TITLE);
+            let seed = store.capture_fork_context(&scope).await?;
+            if seed.generation != generation {
+                return Err(no_parent());
+            }
+            let parent = seed.source.clone();
+            fork_context = Some(seed);
             context.tree_identity = SessionTreeIdentity::Subagent {
                 parent,
                 tree_root_session_id: id.clone(),
                 path: AgentPath::root().join(&format!("side_{}", created_id.simple()))?,
-                side: Some(SideContext {
-                    generation,
-                    title: text.chars().take(64).collect(),
-                    progress: String::new(),
-                }),
+                side: Some(SideContext { generation }),
             };
         }
         if model_selection.is_some()
@@ -208,7 +198,7 @@ impl TalosService {
                 &binder,
                 input,
                 None,
-                LocalInputSource::Side(command, initial_progress),
+                LocalInputSource::Side(command, fork_context),
                 None,
             )
             .await?;

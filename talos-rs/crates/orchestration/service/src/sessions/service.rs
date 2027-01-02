@@ -495,6 +495,10 @@ impl SessionService {
         self.session_store.delete_session_tree(session_id).await
     }
 
+    pub(crate) async fn delete_side_branch(&self, root: &str, ids: &[String]) -> TalosResult<bool> {
+        self.session_store.delete_side_branch(root, ids).await
+    }
+
     #[cfg(test)]
     pub(crate) async fn delete_subagent_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;

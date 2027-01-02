@@ -613,6 +613,7 @@ fn fixture_command(
     };
     agent_protocol::AgentExecutionCommand::Run {
         params: Box::new(agent_protocol::AgentRunParams {
+            child_start: None,
             agent_origin: None,
             session_input: None,
             subagent_limit: None,

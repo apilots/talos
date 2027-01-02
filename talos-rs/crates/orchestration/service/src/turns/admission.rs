@@ -15,15 +15,10 @@ impl TurnService {
 
     pub(super) fn execution(&self) -> Execution {
         let service = Arc::new(self.clone());
-        let progress = service.clone();
         Execution::new(
             self.core.clone(),
             self.queue.clone(),
             Arc::new(move |run| Box::pin(service.clone().consume_run(run))),
-            Some(Arc::new(move |root, generation| {
-                let service = progress.clone();
-                Box::pin(async move { Ok(service.side_progress(&root, generation).await?.1) })
-            })),
         )
     }
 

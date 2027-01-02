@@ -22,6 +22,7 @@ pub struct KernelSessionPromptContextSource {
     artifacts: Arc<dyn KernelSessionArtifactStore>,
     workspace_root: PathBuf,
     session_id: String,
+    inherited: Option<tokio::sync::OnceCell<Vec<AgentMessage>>>,
 }
 
 impl KernelSessionPromptContextSource {
@@ -36,7 +37,13 @@ impl KernelSessionPromptContextSource {
             artifacts,
             workspace_root,
             session_id,
+            inherited: None,
         }
+    }
+
+    pub(crate) fn with_child_history(mut self) -> Self {
+        self.inherited = Some(tokio::sync::OnceCell::new());
+        self
     }
 }
 
@@ -124,6 +131,45 @@ impl SessionPromptContextSource for KernelSessionPromptContextSource {
             } else {
                 Vec::new()
             };
+            // Only the model-facing recent window may see inherited context.
+            // Child compaction and coverage stay in the child's own coordinates.
+            if let Some(cache) = self.inherited.as_ref().filter(|_| {
+                config.recent_window == SessionPromptRecentWindow::Latest && turn_limit > 0
+            }) {
+                let inherited = cache
+                    .get_or_try_init(|| self.history.fork_messages(self.session_id.clone()))
+                    .await?;
+                if !inherited.is_empty() {
+                    let prompt = &mut context.prompt;
+                    let mut messages = messages_from_canonical(inherited, 0);
+                    for item in &mut messages {
+                        item.text.insert_str(0, "[Parent history, reference only] ");
+                    }
+                    let mut prefix = select_window(
+                        messages,
+                        config
+                            .recent_messages_limit
+                            .saturating_sub(prompt.recent_messages.len()),
+                        config.recent_window,
+                    );
+                    prefix.append(&mut prompt.recent_messages);
+                    prompt.recent_messages = prefix;
+                    let mut tools =
+                        tool_exchanges_from_canonical(inherited, 0, config.tool_exchange_max_chars);
+                    for item in &mut tools {
+                        item.arguments_preview = "[Parent history, reference only]".into();
+                    }
+                    let mut exchanges = select_window(
+                        tools,
+                        config
+                            .recent_tool_exchanges_limit
+                            .saturating_sub(prompt.recent_tool_exchanges.len()),
+                        config.recent_window,
+                    );
+                    exchanges.append(&mut prompt.recent_tool_exchanges);
+                    prompt.recent_tool_exchanges = exchanges;
+                }
+            }
             Ok(context)
         })
     }
@@ -239,7 +285,7 @@ fn projection_coverage(
                 })
                 .collect::<Vec<_>>();
             let retained = (config.recent_messages_limit == 0
-                || messages_from_canonical(canonical, &window.turn)
+                || messages_from_canonical(canonical, window.turn.completed_at)
                     .iter()
                     .all(|entry| {
                         messages
@@ -257,7 +303,7 @@ fn projection_coverage(
                 && (config.recent_tool_exchanges_limit == 0
                     || tool_exchanges_from_canonical(
                         canonical,
-                        &window.turn,
+                        window.turn.completed_at,
                         config.tool_exchange_max_chars,
                     )
                     .iter()
@@ -295,12 +341,12 @@ fn projection_coverage(
 }
 
 fn messages_from_turn(turn: &SessionHistoryTurn) -> Vec<SessionPromptMessage> {
-    messages_from_canonical(turn_messages(turn), turn)
+    messages_from_canonical(turn_messages(turn), turn.completed_at)
 }
 
 fn messages_from_canonical(
     canonical: &[AgentMessage],
-    turn: &SessionHistoryTurn,
+    completed_at: i64,
 ) -> Vec<SessionPromptMessage> {
     canonical
         .iter()
@@ -319,6 +365,10 @@ fn messages_from_canonical(
                         AgentMessageRole::User,
                         AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }),
                     ) => Some(text.as_str()),
+                    (
+                        AgentMessageRole::User,
+                        AgentMessageBlockContent::UserContent(AgentUserContent::File { file_id }),
+                    ) if file_id.is_empty() => Some("[Attachment withheld]"),
                     (AgentMessageRole::Agent, AgentMessageBlockContent::AssistantText(text))
                         if matches!(
                             text.phase,
@@ -340,8 +390,8 @@ fn messages_from_canonical(
             (!text.is_empty()).then(|| SessionPromptMessage {
                 header: entry_header(
                     message.message_id.clone(),
-                    &turn.identity.turn_id,
-                    message.completed_at.unwrap_or(turn.completed_at),
+                    &message.turn_id,
+                    message.completed_at.unwrap_or(completed_at),
                 ),
                 role,
                 text,
@@ -389,12 +439,12 @@ fn tool_exchanges_from_turn(
     turn: &SessionHistoryTurn,
     max_chars: usize,
 ) -> Vec<SessionToolExchangeContext> {
-    tool_exchanges_from_canonical(turn_messages(turn), turn, max_chars)
+    tool_exchanges_from_canonical(turn_messages(turn), turn.completed_at, max_chars)
 }
 
 fn tool_exchanges_from_canonical(
     canonical: &[AgentMessage],
-    turn: &SessionHistoryTurn,
+    completed_at: i64,
     max_chars: usize,
 ) -> Vec<SessionToolExchangeContext> {
     let results = canonical
@@ -410,8 +460,8 @@ fn tool_exchanges_from_canonical(
         .collect::<HashMap<_, _>>();
     canonical
         .iter()
-        .flat_map(|message| &message.blocks)
-        .filter_map(|block| match &block.content {
+        .flat_map(|message| message.blocks.iter().map(move |block| (message, block)))
+        .filter_map(|(message, block)| match &block.content {
             AgentMessageBlockContent::ToolCall(call) => {
                 let arguments = match &call.arguments {
                     AgentToolCallArguments::Streaming { json_fragment } => json_fragment.clone(),
@@ -421,8 +471,8 @@ fn tool_exchanges_from_canonical(
                 Some(SessionToolExchangeContext {
                     header: entry_header(
                         block.block_id.clone(),
-                        &turn.identity.turn_id,
-                        block.completed_at.unwrap_or(turn.completed_at),
+                        &message.turn_id,
+                        block.completed_at.unwrap_or(completed_at),
                     ),
                     call_id: call.call_id.clone(),
                     tool_name: call.name.clone(),

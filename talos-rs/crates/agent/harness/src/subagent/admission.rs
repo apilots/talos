@@ -1,6 +1,7 @@
 //! Child creation and follow-up share the execution Session and Turn gates.
 use super::*;
-use agent_protocol::AgentContext;
+use agent_protocol::{AgentCommandIdentity, AgentContext, ChildStart};
+use sha2::{Digest, Sha256};
 use talos_error::ErrorCode;
 use talos_types::{
     AgentUserContent, AgentUserInput, ModelListResponse, ModelSelection, SessionConf,
@@ -10,6 +11,12 @@ use uuid::Uuid;
 
 const MAX_SUBAGENT_PROMPT_BYTES: usize = 32 * 1024;
 const MAX_FOLLOW_UP_PROMPT_BYTES: usize = 32 * 1024;
+const MAX_SPAWN_CALL_ID_BYTES: usize = 256;
+
+struct SpawnKey {
+    session_id: String,
+    command: AgentCommandIdentity,
+}
 
 impl SubagentService {
     pub(super) async fn spawn(
@@ -27,6 +34,36 @@ impl SubagentService {
     async fn spawn_owned(&self, request: SpawnSubagentRequest) -> TalosResult<SubagentSpawnResult> {
         let caller = self.authorize_caller(&request.caller).await?;
         let path = caller.path.join(&request.task_name)?;
+        let key = Self::spawn_key(&request)?;
+        if let Some(key) = key.as_ref() {
+            if let Some(turn) = self.spawn_replay(key).await? {
+                return Ok(SubagentSpawnResult {
+                    subagent: SubagentRef {
+                        path,
+                        session_id: key.session_id.clone(),
+                        parent: request.caller.turn_ref(),
+                    },
+                    provider_kind: self.session.provider_kind,
+                    bound_agent_id: self.session.bound_agent_id.clone(),
+                    turn,
+                });
+            }
+        }
+        let fork_context = match request.fork_turns {
+            talos_types::ForkTurns::None => None,
+            talos_types::ForkTurns::All => {
+                if self.session.provider_kind != talos_types::AgentProviderKind::Kernel
+                    || self.session.session_kind != talos_types::SessionKind::Standard
+                    || self.session.bound_agent_id.is_some()
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "History inheritance requires an unbound Standard Kernel session.",
+                    ));
+                }
+                Some(self.store.capture_fork_context(&self.session).await?)
+            }
+        };
         let (_binder, execution, peer) = self.execution(&request.caller)?;
         let limit = execution.core.subagent_depth();
         if path.depth() > limit {
@@ -49,7 +86,9 @@ impl SubagentService {
             bound_agent_id: self.session.bound_agent_id.clone(),
             subagent: SubagentRef {
                 path,
-                session_id: Uuid::now_v7().to_string(),
+                session_id: key
+                    .as_ref()
+                    .map_or_else(|| Uuid::now_v7().to_string(), |key| key.session_id.clone()),
                 parent: request.caller.turn_ref(),
             },
             model_selection: Some(model_selection),
@@ -57,17 +96,42 @@ impl SubagentService {
             last_activity: created_at,
         };
         execution
-            .import_subagents(root.clone(), vec![child.clone()], true)
+            .core
+            .harness(&crate::session_instance_key(&root))?;
+        execution
+            .core
+            .subagent_store(&root, std::slice::from_ref(&child))?
+            .check_tree_owner(&root, None)
             .await?;
         let turn = match self
-            .submit_child_turn(&request.caller, &child, request.prompt)
+            .submit_child_turn(
+                &request.caller,
+                &child,
+                request.prompt,
+                Some(ChildStart {
+                    inherited: fork_context,
+                }),
+                key.as_ref().map(|key| key.command.clone()),
+            )
             .await
         {
             Ok(turn) => turn,
             Err(error) => {
-                execution
-                    .discard_subagent(root, child.subagent.clone())
-                    .await?;
+                if let Some(key) = key.as_ref() {
+                    execution
+                        .core
+                        .session_gate
+                        .wait_for_admission(&key.session_id)
+                        .await;
+                    if let Some(turn) = self.spawn_replay(key).await? {
+                        return Ok(SubagentSpawnResult {
+                            subagent: child.subagent,
+                            provider_kind: child.provider_kind,
+                            bound_agent_id: child.bound_agent_id,
+                            turn,
+                        });
+                    }
+                }
                 return Err(error);
             }
         };
@@ -77,6 +141,53 @@ impl SubagentService {
             bound_agent_id: child.bound_agent_id,
             turn,
         })
+    }
+
+    fn spawn_key(request: &SpawnSubagentRequest) -> TalosResult<Option<SpawnKey>> {
+        let Some(call_id) = request.call_id.as_deref() else {
+            return Ok(None);
+        };
+        if call_id.trim().is_empty() || call_id.len() > MAX_SPAWN_CALL_ID_BYTES {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Invalid spawn tool call identity.",
+            ));
+        }
+        let identity = serde_json::to_vec(&(
+            "spawn_agent",
+            &request.caller.session_id,
+            &request.caller.turn_id,
+            call_id,
+        ))
+        .map_err(|e| TalosError::internal_with_source("Encode spawn identity.", e))?;
+        let digest = Sha256::digest(identity);
+        let session_id =
+            uuid::Builder::from_custom_bytes(digest[..16].try_into().expect("SHA-256 prefix"))
+                .into_uuid()
+                .to_string();
+        let payload = serde_json::to_vec(request)
+            .map_err(|e| TalosError::internal_with_source("Encode spawn request.", e))?;
+        Ok(Some(SpawnKey {
+            session_id,
+            command: AgentCommandIdentity {
+                command: talos_types::IdempotentCommand::TurnSubmission,
+                idempotency_key: format!("spawn:{digest:x}"),
+                request_id: format!("spawn_{digest:x}"),
+                request_hash: format!("{:x}", Sha256::digest(payload)),
+            },
+        }))
+    }
+
+    async fn spawn_replay(&self, key: &SpawnKey) -> TalosResult<Option<talos_types::AgentTurnRef>> {
+        let scope = agent_protocol::AgentSessionContext {
+            session_id: key.session_id.clone(),
+            ..self.session.clone()
+        };
+        Ok(self
+            .store
+            .command_replay(&scope, &key.command)
+            .await?
+            .map(|replay| talos_types::AgentTurnRef::new(&key.session_id, replay.turn_id)))
     }
 
     async fn child_model(
@@ -154,7 +265,7 @@ impl SubagentService {
         let service = self.clone();
         tokio::spawn(async move {
             let identity = service
-                .submit_child_turn(&request.caller, &child, request.prompt)
+                .submit_child_turn(&request.caller, &child, request.prompt, None, None)
                 .await?;
             service.snapshot_exact(&child, &identity.turn_id).await
         })
@@ -167,6 +278,8 @@ impl SubagentService {
         caller: &AgentCaller,
         child: &ChildSession,
         prompt: String,
+        start: Option<ChildStart>,
+        command: Option<AgentCommandIdentity>,
     ) -> TalosResult<talos_types::AgentTurnRef> {
         let authorized = self.authorize_caller(caller).await?;
         let (binder, execution, peer) = self.execution(caller)?;
@@ -206,7 +319,7 @@ impl SubagentService {
                 &bind,
                 input,
                 None,
-                crate::queue::LocalInputSource::Delegated,
+                crate::queue::LocalInputSource::Delegated(start, command),
                 Some(before_commit),
             )
             .await?;

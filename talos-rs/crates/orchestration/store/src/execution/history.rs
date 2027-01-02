@@ -121,7 +121,7 @@ impl SqliteExecutionStore {
         Ok((messages, 0))
     }
 
-    async fn message_window(
+    pub(super) async fn message_window(
         &self,
         identity: &AgentTurnRef,
         generation: u64,

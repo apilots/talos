@@ -47,6 +47,7 @@ async fn execute_step(
     input.turn_id = turn.into();
     let cmd = AgentExecutionCommand::Run {
         params: Box::new(AgentRunParams {
+            child_start: None,
             agent_origin: delivery.as_ref().map(Delivery::origin),
             session_input: None,
             context: ctx.clone(),

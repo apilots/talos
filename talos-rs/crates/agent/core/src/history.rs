@@ -46,6 +46,14 @@ pub struct SessionHistoryReadTurn {
 /// envelopes, Provider transcripts, or transport cursors. Optional private execution
 /// supplementation uses this same history owner without changing canonical JSON.
 pub trait SessionHistoryReader: Send + Sync {
+    /// Model-only reference material. No child events or compaction cursor.
+    fn fork_messages(
+        &self,
+        _session_id: String,
+    ) -> AgentFuture<'_, AgentResult<Vec<talos_agent_api::AgentMessage>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     /// Actual node identity when this history capability is invocation-bound.
     fn source_node_id(&self) -> Option<String> {
         None

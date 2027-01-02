@@ -29,11 +29,19 @@ impl SqliteExecutionStore {
         let first = events.first().ok_or_else(conflict)?;
         let identity = first.identity.clone();
         let input_id = super::command_key(command)?;
-        let (staged_generation, ranges) = self
+        let inherited = match command {
+            AgentExecutionCommand::Run { params } => params
+                .child_start
+                .as_ref()
+                .and_then(|start| start.inherited.as_ref()),
+            _ => None,
+        };
+        let (staged_generation, mut ranges) = self
             .stage_events(
                 session,
                 &events,
                 /* requires_active_turn */ false,
+                inherited,
                 lease.clone(),
             )
             .await?;
@@ -125,23 +133,15 @@ impl SqliteExecutionStore {
             if let Some(origin) = &params.automation_origin {
                 super::automation::admit(&mut tx, &identity, origin).await?;
             }
-            Self::register_tree_admission(&mut tx, session, &params.context, first.occurred_at)
-                .await?;
-            if let (Some(limit), Some(tree_root_session_id)) = (
-                params.subagent_limit,
-                params.context.tree_identity.tree_root_session_id(),
-            ) {
-                let completed:i64=sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id=? AND generation=? AND json_extract(settlement_json,'$.type')='finished'").bind(&session.session_id).bind(generation as i64).fetch_one(&mut *tx).await.map_err(database_error)?;
-                if completed == 0 {
-                    let active:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT s.session_key) FROM sessions s JOIN turn_admissions a ON a.session_id=s.session_key AND a.generation=s.generation AND a.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND json_extract(a.request_json,'$.params.context.tree_identity.tree_root_session_id')=?").bind(tree_root_session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
-                    if active >= i64::from(limit.get()) {
-                        return Err(TalosError::new(
-                            ErrorCode::SessionBudgetExceeded,
-                            "This Session has reached its active child Turn limit.",
-                        ));
-                    }
-                }
-            }
+            Self::admit_session_tree(
+                &mut tx,
+                session,
+                params,
+                first.occurred_at,
+                generation,
+                &mut ranges,
+            )
+            .await?;
         }
         Self::admit_swarm_turn(&mut tx, &identity, command).await?;
         let (first_offset, last_offset) =
@@ -238,6 +238,7 @@ impl SqliteExecutionStore {
                 session,
                 &events,
                 /* requires_active_turn */ true,
+                None,
                 lease.clone(),
             )
             .await?;
@@ -593,7 +594,7 @@ impl SqliteExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
-        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, dream_ready_offset = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_key = ?")
+        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, dream_ready_offset = 0, retired = ?, retired_log_generation=?,fork_context=NULL,log_end=0 WHERE session_key = ?")
             .bind(generation_increment).bind(i64::from(retire)).bind(generation as i64).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
         self.commit_index(tx, lease.clone()).await?;
         self.reclaim_session_log(&session.session_id, lease).await

@@ -264,3 +264,108 @@ async fn offline_verification_reports_the_deletion_protection_and_retains_its_ty
         .unwrap()
         .is_some());
 }
+
+#[tokio::test]
+async fn side_title_and_deletion_are_owner_scoped() {
+    use talos_types::{SessionPatch, SessionSendInput, SessionSendRequest, SessionSideChatRequest};
+    let (service, _) = test_application(
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
+        configured_test_config_with_turn_model(),
+    )
+    .await;
+    let owner = Actor::regular("alice");
+    let stranger = Actor::regular("bob");
+    service
+        .create_http_session(&owner, "side-root")
+        .await
+        .unwrap();
+    let parent = service
+        .send_session_message(
+            &owner,
+            SessionSendRequest {
+                session_id: "side-root".into(),
+                client_request_id: "parent".into(),
+                input: SessionSendInput::Text {
+                    text: "Main question".into(),
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .turn;
+    let side = service
+        .session_side_chat(
+            &owner,
+            SessionSideChatRequest {
+                session_id: "side-root".into(),
+                side_id: None,
+                client_request_id: "side".into(),
+                model_selection: None,
+                user_permission_mode: None,
+                input: crate::test_support::test_user_input("Side question"),
+            },
+        )
+        .await
+        .unwrap();
+    let rename = || SessionPatch {
+        title: Some("Renamed side".into()),
+        ..Default::default()
+    };
+    assert!(service
+        .patch_session(&stranger, &side.session_id, rename())
+        .await
+        .is_err());
+    assert!(service
+        .patch_session(
+            &owner,
+            &side.session_id,
+            SessionPatch {
+                pinned: Some(true),
+                ..Default::default()
+            }
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        service
+            .patch_session(&owner, &side.session_id, rename())
+            .await
+            .unwrap()
+            .title,
+        "Renamed side"
+    );
+    assert!(service
+        .delete_session(&stranger, &side.session_id)
+        .await
+        .is_err());
+    assert!(service
+        .delete_session(&owner, &side.session_id)
+        .await
+        .is_err());
+    service
+        .interrupt_turn(
+            &owner,
+            talos_agent_api::InterruptTurnRequest {
+                identity: side.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service
+        .delete_session(&owner, &side.session_id)
+        .await
+        .unwrap());
+    assert!(service
+        .get_active_turn(&owner, "side-root")
+        .await
+        .unwrap()
+        .active_turn
+        .is_some());
+    service
+        .interrupt_turn(
+            &owner,
+            talos_agent_api::InterruptTurnRequest { identity: parent },
+        )
+        .await
+        .unwrap();
+}
