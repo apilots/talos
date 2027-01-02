@@ -55,7 +55,7 @@ pub(super) async fn dispatch(
                 });
             }
             pending.cancel.cancel();
-            connection.streams.lock().await.remove(&id);
+            connection.detach(id, &pending).await;
         });
         return Ok(());
     }
@@ -90,7 +90,7 @@ pub(super) async fn dispatch(
                 });
             }
             pending.cancel.cancel();
-            connection.streams.lock().await.remove(&id);
+            connection.detach(id, &pending).await;
         });
         return Ok(());
     }
@@ -141,9 +141,11 @@ pub(super) async fn dispatch(
                 pending.credit.notify_one();
             }
             RelayToHost::Cancel { .. } => {
+                connection.detach(id, &pending).await;
                 pending.fail(state::unavailable()).await;
             }
             RelayToHost::Failure { error, .. } => {
+                connection.detach(id, &pending).await;
                 pending.fail(error.into()).await;
             }
             _ => unreachable!("request and readiness were handled above"),
@@ -153,6 +155,7 @@ pub(super) async fn dispatch(
     .await;
     if let Err(error) = result {
         let public = error.to_api_error();
+        connection.detach(id, &pending).await;
         pending.fail(error).await;
         connection.outgoing.control(HostToRelay::Failure {
             stream_id: id,

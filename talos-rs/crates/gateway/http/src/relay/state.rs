@@ -236,6 +236,15 @@ impl Connection {
         streams.insert(id, pending.clone());
         Ok((pending, receiver))
     }
+    pub(super) async fn detach(&self, id: u64, stream: &Arc<Stream>) {
+        let mut streams = self.streams.lock().await;
+        if streams
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, stream))
+        {
+            streams.remove(&id);
+        }
+    }
     pub fn cancel_on_drop(&self) -> tokio_util::sync::DropGuard {
         self.cancel.clone().drop_guard()
     }
