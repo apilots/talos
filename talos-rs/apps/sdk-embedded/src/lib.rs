@@ -12,7 +12,7 @@
 
 #![recursion_limit = "1024"]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -39,11 +39,18 @@ use request_context::{
     authenticated_actor_from_access_token, prepare_embedded_start_turn, resolve_cached_actor,
 };
 
+#[derive(Default)]
+struct AccountRegistry {
+    closed: bool,
+    accounts: Vec<Weak<account::Account>>,
+}
+
 struct EmbeddedRuntime {
     config: talos_types::TalosConfig,
     auth_service: Arc<dyn talos_auth::AuthService>,
     gateway: Arc<Gateway>,
     execution: Option<Arc<TalosApplicationRuntime>>,
+    accounts: Mutex<AccountRegistry>,
 }
 
 impl EmbeddedRuntime {
@@ -53,6 +60,34 @@ impl EmbeddedRuntime {
             auth_service: runtime.auth_service.clone(),
             gateway: runtime.gateway.clone(),
             execution: Some(Arc::new(runtime)),
+            accounts: Mutex::new(AccountRegistry::default()),
+        }
+    }
+
+    fn new_account(&self, actor: Actor) -> Arc<account::Account> {
+        let account = account::Account::new(actor);
+        let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+        if registry.closed {
+            account.teardown();
+        } else {
+            registry.accounts.retain(|item| item.strong_count() != 0);
+            registry.accounts.push(Arc::downgrade(&account));
+        }
+        account
+    }
+
+    fn teardown_accounts(&self) {
+        let accounts = {
+            let mut registry = self.accounts.lock().expect("embedded runtime accounts");
+            registry.closed = true;
+            registry
+                .accounts
+                .drain(..)
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        for account in accounts {
+            account.teardown();
         }
     }
 
@@ -144,6 +179,7 @@ impl EmbeddedServerClient {
                 auth_service: runtime.auth_service,
                 gateway: runtime.gateway,
                 execution: None,
+                accounts: Mutex::new(AccountRegistry::default()),
             },
             if auth_enabled {
                 Actor::regular("local")
@@ -170,10 +206,12 @@ impl EmbeddedServerClient {
         if !actor.auth_disabled && actor.access_token.is_some() {
             runtime.resume_account_host(&actor);
         }
+        let runtime = Arc::new(runtime);
+        let account = runtime.new_account(actor);
         Ok(Self {
             remote: None,
-            runtime: Arc::new(runtime),
-            account: account::Account::new(actor),
+            runtime,
+            account,
             shutdown_result: Arc::new(OnceCell::new()),
         })
     }
@@ -203,7 +241,7 @@ impl EmbeddedServerClient {
         } else {
             Actor::auth_disabled()
         };
-        let previous = std::mem::replace(&mut self.account, account::Account::new(unsigned));
+        let previous = std::mem::replace(&mut self.account, self.runtime.new_account(unsigned));
         Ok(previous.actor.clone())
     }
 

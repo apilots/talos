@@ -34,8 +34,10 @@ impl EmbeddedServerClient {
         if let CloudLoginStatusResponse::Authenticated { access_token, .. } = &response {
             self.retire_account()?;
             let actor = authenticated_actor_from_access_token(&self.runtime, access_token).await?;
-            self.account = account::Account::new(actor);
-            self.runtime.resume_account_host(&self.account.actor);
+            self.account = self.runtime.new_account(actor);
+            if self.account.check().is_ok() {
+                self.runtime.resume_account_host(&self.account.actor);
+            }
         }
         Ok(response)
     }
@@ -98,14 +100,13 @@ impl EmbeddedServerClient {
     }
 
     pub(super) async fn shutdown_embedded_runtime(&mut self) -> TalosResult<()> {
-        let result = self
-            .shutdown_result
-            .get_or_try_init(|| async {
-                self.account.revoke()?;
-                Ok::<_, talos_error::TalosError>(self.runtime.shutdown().await)
-            })
-            .await?;
         self.remote = None;
-        result.clone()
+        self.shutdown_result
+            .get_or_init(|| async {
+                self.runtime.teardown_accounts();
+                self.runtime.shutdown().await
+            })
+            .await
+            .clone()
     }
 }

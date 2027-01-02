@@ -51,16 +51,38 @@ impl Account {
     }
 
     pub fn revoke(&self) -> TalosResult<()> {
-        let mut remotes = self.remotes.lock().expect("account selections");
-        if self.revoked.send_replace(true) {
-            return Err(TalosError::authorization_denied());
-        }
+        let remotes = {
+            let mut remotes = self.remotes.lock().expect("account selections");
+            if self.revoked.send_replace(true) {
+                return Err(TalosError::authorization_denied());
+            }
+            remotes
+                .drain(..)
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        self.cleanup_revoked(remotes);
+        Ok(())
+    }
+
+    pub fn teardown(&self) {
+        let remotes = {
+            let mut remotes = self.remotes.lock().expect("account selections");
+            self.revoked.send_replace(true);
+            remotes
+                .drain(..)
+                .filter_map(|item| item.upgrade())
+                .collect::<Vec<_>>()
+        };
+        self.cleanup_revoked(remotes);
+    }
+
+    fn cleanup_revoked(&self, remotes: Vec<Arc<Remote>>) {
         self.subscriptions.abort();
         // Never wait for the client mutex. It may be held by a blocked request.
-        for remote in remotes.drain(..).filter_map(|item| item.upgrade()) {
+        for remote in remotes {
             (remote.invalidate)();
         }
-        Ok(())
     }
 
     pub async fn run<T>(
