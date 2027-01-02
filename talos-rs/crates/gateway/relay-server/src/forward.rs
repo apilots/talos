@@ -82,13 +82,17 @@ impl RelayServer {
                 self.validate_dispatch(&connection, &principal, &parts.extensions)
             })
             .await?;
+        if let Some(lifetime) = parts.extensions.get::<crate::RelayStreamLifetime>() {
+            guard.watch(lifetime);
+        }
         // The body implementation is authoritative, including for GET requests
         // that carry a payload. Avoid an upload task only for a proven EOF.
         if body.is_end_stream() {
-            connection
-                .outgoing
-                .send(lane, RelayToHost::End { stream_id: id })
-                .await?;
+            tokio::select! {
+                biased;
+                _ = pending.cancel.cancelled() => return Err(state::cancelled()),
+                result = connection.outgoing.send(lane, RelayToHost::End { stream_id: id }) => result?,
+            }
         } else {
             let sending = connection.clone();
             let upload = pending.clone();
@@ -171,11 +175,6 @@ impl RelayServer {
                 std::task::Poll::Ready(item.take())
             }))
         } else {
-            if !pending.response_ended.load(Ordering::Acquire) {
-                if let Some(lifetime) = parts.extensions.get::<crate::RelayStreamLifetime>() {
-                    guard.watch(lifetime);
-                }
-            }
             let response_state = ResponseState {
                 receiver,
                 connection,
@@ -197,6 +196,7 @@ impl RelayServer {
                                     % (talos_app_protocol::relay::RELAY_WINDOW_FRAMES / 2)
                                     != 0
                                     || state.pending.response_ended.load(Ordering::Acquire)
+                                    || state.pending.cancel.is_cancelled()
                                 {
                                     return Ok(());
                                 }

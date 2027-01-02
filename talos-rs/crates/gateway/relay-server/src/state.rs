@@ -359,6 +359,13 @@ pub(crate) fn unavailable() -> TalosError {
     )
 }
 
+pub(crate) fn cancelled() -> TalosError {
+    TalosError::new(
+        ErrorCode::Cancelled,
+        "Personal product request was cancelled.",
+    )
+}
+
 // No stream-table critical section awaits I/O. Release the permit only
 // after detaching the old id and publishing cancellation to the writer.
 struct StreamSlot {
@@ -397,16 +404,20 @@ impl StreamGuard {
         let Some(cleanup) = self._cleanup.take() else {
             return;
         };
-        let finished = self.stream.cancel.clone();
+        let stream = self.stream.clone();
         let ended = (lifetime.0)();
         // Body polling can stop indefinitely if the client stops reading.
         // Keep the slot independently cancellable until either side closes.
         tokio::spawn(async move {
-            tokio::select! {
-                ()=finished.cancelled()=>{},
-                ()=ended=>finished.cancel(),
-            }
+            let expired = tokio::select! {
+                biased;
+                () = stream.cancel.cancelled() => false,
+                () = ended => true,
+            };
             drop(cleanup);
+            if expired {
+                stream.fail(cancelled()).await;
+            }
         });
     }
 }
