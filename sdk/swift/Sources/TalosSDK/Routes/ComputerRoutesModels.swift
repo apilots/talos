@@ -106,6 +106,10 @@ public enum RouteFailureKind: String, Codable, Sendable, Equatable, Hashable {
     public var permitsReachabilitySuppression: Bool {
         self == .noLocalRoute || self == .connectionRefused || self == .reachabilityTimeout
     }
+
+    public var permitsPreDispatchWriteFallback: Bool {
+        self == .noLocalRoute || self == .connectionRefused
+    }
 }
 
 public struct RouteError: Error, Sendable, Equatable, CustomStringConvertible {

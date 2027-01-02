@@ -92,6 +92,12 @@ enum class RouteFailureKind(val failureClass: RouteFailureClass) {
 
     val permitsReachabilitySuppression: Boolean
         get() = this == NO_LOCAL_ROUTE || this == CONNECTION_REFUSED || this == REACHABILITY_TIMEOUT
+
+    internal val permitsVerifiedPreDispatchFallback: Boolean
+        get() = this == NO_LOCAL_ROUTE ||
+            this == CONNECTION_REFUSED ||
+            this == REACHABILITY_TIMEOUT ||
+            this == TRANSPORT_LOST_BEFORE_DISPATCH
 }
 
 class TalosRouteException(

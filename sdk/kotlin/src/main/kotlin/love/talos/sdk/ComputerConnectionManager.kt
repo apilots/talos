@@ -1,17 +1,20 @@
 package love.talos.sdk
 
 import love.talos.sdk.generated.GatewayOperation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.atomic.AtomicBoolean
@@ -105,9 +108,31 @@ internal class ComputerConnectionManager(
         data class Alternate(val session: ActiveRouteSession) : SelectedRoute
     }
 
+    private class CoalescedOwnerCancelledException : Exception()
+
+    private class DemandLease(
+        val demandId: String,
+        val gen: Long,
+        var holders: Int,
+        var released: Boolean = false,
+    )
+
+    private class InflightDemand(
+        val deferred: CompletableDeferred<Pair<DemandLease, ResolveComputerRouteResponse>> = CompletableDeferred(),
+        var waiters: Int = 1,
+        var lease: DemandLease? = null,
+    )
+
+    private data class ResetSnapshot(
+        val jobs: List<Job>,
+        val resolves: List<CompletableDeferred<ResolveComputerRouteResponse>>,
+        val demands: List<CompletableDeferred<Pair<DemandLease, ResolveComputerRouteResponse>>>,
+        val sessions: List<CompletableDeferred<ActiveRouteSession?>>,
+    )
+
     private val resolveCache = HashMap<ResolveKey, CachedResolve>()
     private val inflightResolves = HashMap<ResolveKey, CompletableDeferred<ResolveComputerRouteResponse>>()
-    private val inflightDemands = HashMap<ResolveKey, CompletableDeferred<ResolveComputerRouteResponse>>()
+    private val inflightDemands = HashMap<ResolveKey, InflightDemand>()
     private val inflightSessions = HashMap<SessionKey, CompletableDeferred<ActiveRouteSession?>>()
     private val suppressions = HashMap<SuppressionKey, Long>()
     private val sessions = HashMap<SessionKey, ActiveRouteSession>()
@@ -118,8 +143,9 @@ internal class ComputerConnectionManager(
     internal class ProductRequest(
         val request: Request,
         val client: OkHttpClient,
+        val routeKind: RouteKind,
         val check: () -> Unit,
-        val reject: () -> Unit = {},
+        val onFailure: (RouteFailureKind) -> Unit = {},
     )
 
     // One instance per collection. A grant can only be redeemed on its issuing attachment.
@@ -127,48 +153,71 @@ internal class ComputerConnectionManager(
         private val generation = scopeGeneration.get()
         private val network = networkGeneration.get()
         private var issuer: SelectedRoute? = null
+        private var pinned = false
 
-        private fun check() {
+        private fun checkLocked() {
             checkScope(generation)
             if (networkGeneration.get() != network) {
                 throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
             }
             val session = (issuer as? SelectedRoute.Alternate)?.session ?: return
-            if (session.expiresAt <= config.clock.nowEpochSecs() ||
-                synchronized(this@ComputerConnectionManager) { sessions[session.key] !== session }
-            ) throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, session.routeKind)
+            if (session.expiresAt <= config.clock.nowEpochSecs() || sessions[session.key] !== session) {
+                throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, session.routeKind)
+            }
         }
+
+        private fun check() = synchronized(this@ComputerConnectionManager) { checkLocked() }
 
         // OkHttp enqueues the text frame synchronously. Serialize that handoff with
         // network changes and revocation so a cancelled admission cannot become active.
         fun admit(job: Job, send: () -> Boolean): Boolean = synchronized(this@ComputerConnectionManager) {
-            check()
+            checkLocked()
             if (!job.isActive || activeProducts[job] != Lifetime.NETWORK || issuer == null) {
                 throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
             }
             if (!send()) return@synchronized false
-            check()
+            checkLocked()
             if ((issuer as? SelectedRoute.Alternate)?.session?.routeKind != RouteKind.DIRECT) {
                 activeProducts[job] = Lifetime.ACCOUNT
             }
             true
         }
 
-        suspend fun prepare(request: Request, client: OkHttpClient, job: Job, ticket: String? = null): ProductRequest {
-            check()
-            if ((ticket == null) != (issuer == null)) fail(TalosException.Reason.INVALID_REQUEST)
-            val product = prepareProduct(request, client, job, ticket, issuer) { issuer = it }
+        fun resetUnpinned() = synchronized(this@ComputerConnectionManager) {
+            if (!pinned) issuer = null
+        }
+
+        suspend fun prepare(
+            request: Request,
+            client: OkHttpClient,
+            job: Job,
+            ticket: String? = null,
+            skipDirect: Boolean = false,
+        ): ProductRequest {
+            val currentIssuer = synchronized(this@ComputerConnectionManager) {
+                checkLocked()
+                if ((ticket == null) != (issuer == null)) fail(TalosException.Reason.INVALID_REQUEST)
+                if (ticket != null) pinned = true
+                issuer
+            }
+            val product = prepareProduct(request, client, job, ticket, currentIssuer, skipDirect) { selected ->
+                synchronized(this@ComputerConnectionManager) { issuer = selected }
+            }
             check()
             return product
         }
     }
 
-    suspend fun prepareProduct(request: Request, client: OkHttpClient, job: Job): ProductRequest =
-        prepareProduct(request, client, job, null, null) {}
+    suspend fun prepareProduct(
+        request: Request,
+        client: OkHttpClient,
+        job: Job,
+        skipDirect: Boolean = false,
+    ): ProductRequest = prepareProduct(request, client, job, null, null, skipDirect) {}
 
     private suspend fun prepareProduct(
         request: Request, client: OkHttpClient, job: Job, ticket: String?,
-        pinned: SelectedRoute?, onSelected: (SelectedRoute) -> Unit,
+        pinned: SelectedRoute?, skipDirect: Boolean, onSelected: (SelectedRoute) -> Unit,
     ): ProductRequest {
         val gen = scopeGeneration.get()
         checkScope(gen)
@@ -183,7 +232,7 @@ internal class ComputerConnectionManager(
                 throw TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED)
             }
             onSelected(SelectedRoute.Native(false))
-            val product = ProductRequest(request, client, { checkScope(gen) })
+            val product = ProductRequest(request, client, RouteKind.NATIVE, { checkScope(gen) })
             if (ticket != null) track(job, product)
             return product
         }
@@ -195,7 +244,7 @@ internal class ComputerConnectionManager(
         ) {
             // Already selected by the session read path.
             SelectedRoute.Native(true)
-        } else selectRoute(operation, target, gen, skipDirect = false)
+        } else selectRoute(operation, target, gen, skipDirect = skipDirect)
         checkScope(gen)
         onSelected(selected)
         val result = when (selected) {
@@ -207,7 +256,7 @@ internal class ComputerConnectionManager(
                     .header("x-talos-device-key", config.deviceKeyId)
                     .header("x-talos-device-proof", proof)
                     .build()
-                ProductRequest(signed, client, { checkScope(gen) })
+                ProductRequest(signed, client, RouteKind.NATIVE, { checkScope(gen) })
             }
             is SelectedRoute.Alternate -> {
                 val session = selected.session
@@ -223,9 +272,13 @@ internal class ComputerConnectionManager(
                 val signed = builder.header("x-talos-route-session", session.sessionToken)
                     .header("x-talos-route-operation", "computerRequest")
                     .header("x-talos-device-proof", proof).build()
-                ProductRequest(signed, alternate.clientFor(session.origin, session.routeKind),
+                ProductRequest(
+                    signed,
+                    alternate.clientFor(session.origin, session.routeKind),
+                    session.routeKind,
                     { checkActive(gen, session.routeKind, session.networkGen) },
-                    { evictSession(session.key) })
+                    { kind -> handleSessionFailure(session, kind) },
+                )
             }
         }
         track(job, result)
@@ -308,22 +361,35 @@ internal class ComputerConnectionManager(
                         send(it)
                     }
                 } catch (e: TalosRouteException) {
-                    if (shouldEvictSession(e.failureKind)) evictSession(s.key)
-                    val canFallback = s.routeKind == RouteKind.DIRECT && !emitted &&
-                        (e.failureKind == RouteFailureKind.CONNECTION_REFUSED ||
-                            e.failureKind == RouteFailureKind.NO_LOCAL_ROUTE ||
-                            e.failureKind == RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+                    handleSessionFailure(s, e.failureKind)
+                    val canFallback = s.routeKind == RouteKind.DIRECT &&
+                        !emitted &&
+                        networkGeneration.get() == s.networkGen &&
+                        e.failureKind.permitsVerifiedPreDispatchFallback
                     if (!canFallback) throw e
                     checkScope(gen)
                     val fallback = selectRoute(RouteOperation.SESSION_EVENTS_SUBSCRIBE, sessionId, gen, skipDirect = true)
                     checkScope(gen)
-                    val fallbackFlow = when (fallback) {
-                        is SelectedRoute.Native -> nativeTransport.routed(this@ComputerConnectionManager).nativeEvents(path, query, nativeHeaders(fallback.negotiatedFallback))
-                        is SelectedRoute.Alternate -> openAlternateEvents(fallback.session, sessionId, path, query, gen)
-                    }
-                    fallbackFlow.collect {
-                        checkScope(gen)
-                        send(it)
+                    when (fallback) {
+                        is SelectedRoute.Native -> {
+                            nativeTransport.routed(this@ComputerConnectionManager)
+                                .nativeEvents(path, query, nativeHeaders(fallback.negotiatedFallback))
+                                .collect {
+                                    checkScope(gen)
+                                    send(it)
+                                }
+                        }
+                        is SelectedRoute.Alternate -> {
+                            try {
+                                openAlternateEvents(fallback.session, sessionId, path, query, gen).collect {
+                                    checkScope(gen)
+                                    send(it)
+                                }
+                            } catch (fallbackError: TalosRouteException) {
+                                handleSessionFailure(fallback.session, fallbackError.failureKind)
+                                throw fallbackError
+                            }
+                        }
                     }
                 }
             }
@@ -355,38 +421,54 @@ internal class ComputerConnectionManager(
     fun invalidate() = resetLocalState(revoke = true)
 
     private fun resetLocalState(revoke: Boolean) {
-        val jobs = synchronized(this) {
+        val failure = if (revoke) {
+            TalosRouteException(RouteFailureKind.ACCESS_REVOKED)
+        } else {
+            TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+        }
+        val snapshot = synchronized(this) {
             if (revoke) {
                 revoked.set(true)
                 scopeGeneration.incrementAndGet()
             } else {
                 networkGeneration.incrementAndGet()
             }
-            val cancelled = activeProducts.filterValues { revoke || it == Lifetime.NETWORK }.keys
-            activeProducts.keys.removeAll(cancelled)
+            val cancelled = activeProducts.filterValues { revoke || it == Lifetime.NETWORK }.keys.toList()
+            activeProducts.keys.removeAll(cancelled.toSet())
+            val pendingResolves = inflightResolves.values.toList()
+            val pendingDemands = inflightDemands.values.map { it.deferred }
+            val pendingSessions = inflightSessions.values.toList()
             resolveCache.clear()
             inflightResolves.clear()
             inflightDemands.clear()
             inflightSessions.clear()
             suppressions.clear()
             sessions.clear()
-            cancelled
+            ResetSnapshot(cancelled, pendingResolves, pendingDemands, pendingSessions)
         }
-        jobs.forEach { it.cancel() }
+        snapshot.resolves.forEach { it.completeExceptionally(failure) }
+        snapshot.demands.forEach { it.completeExceptionally(failure) }
+        snapshot.sessions.forEach { it.completeExceptionally(failure) }
+        snapshot.jobs.forEach { it.cancel() }
         alternate.cancelAndEvict()
     }
 
-    private fun shouldEvictSession(kind: RouteFailureKind): Boolean = when (kind) {
-        RouteFailureKind.UNAUTHENTICATED,
-        RouteFailureKind.ACCESS_REVOKED,
-        RouteFailureKind.ACCESS_DENIED,
-        RouteFailureKind.GRANT_INVALID_OR_CONSUMED,
-        RouteFailureKind.STALE_AUTHORITY_EPOCH,
-        RouteFailureKind.FRESHNESS_EXPIRED,
-        RouteFailureKind.CONNECTION_REFUSED,
-        RouteFailureKind.NO_LOCAL_ROUTE,
-        RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH -> true
-        else -> false
+    private fun shouldEvictSession(kind: RouteFailureKind): Boolean = when (kind.failureClass) {
+        RouteFailureClass.TRUST_FAILURE,
+        RouteFailureClass.AUTHORIZATION_FAILURE,
+        RouteFailureClass.REACHABILITY -> true
+        RouteFailureClass.PLATFORM_RESTRICTION -> false
+        RouteFailureClass.POLICY_OR_CONTRACT_FAILURE -> kind == RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR
+    }
+
+    private fun handleSessionFailure(session: ActiveRouteSession, kind: RouteFailureKind) {
+        if (shouldEvictSession(kind)) {
+            evictSession(session.key)
+            alternate.evictOrigin(session.origin, session.routeKind)
+        }
+        if (session.routeKind == RouteKind.DIRECT && kind.permitsReachabilitySuppression) {
+            recordSuppression(session.routeId, session.key.bindingRevision, session.networkGen)
+        }
     }
 
     private fun checkScope(expectedGen: Long) {
@@ -397,7 +479,7 @@ internal class ComputerConnectionManager(
 
     private fun checkActive(expectedGen: Long, kind: RouteKind, expectedNetGen: Long) {
         checkScope(expectedGen)
-        if (kind == RouteKind.DIRECT && networkGeneration.get() != expectedNetGen) {
+        if (networkGeneration.get() != expectedNetGen) {
             throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, kind)
         }
     }
@@ -443,9 +525,9 @@ internal class ComputerConnectionManager(
             alternateJsonGet(session, operation, sessionId, path, query, gen)
         } catch (e: TalosRouteException) {
             if (session.routeKind == RouteKind.DIRECT &&
-                e.failureKind == RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH
+                networkGeneration.get() == session.networkGen &&
+                e.failureKind.permitsVerifiedPreDispatchFallback
             ) {
-                evictSession(session.key)
                 checkScope(gen)
                 val fallback = selectRoute(operation, sessionId, gen, skipDirect = true)
                 checkScope(gen)
@@ -479,17 +561,7 @@ internal class ComputerConnectionManager(
             checkActive = { checkActive(gen, session.routeKind, session.networkGen) },
         )
     } catch (e: TalosRouteException) {
-        if (e.failureKind == RouteFailureKind.UNAUTHENTICATED ||
-            e.failureKind == RouteFailureKind.ACCESS_REVOKED ||
-            e.failureKind == RouteFailureKind.ACCESS_DENIED
-        ) {
-            evictSession(session.key)
-        }
-        if (e.failureKind == RouteFailureKind.CONNECTION_REFUSED ||
-            e.failureKind == RouteFailureKind.NO_LOCAL_ROUTE
-        ) {
-            throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, session.routeKind)
-        }
+        handleSessionFailure(session, e.failureKind)
         throw e
     }
 
@@ -571,45 +643,74 @@ internal class ComputerConnectionManager(
         }
         checkScope(gen)
 
-        val (existingSession, ownedSession) = coalesce(inflightSessions, sessionKey)
-        if (existingSession != null) {
-            return existingSession.await()
-        }
-        val deferredSession = ownedSession!!
-        try {
-            val challenge = try {
-                withTimeoutOrNull(config.coldProbeBudgetMs) {
-                    sendChallenge(resolved, direct, origin, keyRef, gen, netGen)
-                }
-            } catch (e: TalosRouteException) {
-                if (!e.failureKind.permitsPublicFallback) throw e
-                if (e.failureKind.permitsReachabilitySuppression) {
-                    recordSuppression(direct.routeId, direct.revision, netGen)
-                }
-                deferredSession.complete(null)
-                return null
-            }
-            if (challenge == null) {
-                recordSuppression(direct.routeId, direct.revision, netGen)
-                deferredSession.complete(null)
-                return null
-            }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            checkActive(gen, RouteKind.DIRECT, netGen)
+            findExactWarmSession(sessionKey, gen)?.let { return it }
+            if (isSuppressed(direct.routeId, direct.revision, netGen)) return null
 
-            checkScope(gen)
-            if (networkGeneration.get() != netGen) {
-                throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, RouteKind.DIRECT)
+            val (existingSession, ownedSession) = coalesce(inflightSessions, sessionKey)
+            if (existingSession != null) {
+                return try {
+                    existingSession.await()?.also {
+                        checkActive(gen, RouteKind.DIRECT, netGen)
+                    }
+                } catch (_: CoalescedOwnerCancelledException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
             }
-            val established = exchangeGrantAndCreateSession(
-                resolved, direct, challenge, sessionId, operation, sessionKey, gen, netGen,
-            )
-            deferredSession.complete(established)
-            return established
-        } catch (t: Throwable) {
-            deferredSession.completeExceptionally(t)
-            throw t
-        } finally {
-            synchronized(this) {
-                if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+            val deferredSession = ownedSession!!
+            try {
+                val challenge = try {
+                    withTimeoutOrNull(config.coldProbeBudgetMs) {
+                        sendChallenge(resolved, direct, origin, keyRef, gen, netGen)
+                    }
+                } catch (e: TalosRouteException) {
+                    if (!e.failureKind.permitsPublicFallback || networkGeneration.get() != netGen) throw e
+                    if (e.failureKind.permitsReachabilitySuppression) {
+                        recordSuppression(direct.routeId, direct.revision, netGen)
+                    }
+                    synchronized(this) {
+                        if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                    }
+                    deferredSession.complete(null)
+                    return null
+                }
+                if (challenge == null) {
+                    recordSuppression(direct.routeId, direct.revision, netGen)
+                    synchronized(this) {
+                        if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                    }
+                    deferredSession.complete(null)
+                    return null
+                }
+
+                checkActive(gen, RouteKind.DIRECT, netGen)
+                val established = exchangeGrantAndCreateSession(
+                    resolved, direct, challenge, sessionId, operation, sessionKey, gen, netGen,
+                )
+                synchronized(this) {
+                    if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                }
+                deferredSession.complete(established)
+                return established
+            } catch (e: CancellationException) {
+                synchronized(this) {
+                    if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                }
+                deferredSession.completeExceptionally(CoalescedOwnerCancelledException())
+                throw e
+            } catch (t: Throwable) {
+                synchronized(this) {
+                    if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                }
+                deferredSession.completeExceptionally(t)
+                throw t
+            } finally {
+                synchronized(this) {
+                    if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                }
             }
         }
     }
@@ -627,21 +728,21 @@ internal class ComputerConnectionManager(
 
         while (true) {
             var pub = resolved.publicForwarder
-            var acquiredDemandId: String? = null
+            var acquiredDemand: DemandLease? = null
             var drainConflict: TalosRouteException? = null
             try {
                 if (pub.readiness == RouteReadiness.WAKEABLE ||
                     pub.readiness == RouteReadiness.STARTING ||
                     pub.readiness == RouteReadiness.DRAINING
                 ) {
-                    val (demandId, readyResolved) = activateTunnelDemand(
+                    val (lease, readyResolved) = activateTunnelDemand(
                         sessionId, listOf(operation), gen, netGen, deadlineMonoMs,
                     )
-                    acquiredDemandId = demandId
+                    acquiredDemand = lease
                     resolved = readyResolved
                     pub = resolved.publicForwarder
                 }
-                checkScope(gen)
+                checkActive(gen, RouteKind.TUNNEL, netGen)
                 val descriptor = pub.descriptor
                 if (pub.readiness != RouteReadiness.READY || descriptor == null || descriptor.kind != RouteKind.TUNNEL) {
                     throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
@@ -658,29 +759,52 @@ internal class ComputerConnectionManager(
                     config.deviceKeyId, sessionId, operation, descriptor.routeId, RouteKind.TUNNEL, origin,
                     resolved.deploymentRevision, descriptor.revision, descriptor.hostIncarnation, resolved.authorityEpoch, keyRef, netGen,
                 )
-                findExactWarmSession(sessionKey, gen)?.let { return SelectedRoute.Alternate(it) }
+                var session: ActiveRouteSession? = null
+                while (session == null) {
+                    currentCoroutineContext().ensureActive()
+                    checkActive(gen, RouteKind.TUNNEL, netGen)
+                    findExactWarmSession(sessionKey, gen)?.let { return SelectedRoute.Alternate(it) }
 
-                val (existingSession, ownedSession) = coalesce(inflightSessions, sessionKey)
-                if (existingSession != null) {
-                    val shared = existingSession.await()
-                        ?: throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
-                    return SelectedRoute.Alternate(shared)
-                }
-                val deferredSession = ownedSession!!
-                val session = try {
-                    val challenge = sendChallenge(resolved, descriptor, origin, keyRef, gen, netGen)
-                    checkScope(gen)
-                    val established = exchangeGrantAndCreateSession(
-                        resolved, descriptor, challenge, sessionId, operation, sessionKey, gen, netGen,
-                    )
-                    deferredSession.complete(established)
-                    established
-                } catch (t: Throwable) {
-                    deferredSession.completeExceptionally(t)
-                    throw t
-                } finally {
-                    synchronized(this) {
-                        if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                    val (existingSession, ownedSession) = coalesce(inflightSessions, sessionKey)
+                    if (existingSession != null) {
+                        session = try {
+                            (existingSession.await()
+                                ?: throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL))
+                                .also { checkActive(gen, RouteKind.TUNNEL, netGen) }
+                        } catch (_: CoalescedOwnerCancelledException) {
+                            currentCoroutineContext().ensureActive()
+                            continue
+                        }
+                    } else {
+                        val deferredSession = ownedSession!!
+                        session = try {
+                            val challenge = sendChallenge(resolved, descriptor, origin, keyRef, gen, netGen)
+                            checkActive(gen, RouteKind.TUNNEL, netGen)
+                            val established = exchangeGrantAndCreateSession(
+                                resolved, descriptor, challenge, sessionId, operation, sessionKey, gen, netGen,
+                            )
+                            synchronized(this) {
+                                if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                            }
+                            deferredSession.complete(established)
+                            established
+                        } catch (e: CancellationException) {
+                            synchronized(this) {
+                                if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                            }
+                            deferredSession.completeExceptionally(CoalescedOwnerCancelledException())
+                            throw e
+                        } catch (t: Throwable) {
+                            synchronized(this) {
+                                if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                            }
+                            deferredSession.completeExceptionally(t)
+                            throw t
+                        } finally {
+                            synchronized(this) {
+                                if (inflightSessions[sessionKey] === deferredSession) inflightSessions.remove(sessionKey)
+                            }
+                        }
                     }
                 }
                 return SelectedRoute.Alternate(session)
@@ -691,7 +815,7 @@ internal class ComputerConnectionManager(
                     throw e
                 }
             } finally {
-                acquiredDemandId?.let { releaseDemand(it, gen) }
+                acquiredDemand?.let { releaseDemandLease(it) }
             }
 
             val conflict = drainConflict ?: break
@@ -744,62 +868,131 @@ internal class ComputerConnectionManager(
         }
     }
 
+    private suspend fun releaseDemandLease(lease: DemandLease) {
+        val shouldRelease = synchronized(this) {
+            lease.holders -= 1
+            if (lease.holders <= 0 && !lease.released) {
+                lease.released = true
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldRelease) releaseDemand(lease.demandId, lease.gen)
+    }
+
     private suspend fun activateTunnelDemand(
         sessionId: String,
         operations: List<RouteOperation>,
         gen: Long,
         netGen: Long,
         deadlineMonoMs: Long,
-    ): Pair<String?, ResolveComputerRouteResponse> {
-        val key = ResolveKey(config.deviceKeyId, sessionId, operations, netGen, gen)
-        val (existing, owned) = coalesce(inflightDemands, key)
-        if (existing != null) return null to existing.await()
-
-        val deferred = owned!!
-        var demandId: String? = null
-        try {
-            val req = AcquireRouteDemandRequest(config.nonceGenerator(), config.deviceKeyId, sessionId, operations)
-            val body = wire.parseToJsonElement(wire.encodeToString(req)) as JsonObject
-            val ack = try {
-                demand("v1/computers/${controlTransport.segment(nodeId)}/demand", gen, body)
-                    .read<AcquireRouteDemandResponse>()
-            } catch (e: TalosException) {
-                throw mapControlException(e, RouteKind.TUNNEL)
+    ): Pair<DemandLease, ResolveComputerRouteResponse> {
+        val canonicalOps = operations.distinct().sortedBy { it.name }
+        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, netGen, gen)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            checkActive(gen, RouteKind.TUNNEL, netGen)
+            val (existing, owned) = synchronized(this) {
+                checkActive(gen, RouteKind.TUNNEL, netGen)
+                val current = inflightDemands[key]
+                if (current != null) {
+                    current.waiters += 1
+                    current to null
+                } else {
+                    val created = InflightDemand()
+                    inflightDemands[key] = created
+                    null to created
+                }
             }
-            demandId = ack.demandId
-            checkScope(gen)
-
-            var pollDelayMs = ack.retryAfterMs.coerceIn(10L, 1000L)
-            repeat(20) { attempt ->
-                checkScope(gen)
-                val remainingMs = deadlineMonoMs - config.clock.monotonicMs()
-                if (remainingMs <= 0L || config.clock.nowEpochSecs() >= ack.expiresAt) {
-                    throw TalosRouteException(RouteFailureKind.REACHABILITY_TIMEOUT, RouteKind.TUNNEL)
-                }
-                if (attempt > 0 || ack.readiness != RouteReadiness.READY) {
-                    delay(minOf(pollDelayMs, remainingMs))
-                }
-                checkScope(gen)
-                val resolved = fetchResolve(sessionId, operations, lanDirectVersion = null, gen = gen)
-                when (resolved.publicForwarder.readiness) {
-                    RouteReadiness.READY -> {
-                        cacheResolve(key, resolved)
-                        deferred.complete(resolved)
-                        return demandId to resolved
+            if (existing != null) {
+                val result = try {
+                    existing.deferred.await()
+                } catch (_: CoalescedOwnerCancelledException) {
+                    currentCoroutineContext().ensureActive()
+                    checkActive(gen, RouteKind.TUNNEL, netGen)
+                    continue
+                } catch (t: Throwable) {
+                    val completedLease = synchronized(this) {
+                        val lease = existing.lease
+                        if (lease == null) existing.waiters -= 1
+                        lease
                     }
-                    RouteReadiness.WAKEABLE, RouteReadiness.STARTING, RouteReadiness.DRAINING ->
-                        pollDelayMs = (pollDelayMs * 2).coerceAtMost(2000L)
-                    RouteReadiness.UNAVAILABLE ->
-                        throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
+                    if (completedLease != null) releaseDemandLease(completedLease)
+                    throw t
                 }
+                try {
+                    currentCoroutineContext().ensureActive()
+                    checkActive(gen, RouteKind.TUNNEL, netGen)
+                } catch (t: Throwable) {
+                    releaseDemandLease(result.first)
+                    throw t
+                }
+                return result
             }
-            throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
-        } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
-            demandId?.let { releaseDemand(it, gen) }
-            throw t
-        } finally {
-            synchronized(this) { if (inflightDemands[key] === deferred) inflightDemands.remove(key) }
+
+            val entry = owned!!
+            var demandId: String? = null
+            try {
+                val req = AcquireRouteDemandRequest(config.nonceGenerator(), config.deviceKeyId, sessionId, canonicalOps)
+                val body = wire.parseToJsonElement(wire.encodeToString(req)) as JsonObject
+                val ack = try {
+                    demand("v1/computers/${controlTransport.segment(nodeId)}/demand", gen, body)
+                        .read<AcquireRouteDemandResponse>()
+                } catch (e: TalosException) {
+                    throw mapControlException(e, RouteKind.TUNNEL)
+                }
+                if (ack.demandId.isBlank() || ack.computerId != nodeId) {
+                    throw TalosRouteException(RouteFailureKind.MALFORMED_DISCOVERY, RouteKind.TUNNEL)
+                }
+                demandId = ack.demandId
+                checkActive(gen, RouteKind.TUNNEL, netGen)
+
+                var pollDelayMs = ack.retryAfterMs.coerceIn(10L, 1000L)
+                repeat(20) { attempt ->
+                    checkActive(gen, RouteKind.TUNNEL, netGen)
+                    val remainingMs = deadlineMonoMs - config.clock.monotonicMs()
+                    if (remainingMs <= 0L || config.clock.nowEpochSecs() >= ack.expiresAt) {
+                        throw TalosRouteException(RouteFailureKind.REACHABILITY_TIMEOUT, RouteKind.TUNNEL)
+                    }
+                    if (attempt > 0 || ack.readiness != RouteReadiness.READY) {
+                        delay(minOf(pollDelayMs, remainingMs))
+                    }
+                    checkActive(gen, RouteKind.TUNNEL, netGen)
+                    val resolved = fetchResolve(sessionId, canonicalOps, lanDirectVersion = null, gen = gen)
+                    when (resolved.publicForwarder.readiness) {
+                        RouteReadiness.READY -> {
+                            checkActive(gen, RouteKind.TUNNEL, netGen)
+                            cacheResolve(key, resolved)
+                            val lease = synchronized(this) {
+                                if (inflightDemands[key] === entry) inflightDemands.remove(key)
+                                val created = DemandLease(demandId!!, gen, holders = entry.waiters.coerceAtLeast(1))
+                                entry.lease = created
+                                created
+                            }
+                            entry.deferred.complete(lease to resolved)
+                            return lease to resolved
+                        }
+                        RouteReadiness.WAKEABLE, RouteReadiness.STARTING, RouteReadiness.DRAINING ->
+                            pollDelayMs = (pollDelayMs * 2).coerceAtMost(2000L)
+                        RouteReadiness.UNAVAILABLE ->
+                            throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
+                    }
+                }
+                throw TalosRouteException(RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED, RouteKind.TUNNEL)
+            } catch (e: CancellationException) {
+                synchronized(this) { if (inflightDemands[key] === entry) inflightDemands.remove(key) }
+                entry.deferred.completeExceptionally(CoalescedOwnerCancelledException())
+                demandId?.let { releaseDemand(it, gen) }
+                throw e
+            } catch (t: Throwable) {
+                synchronized(this) { if (inflightDemands[key] === entry) inflightDemands.remove(key) }
+                entry.deferred.completeExceptionally(t)
+                demandId?.let { releaseDemand(it, gen) }
+                throw t
+            } finally {
+                synchronized(this) { if (inflightDemands[key] === entry) inflightDemands.remove(key) }
+            }
         }
     }
 
@@ -810,30 +1003,59 @@ internal class ComputerConnectionManager(
         gen: Long,
         netGen: Long,
     ): ResolveComputerRouteResponse {
-        val key = ResolveKey(config.deviceKeyId, sessionId, operations, netGen, gen)
-        val nowMono = config.clock.monotonicMs()
-        val (existing, owned) = synchronized(this) {
-            val cached = resolveCache[key]
-            if (cached != null && nowMono < cached.expiresMonoMs &&
-                cached.response.expiresAt > config.clock.nowEpochSecs()
-            ) {
-                return cached.response
+        val canonicalOps = operations.distinct().sortedBy { it.name }
+        val key = ResolveKey(config.deviceKeyId, sessionId, canonicalOps, netGen, gen)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            checkScope(gen)
+            if (networkGeneration.get() != netGen) {
+                throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
             }
-            resolveCache.remove(key)
-            coalesceLocked(inflightResolves, key)
-        }
-        if (existing != null) return existing.await()
-        val deferred = owned!!
-        try {
-            val resolved = fetchResolve(sessionId, operations, lanDirectVersion, gen)
-            cacheResolve(key, resolved)
-            deferred.complete(resolved)
-            return resolved
-        } catch (t: Throwable) {
-            deferred.completeExceptionally(t)
-            throw t
-        } finally {
-            synchronized(this) { if (inflightResolves[key] === deferred) inflightResolves.remove(key) }
+            val nowMono = config.clock.monotonicMs()
+            val (existing, owned) = synchronized(this) {
+                val cached = resolveCache[key]
+                if (cached != null && nowMono < cached.expiresMonoMs &&
+                    cached.response.expiresAt > config.clock.nowEpochSecs()
+                ) {
+                    return cached.response
+                }
+                resolveCache.remove(key)
+                coalesceLocked(inflightResolves, key)
+            }
+            if (existing != null) {
+                return try {
+                    existing.await().also {
+                        checkScope(gen)
+                        if (networkGeneration.get() != netGen) {
+                            throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+                        }
+                    }
+                } catch (_: CoalescedOwnerCancelledException) {
+                    currentCoroutineContext().ensureActive()
+                    continue
+                }
+            }
+            val deferred = owned!!
+            try {
+                val resolved = fetchResolve(sessionId, canonicalOps, lanDirectVersion, gen)
+                if (networkGeneration.get() != netGen) {
+                    throw TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH)
+                }
+                cacheResolve(key, resolved)
+                synchronized(this) { if (inflightResolves[key] === deferred) inflightResolves.remove(key) }
+                deferred.complete(resolved)
+                return resolved
+            } catch (e: CancellationException) {
+                synchronized(this) { if (inflightResolves[key] === deferred) inflightResolves.remove(key) }
+                deferred.completeExceptionally(CoalescedOwnerCancelledException())
+                throw e
+            } catch (t: Throwable) {
+                synchronized(this) { if (inflightResolves[key] === deferred) inflightResolves.remove(key) }
+                deferred.completeExceptionally(t)
+                throw t
+            } finally {
+                synchronized(this) { if (inflightResolves[key] === deferred) inflightResolves.remove(key) }
+            }
         }
     }
 

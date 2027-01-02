@@ -2,8 +2,11 @@ package love.talos.sdk
 
 import love.talos.sdk.generated.GatewayPaths
 import love.talos.sdk.generated.GatewayOperation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.channels.awaitClose
@@ -15,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.*
 import love.talos.sdk.TalosException.Reason.*
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -26,6 +30,7 @@ import okio.BufferedSink
 import okio.BufferedSource
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 internal fun fail(reason: TalosException.Reason = INVALID_RESPONSE): Nothing = throw TalosException(reason)
 
@@ -259,26 +264,57 @@ internal class Transport(
         val request = Request.Builder().url(url).header("Origin", site).build()
         val ticket = grant.required("ticket")
         if (routes != null && desktopRoute == null) fail(INVALID_REQUEST)
-        val product = desktopRoute?.prepare(request, client, coroutineContext.job, ticket)
-        val signed = product?.request ?: request
-        val session = signed.header("x-talos-route-session")
-        val admission = buildJsonObject {
-            put("ticket", ticket)
-            if (session == null) {
-                put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
-                signed.header("x-talos-device-proof")?.let { put("deviceProof", it) }
-            } else {
-                put("routeSession", session)
-                put("deviceProof", signed.header("x-talos-device-proof") ?: fail(INVALID_REQUEST))
+        val worker = launch {
+            var product: ComputerConnectionManager.ProductRequest? = null
+            try {
+                val job = coroutineContext.job
+                product = desktopRoute?.prepare(request, client, job, ticket)
+                val signed = product?.request ?: request
+                val session = signed.header("x-talos-route-session")
+                val admission = buildJsonObject {
+                    put("ticket", ticket)
+                    if (session == null) {
+                        put("accessToken", credential?.token ?: fail(INVALID_REQUEST))
+                        signed.header("x-talos-device-proof")?.let { put("deviceProof", it) }
+                    } else {
+                        put("routeSession", session)
+                        put("deviceProof", signed.header("x-talos-device-proof") ?: fail(INVALID_REQUEST))
+                    }
+                }
+                val upgrade = if (session == null) request else Request.Builder().url(signed.url).build()
+                product?.check?.invoke()
+                val alternateKind = product?.routeKind?.takeIf { it != RouteKind.NATIVE }
+                (product?.client ?: client).desktopFrames(
+                    upgrade,
+                    admission,
+                    outgoing,
+                    alternateKind = alternateKind,
+                    onAlternateFailure = { kind -> product?.onFailure?.invoke(kind) },
+                ) { socket, payload ->
+                    if (desktopRoute == null) socket.send(payload)
+                    else desktopRoute.admit(job) { socket.send(payload) }
+                }.collect { send(it) }
+                close()
+            } catch (error: CancellationException) {
+                if (!this@channelFlow.isActive) {
+                    close(error)
+                } else {
+                    val activeFailure = runCatching { product?.check?.invoke() }.exceptionOrNull()
+                    close(
+                        when {
+                            activeFailure is TalosRouteException -> activeFailure
+                            routes?.isRevoked == true -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, product?.routeKind)
+                            product != null && product.routeKind != RouteKind.NATIVE ->
+                                TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, product.routeKind)
+                            else -> TalosException(NETWORK)
+                        },
+                    )
+                }
+            } catch (error: Throwable) {
+                close(error)
             }
         }
-        val upgrade = if (session == null) request else Request.Builder().url(signed.url).build()
-        product?.check?.invoke()
-        val job = coroutineContext.job
-        (product?.client ?: client).desktopFrames(upgrade, admission, outgoing) { socket, payload ->
-            if (desktopRoute == null) socket.send(payload)
-            else desktopRoute.admit(job) { socket.send(payload) }
-        }.collect { send(it) }
+        awaitClose { worker.cancel() }
     }
 
     private fun request(
@@ -336,78 +372,176 @@ internal class Transport(
     }
 
     private fun exchange(request: Request, stream: Boolean, range: LongRange?, detectRouteDraining: Boolean): Flow<Frame> = channelFlow {
-        val product = desktopRoute?.prepare(request, client, coroutineContext.job)
-            ?: routes?.prepareProduct(request, client, coroutineContext.job)
-        val signed = product?.request ?: request
-        val alternate = signed.header("x-talos-route-session") != null
-        val call = (product?.client ?: client).newCall(signed)
-        launch(Dispatchers.IO) {
-            try {
-                product?.check?.invoke()
-                call.execute().use { response ->
+        val currentCall = AtomicReference<Call?>(null)
+        val worker = launch(Dispatchers.IO) {
+            var skipDirect = false
+            while (true) {
+                ensureActive()
+                var product: ComputerConnectionManager.ProductRequest? = null
+                val tracker = DispatchTracker()
+                var call: Call? = null
+                var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+                try {
+                    product = desktopRoute?.prepare(request, client, coroutineContext.job, skipDirect = skipDirect)
+                        ?: routes?.prepareProduct(request, client, coroutineContext.job, skipDirect = skipDirect)
+                    val signed = product?.request ?: request
+                    val alternate = product != null && product.routeKind != RouteKind.NATIVE
+                    val baseClient = product?.client ?: client
+                    val callClient = if (alternate) baseClient.withDispatchTracker(tracker) else baseClient
+                    val nextCall = callClient.newCall(signed)
+                    call = nextCall
+                    currentCall.set(nextCall)
+                    cancelHandle = coroutineContext.job.invokeOnCompletion { nextCall.cancel() }
                     product?.check?.invoke()
-                    if (alternate && response.code in 300..399) {
-                        throw TalosRouteException(RouteFailureKind.REDIRECT_REJECTED)
-                    }
-                    if (!response.isSuccessful) {
-                        if (alternate && response.code in listOf(401, 403)) {
-                            product?.reject?.invoke()
-                            throw TalosRouteException(if (response.code == 401) RouteFailureKind.UNAUTHENTICATED else RouteFailureKind.ACCESS_DENIED)
+                    ensureActive()
+                    nextCall.execute().use { response ->
+                        product?.check?.invoke()
+                        if (alternate && response.code in 300..399) {
+                            throw TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, product!!.routeKind)
                         }
-                        val errorObj = runCatching {
-                            decode<JsonObject>(response.peekBody(65536).string()).obj("error")
-                        }.getOrNull()
-                        val code = errorObj?.string("code")
-                        val message = errorObj?.string("message")
-                        if (detectRouteDraining &&
-                            response.code == 503 &&
-                            response.header(HEADER_ROUTE_DRAINING)?.trim() == "1" &&
-                            (code == null || code == "serviceUnavailable") &&
-                            message?.lowercase()?.contains("revoked") != true
-                        ) {
-                            val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
-                                ?.takeIf { it >= 0L }?.times(1000L)
-                            throw TalosRouteException(
-                                failureKind = RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED,
-                                routeKind = RouteKind.TUNNEL,
-                                code = code,
-                                routeDraining = true,
-                                retryAfterMs = retryAfterMs,
-                            )
+                        if (!response.isSuccessful) {
+                            val errorObj = runCatching {
+                                decode<JsonObject>(response.peekBody(65536).string()).obj("error")
+                            }.getOrNull()
+                            val code = errorObj?.string("code")
+                            val message = errorObj?.string("message")
+                            if (alternate && (response.code == 401 || response.code == 403 ||
+                                    code in ALTERNATE_ROUTE_ERROR_CODES)
+                            ) {
+                                throw mapAlternateHttpStatus(response.code, code, product!!.routeKind)
+                            }
+                            if (detectRouteDraining &&
+                                response.code == 503 &&
+                                response.header(HEADER_ROUTE_DRAINING)?.trim() == "1" &&
+                                (code == null || code == "serviceUnavailable") &&
+                                message?.lowercase()?.contains("revoked") != true
+                            ) {
+                                val retryAfterMs = response.header("Retry-After")?.trim()?.toLongOrNull()
+                                    ?.takeIf { it >= 0L }?.times(1000L)
+                                throw TalosRouteException(
+                                    failureKind = RouteFailureKind.LEASE_UNAVAILABLE_OR_EXPIRED,
+                                    routeKind = RouteKind.TUNNEL,
+                                    code = code,
+                                    routeDraining = true,
+                                    retryAfterMs = retryAfterMs,
+                                )
+                            }
+                            httpFailure(response.code, code)
                         }
-                        httpFailure(response.code, code)
+                        val body = response.body ?: fail()
+                        if (range != null) {
+                            if (response.code != 206) fail()
+                            val header = response.header("Content-Range") ?: fail()
+                            val total = header.substringAfter('/').toLongOrNull() ?: fail()
+                            val end = minOf(range.last, total - 1)
+                            if (total <= range.first || header != "bytes ${range.first}-$end/$total") fail()
+                            val size = end - range.first + 1
+                            val source = body.source()
+                            if (source.request(size + 1) || source.buffer.size != size) fail()
+                            send(Frame("", "", source.readByteArray(size)))
+                        } else if (stream) {
+                            if (body.contentType()?.let { "${it.type}/${it.subtype}" } != "text/event-stream") fail()
+                            readEvents(body.source()) { send(it) }
+                        } else {
+                            val text = body.string()
+                            if (alternate) {
+                                val errorCode = runCatching {
+                                    val json = decode<JsonObject>(text)
+                                    if (json.string("status") == "error") json.obj("error").string("code") else null
+                                }.getOrNull()
+                                if (errorCode in ALTERNATE_ROUTE_ERROR_CODES) {
+                                    throw mapAlternateHttpStatus(response.code, errorCode, product!!.routeKind)
+                                }
+                            }
+                            send(Frame("", text))
+                        }
                     }
-                    val body = response.body ?: fail()
-                    if (range != null) {
-                        if (response.code != 206) fail()
-                        val header = response.header("Content-Range") ?: fail()
-                        val total = header.substringAfter('/').toLongOrNull() ?: fail()
-                        val end = minOf(range.last, total - 1)
-                        if (total <= range.first || header != "bytes ${range.first}-$end/$total") fail()
-                        val size = end - range.first + 1
-                        val source = body.source()
-                        if (source.request(size + 1) || source.buffer.size != size) fail()
-                        send(Frame("", "", source.readByteArray(size)))
-                    } else if (stream) {
-                        if (body.contentType()?.let { "${it.type}/${it.subtype}" } != "text/event-stream") fail()
-                        readEvents(body.source()) { send(it) }
+                    close()
+                    return@launch
+                } catch (error: CancellationException) {
+                    if (!this@channelFlow.isActive) {
+                        close(error)
                     } else {
-                        send(Frame("", body.string()))
+                        val activeProduct = product
+                        val activeFailure = runCatching { activeProduct?.check?.invoke() }.exceptionOrNull()
+                        close(
+                            when {
+                                activeFailure is TalosRouteException -> activeFailure
+                                routes?.isRevoked == true -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, activeProduct?.routeKind)
+                                activeProduct != null && activeProduct.routeKind != RouteKind.NATIVE ->
+                                    TalosRouteException(RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH, activeProduct.routeKind)
+                                else -> TalosException(NETWORK)
+                            },
+                        )
                     }
+                    return@launch
+                } catch (error: IOException) {
+                    val activeProduct = product
+                    val alternate = activeProduct != null && activeProduct.routeKind != RouteKind.NATIVE
+                    if (!this@channelFlow.isActive) {
+                        close(CancellationException("Request cancelled", error))
+                        return@launch
+                    }
+                    val failure = if (alternate) {
+                        val routeKind = activeProduct!!.routeKind
+                        val classified = when (error) {
+                            is TalosRouteException -> error
+                            is TalosException -> error
+                            else -> {
+                                val activeFailure = runCatching { activeProduct.check.invoke() }.exceptionOrNull()
+                                when {
+                                    activeFailure is TalosRouteException -> activeFailure
+                                    !isActive -> TalosRouteException(
+                                        if (routes?.isRevoked == true) RouteFailureKind.ACCESS_REVOKED
+                                        else RouteFailureKind.TRANSPORT_LOST_BEFORE_DISPATCH,
+                                        routeKind,
+                                    )
+                                    else -> classifyAlternateThrowable(error, routeKind, tracker.dispatched)
+                                }
+                            }
+                        }
+                        if (classified is TalosRouteException) {
+                            activeProduct.onFailure(classified.failureKind)
+                            val canFallback = this@channelFlow.isActive &&
+                                isActive &&
+                                !skipDirect &&
+                                routeKind == RouteKind.DIRECT &&
+                                !tracker.dispatched &&
+                                classified.failureKind.permitsVerifiedPreDispatchFallback
+                            if (canFallback) {
+                                desktopRoute?.resetUnpinned()
+                                skipDirect = true
+                                continue
+                            }
+                        }
+                        classified
+                    } else {
+                        when (error) {
+                            is TalosRouteException -> error
+                            is TalosException -> error
+                            else -> {
+                                val activeFailure = runCatching { activeProduct?.check?.invoke() }.exceptionOrNull()
+                                when {
+                                    activeFailure is TalosRouteException -> activeFailure
+                                    routes?.isRevoked == true -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, RouteKind.NATIVE)
+                                    else -> TalosException(NETWORK)
+                                }
+                            }
+                        }
+                    }
+                    close(failure)
+                    return@launch
+                } finally {
+                    cancelHandle?.dispose()
+                    if (call != null) currentCall.compareAndSet(call, null)
                 }
-                close()
-            } catch (error: IOException) {
-                close(
-                    when (error) {
-                        is TalosRouteException -> error
-                        is TalosException -> error
-                        else -> TalosException(NETWORK)
-                    },
-                )
             }
         }
         // Cancellation must interrupt an idle socket as well as a busy producer.
-        awaitClose { call.cancel() }
+        awaitClose {
+            currentCall.get()?.cancel()
+            worker.cancel()
+        }
     }
 
     private fun unwrap(text: String, raw: Boolean = false): JsonObject {
@@ -437,10 +571,11 @@ internal class Transport(
 
     private fun httpFailure(status: Int, code: String?): Nothing = throw TalosException(
         when {
+            code == "accessRevoked" || code == "operationNotAllowed" -> FORBIDDEN
             status == 401 -> UNAUTHORIZED
             status == 403 -> FORBIDDEN
             status in 502..504 -> UNAVAILABLE
-            code == "unauthenticated" -> UNAUTHORIZED
+            code == "unauthenticated" || code == "unauthorized" -> UNAUTHORIZED
             code == "permissionDenied" -> FORBIDDEN
             code == "serviceUnavailable" -> UNAVAILABLE
             status == 400 -> INVALID_REQUEST

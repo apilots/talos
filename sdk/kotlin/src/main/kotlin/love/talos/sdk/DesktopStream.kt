@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import love.talos.sdk.TalosException.Reason.*
@@ -22,12 +23,15 @@ internal fun OkHttpClient.desktopFrames(
     request: Request,
     admission: JsonObject,
     outgoing: Flow<ByteArray>,
+    alternateKind: RouteKind? = null,
+    onAlternateFailure: (RouteFailureKind) -> Unit = {},
     admit: (WebSocket, String) -> Boolean,
 ): Flow<ByteArray> = callbackFlow {
     val ticket = admission.toString()
     if (ticket.encodeToByteArray().size > 8192) fail(INVALID_REQUEST)
     val opened = CompletableDeferred<Unit>()
     val closing = AtomicBoolean()
+    val cancelled = AtomicBoolean()
     var receivedMedia = false
     val socket = newWebSocket(request, object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -67,6 +71,28 @@ internal fun OkHttpClient.desktopFrames(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             closing.set(true)
+            if (cancelled.get() || !isActive) {
+                close()
+                return
+            }
+            if (alternateKind != null) {
+                val code = response?.let { res ->
+                    runCatching {
+                        decode<JsonObject>(res.peekBody(65536).string()).obj("error").string("code")
+                    }.getOrNull()
+                }
+                val failure = when {
+                    response != null && response.code in 300..399 ->
+                        TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, alternateKind, code)
+                    response != null && (response.code in listOf(401, 403) || code in ALTERNATE_ROUTE_ERROR_CODES) ->
+                        mapAlternateHttpStatus(response.code, code, alternateKind)
+                    t is TalosRouteException -> t
+                    else -> classifyAlternateThrowable(t, alternateKind, dispatched = opened.isCompleted)
+                }
+                if (failure is TalosRouteException) onAlternateFailure(failure.failureKind)
+                close(failure)
+                return
+            }
             close(TalosException(when (response?.code) {
                 401 -> UNAUTHORIZED
                 403 -> FORBIDDEN
@@ -89,6 +115,8 @@ internal fun OkHttpClient.desktopFrames(
         }
     }
     awaitClose {
+        cancelled.set(true)
+        closing.set(true)
         writer.cancel()
         socket.cancel()
     }

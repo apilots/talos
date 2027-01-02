@@ -1,5 +1,6 @@
 package love.talos.sdk
 
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dns
 import okhttp3.Interceptor
@@ -175,6 +176,7 @@ internal fun defaultAlternateHttpClient(
     if (kind == RouteKind.DIRECT) {
         builder
             .proxy(Proxy.NO_PROXY)
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
             .dns(DirectPrivateUnicastDns(allowLoopbackForTesting = allowLoopbackForTesting))
             .addNetworkInterceptor(Interceptor { chain ->
                 val peer = chain.connection()?.socket()?.inetAddress

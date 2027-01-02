@@ -118,7 +118,9 @@ extension GatewayClient {
                 try await routeManager?.checkProduct(product)
                 trackingID = try await routeManager?.trackProduct(product) { socket.cancel() }
             }
-            try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
+            try await withTaskCancellationHandler {
+                try await socket.send(.string(String(decoding: payload, as: UTF8.self)))
+            } onCancel: { socket.cancel() }
             if let product, let trackingID {
                 try await routeManager?.desktopAdmitted(trackingID, product: product)
             }
@@ -126,30 +128,59 @@ extension GatewayClient {
         } catch {
             socket.cancel()
             if let trackingID { await routeManager?.finishProduct(trackingID) }
+            if let product, let routeManager {
+                let mapped = await routeManager.failProduct(product, error: error)
+                throw HTTPClient.failure(mapped)
+            }
             throw HTTPClient.failure(error)
         }
+        let admittedProduct = product?.afterDesktopAdmission
         let (frames, sink) = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingOldest(64))
         let reader = Task {
             defer { socket.cancel() }
             do {
                 while !Task.isCancelled {
-                    guard case .data(let bytes) = try await socket.receive(),
+                    let message = try await socket.receive()
+                    if let admittedProduct, let routeManager {
+                        try await routeManager.checkProduct(admittedProduct)
+                    }
+                    guard case .data(let bytes) = message,
                           !bytes.isEmpty, bytes.count <= DesktopStream.frameLimit else {
                         throw ServiceError.invalidResponse
                     }
                     guard case .enqueued = sink.yield(bytes) else { throw ServiceError.network }
                 }
+                if let admittedProduct, let routeManager {
+                    try await routeManager.checkProduct(admittedProduct)
+                }
                 sink.finish()
-            } catch { sink.finish(throwing: HTTPClient.failure(error)) }
+            } catch {
+                if let admittedProduct, let routeManager {
+                    let mapped = await routeManager.failProduct(admittedProduct, error: error)
+                    sink.finish(throwing: HTTPClient.failure(mapped))
+                } else {
+                    sink.finish(throwing: HTTPClient.failure(error))
+                }
+            }
         }
         sink.onTermination = { [trackingID, routeManager] _ in
             reader.cancel()
             socket.cancel()
             if let trackingID { Task { await routeManager?.finishProduct(trackingID) } }
         }
-        return DesktopStream(frames: frames, output: { bytes in
-            do { try await socket.send(.data(bytes)) }
-            catch { throw HTTPClient.failure(error) }
+        return DesktopStream(frames: frames, output: { [admittedProduct, routeManager] bytes in
+            do {
+                if let admittedProduct, let routeManager {
+                    try await routeManager.checkProduct(admittedProduct)
+                }
+                try await socket.send(.data(bytes))
+            } catch {
+                if let admittedProduct, let routeManager {
+                    let mapped = await routeManager.failProduct(admittedProduct, error: error)
+                    throw HTTPClient.failure(mapped)
+                }
+                throw HTTPClient.failure(error)
+            }
         }, stop: { [http] in
             sink.finish()
             withExtendedLifetime(http) {}

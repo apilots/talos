@@ -5,12 +5,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,9 +26,68 @@ import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal class DispatchTracker : EventListener() {
+    @Volatile
+    var dispatched: Boolean = false
+        private set
+
+    override fun requestHeadersStart(call: Call) {
+        dispatched = true
+    }
+
+    override fun requestBodyStart(call: Call) {
+        dispatched = true
+    }
+
+    override fun responseHeadersStart(call: Call) {
+        dispatched = true
+    }
+}
+
+internal fun OkHttpClient.withDispatchTracker(tracker: DispatchTracker): OkHttpClient =
+    newBuilder().eventListener(tracker).build()
+
+internal fun classifyAlternateThrowable(
+    error: Throwable,
+    kind: RouteKind,
+    dispatched: Boolean,
+): TalosRouteException = when (error) {
+    is UntrustedDirectPeerException -> TalosRouteException(RouteFailureKind.ORIGIN_OR_PEER_MISMATCH, kind)
+    is SSLException -> TalosRouteException(RouteFailureKind.TLS_VERIFICATION_FAILED, kind)
+    is ConnectException -> TalosRouteException(RouteFailureKind.CONNECTION_REFUSED, kind)
+    is NoRouteToHostException, is UnknownHostException -> TalosRouteException(RouteFailureKind.NO_LOCAL_ROUTE, kind)
+    is SocketTimeoutException -> TalosRouteException(
+        if (dispatched) RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR else RouteFailureKind.REACHABILITY_TIMEOUT,
+        kind,
+    )
+    else -> TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind)
+}
+
+internal val ALTERNATE_ROUTE_ERROR_CODES = setOf(
+    "unauthenticated",
+    "accessRevoked",
+    "permissionDenied",
+    "grantInvalidOrConsumed",
+    "staleAuthorityEpoch",
+    "operationNotAllowed",
+)
+
+internal fun mapAlternateHttpStatus(status: Int, code: String?, kind: RouteKind): IOException = when {
+    status in 300..399 -> TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, kind, code)
+    status == 401 || code == "unauthenticated" -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, code)
+    code == "accessRevoked" -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, kind, code)
+    status == 403 || code == "permissionDenied" -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, code)
+    code == "eventCursorExpired" -> TalosException(TalosException.Reason.INVALID_RESPONSE, code)
+    code == "grantInvalidOrConsumed" -> TalosRouteException(RouteFailureKind.GRANT_INVALID_OR_CONSUMED, kind, code)
+    code == "operationNotAllowed" -> TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED, kind, code)
+    code == "staleAuthorityEpoch" -> TalosRouteException(RouteFailureKind.STALE_AUTHORITY_EPOCH, kind, code)
+    else -> TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind, code)
+}
 
 internal class AlternateRouteTransport(
     private val clientFactory: (origin: String, kind: RouteKind) -> OkHttpClient,
@@ -44,7 +106,18 @@ internal class AlternateRouteTransport(
     }
 
     internal fun clientFor(origin: String, kind: RouteKind): OkHttpClient =
-        clients.computeIfAbsent("$kind|$origin") { clientFactory(origin, kind) }
+        clients.computeIfAbsent("$kind|$origin") {
+            val client = clientFactory(origin, kind)
+            if (kind == RouteKind.DIRECT) {
+                client.newBuilder().connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS)).build()
+            } else {
+                client
+            }
+        }
+
+    fun evictOrigin(origin: String, kind: RouteKind) {
+        clients["$kind|$origin"]?.connectionPool?.evictAll()
+    }
 
     suspend fun postUnauthenticated(
         origin: String,
@@ -118,7 +191,8 @@ internal class AlternateRouteTransport(
             .header("x-talos-device-proof", deviceProof)
             .get()
             .build()
-        val call = clientFor(origin, kind).newCall(request)
+        val tracker = DispatchTracker()
+        val call = clientFor(origin, kind).withDispatchTracker(tracker).newCall(request)
         activeCalls.add(call)
         try {
             checkActive()
@@ -138,7 +212,7 @@ internal class AlternateRouteTransport(
                         val code = runCatching {
                             decode<JsonObject>(response.peekBody(65536).string()).obj("error").string("code")
                         }.getOrNull()
-                        throw mapHttpStatus(response.code, code, kind)
+                        throw mapAlternateHttpStatus(response.code, code, kind)
                     }
                     val body = response.body
                         ?: throw TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind)
@@ -157,7 +231,11 @@ internal class AlternateRouteTransport(
                 } else {
                     val mapped = try {
                         checkActive()
-                        if (error is TalosRouteException || error is TalosException) error else classifyThrowable(error, kind)
+                        when {
+                            !isActive -> CancellationException("Event stream cancelled", error)
+                            error is TalosRouteException || error is TalosException -> error
+                            else -> classifyAlternateThrowable(error, kind, tracker.dispatched)
+                        }
                     } catch (stale: TalosRouteException) {
                         stale
                     }
@@ -179,7 +257,8 @@ internal class AlternateRouteTransport(
         kind: RouteKind,
         checkActive: () -> Unit,
     ): JsonObject = suspendCancellableCoroutine { cont ->
-        val call = client.newCall(request)
+        val tracker = DispatchTracker()
+        val call = client.withDispatchTracker(tracker).newCall(request)
         activeCalls.add(call)
         try {
             checkActive()
@@ -199,7 +278,7 @@ internal class AlternateRouteTransport(
                 if (!cont.isActive) return
                 val mapped = try {
                     checkActive()
-                    classifyThrowable(e, kind)
+                    classifyAlternateThrowable(e, kind, tracker.dispatched)
                 } catch (stale: TalosRouteException) {
                     stale
                 }
@@ -217,7 +296,7 @@ internal class AlternateRouteTransport(
                         checkActive()
                         if (!res.isSuccessful) {
                             val code = runCatching { decode<JsonObject>(bodyText).obj("error").string("code") }.getOrNull()
-                            throw mapHttpStatus(res.code, code, kind)
+                            throw mapAlternateHttpStatus(res.code, code, kind)
                         }
                         val json = try {
                             decode<JsonObject>(bodyText)
@@ -226,7 +305,7 @@ internal class AlternateRouteTransport(
                         }
                         val data = when (json.string("status")) {
                             "success" -> json.obj("data")
-                            "error" -> throw mapHttpStatus(200, json.obj("error").string("code"), kind)
+                            "error" -> throw mapAlternateHttpStatus(200, json.obj("error").string("code"), kind)
                             else -> throw TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind)
                         }
                         if (cont.isActive) cont.resume(data)
@@ -238,7 +317,7 @@ internal class AlternateRouteTransport(
                     } else {
                         try {
                             checkActive()
-                            classifyThrowable(t, kind)
+                            classifyAlternateThrowable(t, kind, tracker.dispatched)
                         } catch (stale: TalosRouteException) {
                             stale
                         }
@@ -249,26 +328,5 @@ internal class AlternateRouteTransport(
                 }
             }
         })
-    }
-
-    private fun classifyThrowable(error: Throwable, kind: RouteKind): TalosRouteException = when (error) {
-        is UntrustedDirectPeerException -> TalosRouteException(RouteFailureKind.ORIGIN_OR_PEER_MISMATCH, kind)
-        is SSLException -> TalosRouteException(RouteFailureKind.TLS_VERIFICATION_FAILED, kind)
-        is ConnectException -> TalosRouteException(RouteFailureKind.CONNECTION_REFUSED, kind)
-        is NoRouteToHostException, is UnknownHostException -> TalosRouteException(RouteFailureKind.NO_LOCAL_ROUTE, kind)
-        is SocketTimeoutException -> TalosRouteException(RouteFailureKind.REACHABILITY_TIMEOUT, kind)
-        else -> TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind)
-    }
-
-    private fun mapHttpStatus(status: Int, code: String?, kind: RouteKind): IOException = when {
-        status in 300..399 -> TalosRouteException(RouteFailureKind.REDIRECT_REJECTED, kind, code)
-        status == 401 || code == "unauthenticated" -> TalosRouteException(RouteFailureKind.UNAUTHENTICATED, kind, code)
-        code == "accessRevoked" -> TalosRouteException(RouteFailureKind.ACCESS_REVOKED, kind, code)
-        status == 403 || code == "permissionDenied" -> TalosRouteException(RouteFailureKind.ACCESS_DENIED, kind, code)
-        code == "eventCursorExpired" -> TalosException(TalosException.Reason.INVALID_RESPONSE, code)
-        code == "grantInvalidOrConsumed" -> TalosRouteException(RouteFailureKind.GRANT_INVALID_OR_CONSUMED, kind, code)
-        code == "operationNotAllowed" -> TalosRouteException(RouteFailureKind.OPERATION_NOT_ALLOWED, kind, code)
-        code == "staleAuthorityEpoch" -> TalosRouteException(RouteFailureKind.STALE_AUTHORITY_EPOCH, kind, code)
-        else -> TalosRouteException(RouteFailureKind.AMBIGUOUS_PLATFORM_ERROR, kind, code)
     }
 }

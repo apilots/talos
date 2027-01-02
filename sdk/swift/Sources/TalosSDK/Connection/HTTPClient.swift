@@ -191,10 +191,9 @@ public struct HTTPClient: Sendable {
         }
         // Re-sign each Native read attempt. Restricted origins never trigger a Control bearer retry.
         return try await send(request) {
-            let product = try await manager.prepareProduct(
-                request, session: session, body: body, nativeSelected: selectedNative != nil
+            try await manager.executeProduct(
+                request, session: session, body: body, nativeSelected: selectedNative != nil, perform: perform
             )
-            return try await manager.performProduct(product, perform: perform)
         }
     }
 

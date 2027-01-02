@@ -187,6 +187,7 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
     ) -> AsyncThrowingStream<ServerEvent, Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingOldest(256)) { continuation in
             let producer = Task {
+                var responseReceived = false
                 do {
                     var reqHeaders = headers
                     reqHeaders["Accept"] = "text/event-stream"
@@ -213,6 +214,7 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
                     guard http.mimeType == "text/event-stream" else {
                         throw RouteError(.ambiguousPlatformError, routeKind: routeKind)
                     }
+                    responseReceived = true
                     var parser = EventParser()
                     for try await byte in bytes {
                         try Task.checkCancellation()
@@ -231,7 +233,13 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
                 } catch let serviceError as ServiceError {
                     continuation.finish(throwing: serviceError)
                 } catch {
-                    continuation.finish(throwing: Self.classifyTransportError(error, routeKind: routeKind))
+                    if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                        continuation.finish(throwing: CancellationError())
+                    } else if responseReceived {
+                        continuation.finish(throwing: RouteError(.ambiguousPlatformError, routeKind: routeKind))
+                    } else {
+                        continuation.finish(throwing: Self.classifyTransportError(error, routeKind: routeKind))
+                    }
                 }
             }
             continuation.onTermination = { _ in producer.cancel() }
@@ -331,7 +339,8 @@ public final class URLSessionAlternateTransport: AlternateOriginTransport, @unch
                 return RouteError(.noLocalRoute, routeKind: routeKind)
             case .serverCertificateUntrusted, .serverCertificateHasBadDate,
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
-                 .clientCertificateRejected, .clientCertificateRequired, .secureConnectionFailed:
+                 .clientCertificateRejected, .clientCertificateRequired, .secureConnectionFailed,
+                 .appTransportSecurityRequiresSecureConnection:
                 return RouteError(.tlsVerificationFailed, routeKind: routeKind)
             case .httpTooManyRedirects, .redirectToNonExistentLocation:
                 return RouteError(.redirectRejected, routeKind: routeKind)
