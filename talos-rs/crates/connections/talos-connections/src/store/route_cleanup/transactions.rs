@@ -163,17 +163,18 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
             }
         }
         let dns_json = encode_json(&active.dns_record_ids, "unlink merged DNS records")?;
-        let (next_state, next_retry_at) = if active.reason == CleanupReason::Unlinked {
-            (active.state, active.next_retry_at)
+        let (next_state, next_attempts, next_retry_at) = if active.reason == CleanupReason::Unlinked
+        {
+            (active.state, active.attempts, active.next_retry_at)
         } else {
-            match active.state {
-                CleanupJobState::Stuck => (CleanupJobState::Stuck, active.next_retry_at),
-                CleanupJobState::DeletingProvider => (
-                    CleanupJobState::DeletingProvider,
-                    active.next_retry_at.max(initial_next_retry_at),
-                ),
-                _ => (CleanupJobState::DeletingProvider, initial_next_retry_at),
-            }
+            // Escalating a prior non-unlinked cleanup job (including stuck or backed-off
+            // jobs) to forced unlink grants one bounded retry budget and schedules immediate
+            // execution; repeated identical unlinks preserve state, attempts, and backoff.
+            (
+                CleanupJobState::DeletingProvider,
+                0,
+                active.next_retry_at.min(initial_next_retry_at),
+            )
         };
         sqlx::query(
             "UPDATE computer_route_cleanup_jobs SET \
@@ -181,6 +182,7 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
                 state = ?, \
                 tunnel_id = COALESCE(tunnel_id, ?), \
                 dns_records_json = ?, \
+                attempts = ?, \
                 next_retry_at = ?, \
                 updated_at = ? \
              WHERE job_id = ? AND state NOT IN ('completed', 'cancelled')",
@@ -188,6 +190,7 @@ pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
         .bind(cleanup_job_state_str(next_state))
         .bind(binding.tunnel_id.as_deref())
         .bind(dns_json)
+        .bind(i64::from(next_attempts))
         .bind(next_retry_at)
         .bind(now)
         .bind(&active.job_id)
