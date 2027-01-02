@@ -196,6 +196,8 @@ describe("TalosClient omitted-nodeId aggregation on relay connection planes", ()
   it.each([
     [undefined, "upgradeRequired"],
     [{ versions: [1], extra: true }, "malformedDiscovery"],
+    [{ versions: Array.from({ length: 17 }, (_, i) => i + 1) }, "malformedDiscovery"],
+    [{ versions: [1, 0x1_0000_0000] }, "malformedDiscovery"],
     [{ versions: [1], lanDirectVersions: null }, "malformedDiscovery"],
   ] as const)("rejects invalid relay capabilities %j before product requests", async (computerRoutes, kind) => {
     const request = vi.fn<HttpAdapter["request"]>();

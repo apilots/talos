@@ -241,6 +241,9 @@ struct ConnectionTests {
     }
 
     @Test func routeNegotiationRejectsLegacyRelayAndPreservesNativeCloudflareAndStandalone() async throws {
+        #expect(throws: RouteError.self) {
+            try ComputerRouteCapabilities(versions: Array(1...17)).validate(relay: true)
+        }
         for json in [#"{"versions":[1],"extra":true}"#, #"{"versions":[1],"lanDirectVersions":null}"#] {
             #expect(throws: (any Error).self) {
                 try JSONDecoder().decode(ComputerRouteCapabilities.self, from: Data(json.utf8))

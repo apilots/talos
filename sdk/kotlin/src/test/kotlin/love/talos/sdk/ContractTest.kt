@@ -663,6 +663,7 @@ class ContractTest {
     @Test
     fun routeNegotiationFailsClosedOnLegacyRelayAndDistinguishesStandaloneFromRemote() = runBlocking {
         assertFailsWith<TalosRouteException> { TalosClient.production().forComputer(credential, "demo-mac") }
+        assertFailsWith<TalosRouteException> { ComputerRouteCapabilities((1..17).toList()).validate(true) }
         for (field in listOf(""""extra":true""", """"lanDirectVersions":null""")) {
             success("""{"relay":true,"computerRoutes":{"versions":[1],$field}}""")
             val error = assertFailsWith<TalosRouteException> { Connections(server.url("/")).negotiatedMode() }
