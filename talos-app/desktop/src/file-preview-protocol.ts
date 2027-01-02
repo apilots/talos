@@ -5,7 +5,7 @@ import { previewApplications, openPreviewApplication } from "./preview-applicati
 import { app, protocol, type WebContents } from "electron";
 import { previewHeaders, type cloudPreviewResource } from "./preview-resource";
 import rangeParser from "range-parser";
-import { createFilePreviewClient, AppProtocol, TalosApiError } from "@talos/sdk-core";
+import { createFilePreviewClient, decodePreviewPath, AppProtocol, TalosApiError } from "@talos/sdk-core";
 import type { FilePreviewTransport } from "@talos/sdk-core";
 import type { DesktopAppServerController } from "./app-server-controller";
 
@@ -26,25 +26,6 @@ type NativePreview = {
   temporaryDirectories?: Set<string>;
   expiry?: NodeJS.Timeout;
 };
-
-function decodePreviewPath(rawPath: string): string | undefined {
-  if (!rawPath) return undefined;
-  const decoded: string[] = [];
-  for (const segment of rawPath.split("/")) {
-    if (!segment) return undefined;
-    let part: string;
-    try {
-      part = decodeURIComponent(segment);
-    } catch {
-      return undefined;
-    }
-    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\") || part.includes("\0")) {
-      return undefined;
-    }
-    decoded.push(part);
-  }
-  return decoded.join("/");
-}
 
 /** Native delivery and temporary-copy lifecycle; source bytes and authority
  * remain in the shared preview service. */

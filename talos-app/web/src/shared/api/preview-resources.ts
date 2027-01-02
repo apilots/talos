@@ -1,27 +1,8 @@
-import { scopedPreviewReader, type FilePreviewDescriptor, type TalosClient } from "@talos/sdk-core";
+import { decodePreviewPath, scopedPreviewReader, type FilePreviewDescriptor, type TalosClient } from "@talos/sdk-core";
 
 type Reader = NonNullable<ReturnType<typeof scopedPreviewReader>>;
 const resources = new Map<string, Reader>();
 const workerUrl = () => new URL(import.meta.env.BASE_URL + "preview-worker.js", location.href);
-
-function decodePreviewPath(rawPath: string): string | undefined {
-  if (!rawPath) return undefined;
-  const decoded: string[] = [];
-  for (const segment of rawPath.split("/")) {
-    if (!segment) return undefined;
-    let part: string;
-    try {
-      part = decodeURIComponent(segment);
-    } catch {
-      return undefined;
-    }
-    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\") || part.includes("\0")) {
-      return undefined;
-    }
-    decoded.push(part);
-  }
-  return decoded.join("/");
-}
 
 export function previewResource(url: string) {
   if (!url.includes("/_talos-preview/") || !URL.canParse(url)) return;

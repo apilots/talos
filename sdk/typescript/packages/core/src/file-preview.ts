@@ -83,6 +83,26 @@ export function isLocalFileReference(value: string): boolean {
   return !SCHEME_RE.test(value) || ROOT_FILE_LINE_RE.test(value);
 }
 
+/** Decode and validate a slash-separated preview resource path without traversal or control segments. */
+export function decodePreviewPath(rawPath: string): string | undefined {
+  if (!rawPath) return undefined;
+  const decoded: string[] = [];
+  for (const segment of rawPath.split("/")) {
+    if (!segment) return undefined;
+    let part: string;
+    try {
+      part = decodeURIComponent(segment);
+    } catch {
+      return undefined;
+    }
+    if (!part || part === "." || part === ".." || part.includes("/") || part.includes("\\") || part.includes("\0")) {
+      return undefined;
+    }
+    decoded.push(part);
+  }
+  return decoded.join("/");
+}
+
 /** Resolve a document reference with the browser's URL rules, within its root.
  * External schemes remain the caller's explicit link-opening policy. */
 export function resolvePreviewResourcePath(fromPath: string, reference: string): string | undefined {
