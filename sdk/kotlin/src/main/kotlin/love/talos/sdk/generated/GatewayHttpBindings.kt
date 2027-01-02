@@ -2611,6 +2611,9 @@ sealed interface ErrorLocalization {
         val `reason`: BrowserCapabilityReason,
     ) : ErrorLocalization
     @Serializable
+    @SerialName("codexThreadActiveWriter")
+    object `CodexThreadActiveWriter` : ErrorLocalization
+    @Serializable
     @SerialName("computerDeletionActive")
     object `ComputerDeletionActive` : ErrorLocalization
     @Serializable

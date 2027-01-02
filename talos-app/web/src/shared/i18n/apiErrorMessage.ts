@@ -11,6 +11,10 @@ export function apiErrorMessage(error: AppProtocol.ApiError | TalosApiError): st
       return i18n.t(`automation:requestErrors.${descriptor.reason}`, { defaultValue: apiError.message });
     case "browserCapabilityUnavailable":
       return i18n.t(`errors:browserCapability.${descriptor.reason}`, { defaultValue: apiError.message });
+    case "codexThreadActiveWriter":
+      return apiError.code === AppProtocol.ErrorCode.Conflict
+        ? i18n.t("errors:detail.codexThreadActiveWriter", { defaultValue: apiError.message })
+        : apiError.message;
     case "computerDeletionActive":
     case "computerRegistrationRemoved":
     case "computerDeletionUnverified":

@@ -2,6 +2,7 @@ package love.talos.sdk
 
 enum class TurnFailureReason {
     MISSING_DECISION, INVALID_DECISION, STALE_DECISION, DECISION_TOO_LONG, ATTACHMENT,
+    CODEX_THREAD_ACTIVE_WRITER,
     ACP_OPERATION, AUTHENTICATION, UNAVAILABLE, PERMISSION, TIMEOUT, LIMIT, CONTEXT,
     MODEL_NOT_CONFIGURED, CANCELLED, INVALID_REQUEST, UNKNOWN,
 }
@@ -10,6 +11,8 @@ enum class TurnFailureReason {
 // its reviewed public explanations. Do not infer causes from model or tool text.
 internal val Completed.Error.reason: TurnFailureReason
     get() = when {
+        code == "conflict" && localization?.string("type") == "codexThreadActiveWriter" ->
+            TurnFailureReason.CODEX_THREAD_ACTIVE_WRITER
         message == "ACP Agent operation failed" -> TurnFailureReason.ACP_OPERATION
         message == "ACP Agent authentication required" -> TurnFailureReason.AUTHENTICATION
         message == "ACP Agent operation was cancelled" -> TurnFailureReason.CANCELLED

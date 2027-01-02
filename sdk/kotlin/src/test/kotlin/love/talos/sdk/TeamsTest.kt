@@ -182,6 +182,11 @@ class TeamsTest {
         assertEquals(reason, status.failureMessage)
         assertEquals(TurnFailureReason.INVALID_DECISION, status.failureReason)
         assertTrue(failed.messages.first().isPlainTextInput)
+        val writer = history.replace("invalidRequest", "conflict")
+            .replace(""""localization":null""", """"localization":{"type":"codexThreadActiveWriter"}""")
+        assertEquals(TurnFailureReason.CODEX_THREAD_ACTIVE_WRITER, snapshot(writer).messages.last().activity?.failureReason)
+        assertEquals(TurnFailureReason.INVALID_REQUEST,
+            snapshot(writer.replace("conflict", "invalidRequest").replace(reason, "ignored")).messages.last().activity?.failureReason)
         for ((publicReason, expected) in listOf(
             "ACP Agent operation failed" to TurnFailureReason.ACP_OPERATION,
             "The Agent ended without a decision." to TurnFailureReason.MISSING_DECISION,

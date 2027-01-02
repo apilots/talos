@@ -65,6 +65,7 @@ describe("apiErrorMessage", () => {
 });
 
 it.each([
+  [AppProtocol.ErrorCode.Conflict, "codexThreadActiveWriter", "此对话正在另一个 Codex 客户端中使用。请先在那里关闭该对话，再手动重试。", "This conversation is open in another Codex client. Close it there, then retry manually."],
   [AppProtocol.ErrorCode.ActiveTurnRunning, "computerDeletionActive", "此 Computer 还有未结束的任务，请先完成或停止任务，再移除注册。", "Finish or stop this Computer's active tasks before removing its registration."],
   [AppProtocol.ErrorCode.ResourceExpired, "computerRegistrationRemoved", "此 Computer 的注册已移除，请通过「连接 Computer」主动重新注册。", "This Computer registration was removed. Use Connect a computer to enroll again."],
   [AppProtocol.ErrorCode.ServiceUnavailable, "computerDeletionUnverified", "暂时无法确认此 Computer 的任务状态，请恢复连接或等待访问租约到期后重试。", "Unable to verify this Computer's tasks. Reconnect it or wait for its access lease to expire, then retry."],
@@ -83,4 +84,10 @@ it("localizes native Browser capability rejection from typed fields", async () =
   expect(apiErrorMessage(error)).toBe("这台 Computer 不共享本机桌面。");
   await i18n.changeLanguage("en");
   expect(apiErrorMessage(error)).toBe("This Computer does not share its native desktop.");
+});
+
+it("keeps invalid requests generic even with mismatched history metadata", () => {
+  const message = "ACP Agent operation failed";
+  expect(apiErrorMessage({ code: AppProtocol.ErrorCode.InvalidRequest, message,
+    localization: { type: "codexThreadActiveWriter" } })).toBe(message);
 });
