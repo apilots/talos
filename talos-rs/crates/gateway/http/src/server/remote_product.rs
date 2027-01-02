@@ -1,9 +1,13 @@
 //! Bind access to both the concrete Gateway route and the SDK remote profile.
-use super::remote_auth::RemoteRequestScope;
+use super::errors::ApiError;
+use super::lifecycle::{ServerLifecycle, ServerLifecycleState};
+use super::remote_auth::{PrecheckedRemoteSession, RemoteRequestScope};
+use super::remote_ingress::cancelled_response;
 use super::remote_ingress_guards::{error_response, parse_content_length, GuardResult};
 use axum::body::{to_bytes, Body};
 use axum::extract::{MatchedPath, Request};
 use axum::http::{header, HeaderMap, Method};
+use axum::response::IntoResponse;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +22,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 pub(super) const OPERATION: &str = "x-talos-route-operation";
 pub(super) const PREVIEW: &str = "/v1/file-previews/resources/";
 const JSON_LIMIT: usize = 2 * 1024 * 1024;
+const MULTIPART_BODY_TIMEOUT: Duration = Duration::from_secs(120);
+const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(super) fn scope() -> RemoteRequestScope {
     RemoteRequestScope {
@@ -157,6 +163,8 @@ impl ProductPolicy {
     pub(super) async fn bind(
         &self,
         request: &mut Request,
+        admission: &PrecheckedRemoteSession,
+        lifecycle: &ServerLifecycle,
     ) -> GuardResult<(String, Option<OwnedSemaphorePermit>)> {
         let headers = request.headers();
         if scalar(headers, OPERATION)? != "computerRequest"
@@ -173,6 +181,9 @@ impl ProductPolicy {
         if !range.is_empty() && !request.uri().path().starts_with(PREVIEW) {
             return Err(invalid());
         }
+        if request.uri().path_and_query().is_none() {
+            return Err(invalid());
+        }
         let multipart = request.method() == Method::POST
             && matches!(request.uri().path(), "/v1/files" | "/v1/artifacts");
         let (limit, slots) = if matches!(*request.method(), Method::GET | Method::HEAD) {
@@ -186,8 +197,31 @@ impl ProductPolicy {
         if length.is_some_and(|n| n > limit) {
             return Err(too_large());
         }
-        // Bound pre-authentication buffering even with missing Content-Length
-        // and hold the slot through dispatch until the handler drops the body.
+        if admission.cancellation.is_cancelled() {
+            return Err(Box::new(cancelled_response()));
+        }
+        if lifecycle.is_quiescing_or_later() {
+            return Err(Box::new(
+                ApiError::new(ErrorCode::ServiceUnavailable).into_response(),
+            ));
+        }
+        let base_timeout = if multipart {
+            MULTIPART_BODY_TIMEOUT
+        } else {
+            REQUEST_BODY_TIMEOUT
+        };
+        let (body_timeout, expired_by_admission) = match admission.max_body_read {
+            Some(remaining) if remaining.is_zero() => {
+                return Err(error_response(
+                    ErrorCode::ResourceExpired,
+                    "Route session or device proof expired before body read.",
+                ));
+            }
+            Some(remaining) if remaining < base_timeout => (remaining, true),
+            _ => (base_timeout, false),
+        };
+        // Reserve body capacity only for prechecked sessions and hold the slot
+        // through dispatch until the handler drops the body.
         let permit = if limit > 0 {
             Some(slots.clone().try_acquire_owned().map_err(|_| {
                 error_response(
@@ -199,13 +233,31 @@ impl ProductPolicy {
             None
         };
         let body = std::mem::take(request.body_mut());
-        let bytes = tokio::time::timeout(
-            Duration::from_secs(if multipart { 120 } else { 15 }),
-            to_bytes(body, limit),
-        )
-        .await
-        .map_err(|_| invalid())?
-        .map_err(|_| too_large())?;
+        let mut lifecycle_rx = lifecycle.subscribe();
+        let bytes = tokio::select! {
+            biased;
+            () = admission.cancellation.cancelled() => {
+                return Err(Box::new(cancelled_response()));
+            }
+            () = wait_for_quiescing(&mut lifecycle_rx) => {
+                return Err(Box::new(
+                    ApiError::new(ErrorCode::ServiceUnavailable).into_response(),
+                ));
+            }
+            () = tokio::time::sleep(body_timeout) => {
+                return Err(if expired_by_admission {
+                    error_response(
+                        ErrorCode::ResourceExpired,
+                        "Route session or device proof expired while reading request body.",
+                    )
+                } else {
+                    invalid()
+                });
+            }
+            result = to_bytes(body, limit) => {
+                result.map_err(|_| too_large())?
+            }
+        };
         if length.is_some_and(|n| n != bytes.len()) {
             return Err(invalid());
         }
@@ -228,6 +280,18 @@ impl ProductPolicy {
         *request.body_mut() = Body::from(bytes);
         Ok((binding, permit))
     }
+}
+
+async fn wait_for_quiescing(rx: &mut tokio::sync::watch::Receiver<ServerLifecycleState>) {
+    if rx.borrow().is_quiescing_or_later() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if rx.borrow_and_update().is_quiescing_or_later() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
 }
 
 fn scalar<'a>(headers: &'a HeaderMap, key: &'static str) -> GuardResult<&'a str> {

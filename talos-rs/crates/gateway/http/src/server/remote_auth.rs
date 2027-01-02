@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use talos_auth::{RequestIdentity, UserRole, UserType};
@@ -483,6 +484,16 @@ impl VerifiedRemotePrincipal {
     }
 }
 
+/// Pre-body session admission checked before reserving scarce upload/request
+/// body capacity or reading body bytes. Does not consume replay protection or
+/// authorize handler execution; final proof and replay checks remain tied to
+/// the exact request body in [`RemoteIngressAuthority::authorize`].
+#[derive(Debug, Clone)]
+pub struct PrecheckedRemoteSession {
+    pub cancellation: CancellationToken,
+    pub max_body_read: Option<Duration>,
+}
+
 /// Authorized principal paired with a Host-owned cancellation token that fires
 /// immediately on revocation, lease expiry, freshness expiry, or drain.
 #[derive(Debug, Clone)]
@@ -504,6 +515,12 @@ pub trait RemoteIngressAuthority: Send + Sync {
         &self,
         request: CreateRouteSessionRequest,
     ) -> TalosResult<CreateRouteSessionResponse>;
+
+    async fn precheck_session(
+        &self,
+        proof: &RemoteRequestProof,
+        scope: &RemoteRequestScope,
+    ) -> TalosResult<PrecheckedRemoteSession>;
 
     async fn authorize(
         &self,

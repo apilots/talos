@@ -58,6 +58,27 @@ impl ReplayState {
         Ok(())
     }
 
+    pub(super) fn check_request_not_replayed(
+        &mut self,
+        route_session_id: &str,
+        device_key_id: &str,
+        proof_nonce: &str,
+        now_unix: i64,
+    ) -> TalosResult<()> {
+        self.evict_expired(now_unix);
+        let nonce_key = (
+            format!("req:{route_session_id}:{device_key_id}"),
+            proof_nonce.to_owned(),
+        );
+        if self.consumed_nonces.contains_key(&nonce_key) {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Per-request device proof nonce has already been used.",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn consume_request(
         &mut self,
         route_session_id: &str,

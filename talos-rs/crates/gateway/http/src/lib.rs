@@ -17,7 +17,7 @@ pub use server::computer_routing::{
 };
 
 pub use server::remote_auth::{
-    AuthorizedRemoteRequest, RemoteIngressAuthority, RemotePrincipalClaims, RemoteRequestProof,
-    RemoteRequestScope, RestrictedIngressConfig, VerifiedRemotePrincipal,
-    HEADER_ROUTE_DEVICE_PROOF, HEADER_ROUTE_SESSION_TOKEN,
+    AuthorizedRemoteRequest, PrecheckedRemoteSession, RemoteIngressAuthority,
+    RemotePrincipalClaims, RemoteRequestProof, RemoteRequestScope, RestrictedIngressConfig,
+    VerifiedRemotePrincipal, HEADER_ROUTE_DEVICE_PROOF, HEADER_ROUTE_SESSION_TOKEN,
 };

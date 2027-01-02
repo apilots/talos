@@ -32,8 +32,8 @@ use super::computer_routing::SelectedComputer;
 use super::errors::{api_success, normalize_extractor_rejection, ApiError, JsonResponse};
 use super::lifecycle::ServerLifecycle;
 use super::remote_auth::{
-    AuthorizedRemoteRequest, RemoteIngressAuthority, RemoteRequestProof, RemoteRequestScope,
-    RestrictedIngressConfig, ValidatedIngressConfig, HEADER_ROUTE_DEVICE_PROOF,
+    AuthorizedRemoteRequest, PrecheckedRemoteSession, RemoteIngressAuthority, RemoteRequestProof,
+    RemoteRequestScope, RestrictedIngressConfig, ValidatedIngressConfig, HEADER_ROUTE_DEVICE_PROOF,
     HEADER_ROUTE_SESSION_TOKEN, MAX_CHALLENGE_NONCE_BYTES,
 };
 use super::remote_ingress_guards::{
@@ -57,6 +57,36 @@ pub(super) struct RestrictedIngressState {
 }
 
 impl RestrictedIngressState {
+    pub(super) async fn precheck_session(
+        &self,
+        proof: &RemoteRequestProof,
+        scope: &RemoteRequestScope,
+    ) -> TalosResult<PrecheckedRemoteSession> {
+        if self.lifecycle.is_quiescing_or_later() {
+            return Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Restricted ingress is shutting down.",
+            ));
+        }
+        let prechecked = self.authority.precheck_session(proof, scope).await?;
+        if prechecked.cancellation.is_cancelled() || self.lifecycle.is_quiescing_or_later() {
+            return Err(TalosError::new(
+                ErrorCode::Unauthenticated,
+                "Route session is no longer active.",
+            ));
+        }
+        if prechecked
+            .max_body_read
+            .is_some_and(|duration| duration.is_zero())
+        {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Route session or device proof has expired.",
+            ));
+        }
+        Ok(prechecked)
+    }
+
     pub(super) async fn authorize(
         &self,
         binding: &str,
@@ -332,7 +362,20 @@ async fn restricted_ingress_middleware(
                 }
             };
             let (request_target, _slot) = if computer {
-                match state.policy.bind(&mut req).await {
+                let prechecked = match state.precheck_session(&proof, &scope).await {
+                    Ok(prechecked) => prechecked,
+                    Err(error) => {
+                        return apply_response_headers(
+                            ApiError::from_talos_error(error).into_response(),
+                            allowed_origin.as_deref(),
+                        );
+                    }
+                };
+                match state
+                    .policy
+                    .bind(&mut req, &prechecked, &state.lifecycle)
+                    .await
+                {
                     Ok(binding) => binding,
                     Err(response) => {
                         return apply_response_headers(*response, allowed_origin.as_deref())
@@ -400,7 +443,7 @@ async fn restricted_ingress_middleware(
     }
 }
 
-fn cancelled_response() -> Response {
+pub(super) fn cancelled_response() -> Response {
     ApiError::from_talos_error(TalosError::new(
         ErrorCode::Unauthenticated,
         "Route session authorization was cancelled or expired.",
