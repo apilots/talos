@@ -24,6 +24,8 @@ pub struct TunnelLifecycleConfig {
     pub never_connected_timeout_secs: i64,
     /// Optional healthy online idle retirement threshold in seconds (`None` keeps warm).
     pub online_idle_retirement_secs: Option<i64>,
+    /// Maximum time to wait for a Host drain acknowledgment before lease-fenced recovery.
+    pub host_drain_timeout_secs: i64,
     /// Bounded page size per cleanup scan.
     pub scan_page_limit: usize,
     /// Bounded number of cleanup jobs enqueued per scan.
@@ -55,6 +57,7 @@ impl Default for TunnelLifecycleConfig {
             disconnected_timeout_secs: 120 * 60,
             never_connected_timeout_secs: 60 * 60,
             online_idle_retirement_secs: None,
+            host_drain_timeout_secs: crate::LEASE_SECONDS,
             scan_page_limit: 100,
             scan_job_budget: 20,
             base_backoff_secs: 5,

@@ -6,8 +6,8 @@ mod route_schema;
 
 pub use route_schema::{
     inspect_route_database_read_only, run_route_migrations, ClaimCleanupResult, CleanupJobState,
-    CleanupReason, QuotaUsage, ReserveBindingInput, ReserveBindingResult, RouteBindingState,
-    StoredCleanupJob, StoredRouteBinding, ROUTE_SCHEMA_VERSION,
+    CleanupReason, QuotaUsage, RecoverDrainingResult, ReserveBindingInput, ReserveBindingResult,
+    RouteBindingState, StoredCleanupJob, StoredRouteBinding, ROUTE_SCHEMA_VERSION,
 };
 
 use std::path::Path;

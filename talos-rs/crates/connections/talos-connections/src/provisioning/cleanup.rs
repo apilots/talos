@@ -12,8 +12,8 @@ use super::demand::ConnectorManager;
 use super::provider::ProviderError;
 use super::types::{CleanupCandidate, CleanupRunReport, CleanupScanReport};
 use crate::store::{
-    ClaimCleanupResult, CleanupJobState, CleanupReason, ReserveBindingInput, ReserveBindingResult,
-    RouteBindingState, StoredCleanupJob, StoredRouteBinding,
+    ClaimCleanupResult, CleanupJobState, CleanupReason, RecoverDrainingResult, ReserveBindingInput,
+    ReserveBindingResult, RouteBindingState, StoredCleanupJob, StoredRouteBinding,
 };
 
 impl ConnectorManager {
@@ -85,6 +85,81 @@ impl ConnectorManager {
                 break;
             }
             last_evaluated = Some(binding.node_id.clone());
+            if binding.state == RouteBindingState::Draining {
+                let active_job = self
+                    .store
+                    .get_active_cleanup_job(&binding.node_id, binding.revision)
+                    .await?;
+                if let Some(active) = active_job {
+                    if active.state == CleanupJobState::DrainingHost
+                        && now >= active.next_retry_at
+                        && expired_lease_nodes.contains(&binding.node_id)
+                        && binding.pending_work_count == 0
+                        && binding.active_work_count == 0
+                        && (active.reason == CleanupReason::PlannedShutdown
+                            || !binding
+                                .update_handoff_until
+                                .is_some_and(|until| now < until))
+                    {
+                        candidates.push(CleanupCandidate {
+                            node_id: binding.node_id.clone(),
+                            owner_user_id: binding.owner_user_id.clone(),
+                            revision: binding.revision,
+                            allocation_id: binding.allocation_id.clone(),
+                            reason: active.reason,
+                            cutoff_at: active.next_retry_at,
+                        });
+                    }
+                    continue;
+                }
+                let cutoff = binding
+                    .updated_at
+                    .saturating_add(self.config.host_drain_timeout_secs.max(1));
+                if expired_lease_nodes.contains(&binding.node_id)
+                    && now >= cutoff
+                    && self.live_demand_count(&binding.node_id) == 0
+                    && binding.pending_work_count == 0
+                    && binding.active_work_count == 0
+                    && !binding
+                        .update_handoff_until
+                        .is_some_and(|until| now < until)
+                {
+                    candidates.push(CleanupCandidate {
+                        node_id: binding.node_id.clone(),
+                        owner_user_id: binding.owner_user_id.clone(),
+                        revision: binding.revision,
+                        allocation_id: binding.allocation_id.clone(),
+                        reason: CleanupReason::DisconnectedTimeout,
+                        cutoff_at: cutoff,
+                    });
+                    if !report_only {
+                        let job = StoredCleanupJob {
+                            job_id: format!("cln-{}", Uuid::new_v4().simple()),
+                            node_id: binding.node_id.clone(),
+                            owner_user_id: binding.owner_user_id.clone(),
+                            revision: binding.revision,
+                            allocation_id: binding.allocation_id.clone(),
+                            allocation_name: binding.allocation_name.clone(),
+                            tunnel_id: binding.tunnel_id.clone(),
+                            dns_record_ids: binding.dns_record_ids.clone(),
+                            reason: CleanupReason::DisconnectedTimeout,
+                            state: CleanupJobState::Pending,
+                            cutoff_at: cutoff,
+                            attempts: 0,
+                            next_retry_at: now,
+                            last_error: Some(
+                                "orphaned draining binding recovered after lease expiry".to_owned(),
+                            ),
+                            created_at: now,
+                            updated_at: now,
+                        };
+                        if self.store.enqueue_cleanup_job(&job).await? {
+                            enqueued_jobs += 1;
+                        }
+                    }
+                }
+                continue;
+            }
             let Some((reason, cutoff_at)) =
                 self.evaluate_cleanup_candidate(binding, expired_lease_nodes, now)
             else {
@@ -275,9 +350,20 @@ impl ConnectorManager {
                 | CleanupReason::Unlinked
                 | CleanupReason::AbandonedCreate => CleanupJobState::DeletingProvider,
             };
+            let claim_next_retry_at = if next_state == CleanupJobState::DrainingHost {
+                now.saturating_add(self.config.host_drain_timeout_secs.max(1))
+            } else {
+                now
+            };
             match self
                 .store
-                .claim_cleanup_job(&job.job_id, has_live_demand, next_state, now)
+                .claim_cleanup_job(
+                    &job.job_id,
+                    has_live_demand,
+                    next_state,
+                    claim_next_retry_at,
+                    now,
+                )
                 .await?
             {
                 ClaimCleanupResult::Claimed(claimed) => {
@@ -298,8 +384,55 @@ impl ConnectorManager {
         }
 
         if job.state == CleanupJobState::DrainingHost {
-            report.awaiting_host_drain += 1;
-            return Ok(());
+            let now = self.clock.now_secs();
+            if now < job.next_retry_at {
+                report.awaiting_host_drain += 1;
+                return Ok(());
+            }
+            let lock = self.node_lock(&job.node_id);
+            let _guard = lock.lock().await;
+            let now = self.clock.now_secs();
+            if now < job.next_retry_at {
+                report.awaiting_host_drain += 1;
+                return Ok(());
+            }
+            let authority_retains = self
+                .dispatch
+                .authority
+                .get()
+                .is_some_and(|a| a.retains_tunnel(&job.node_id, job.revision));
+            let retry_defer_secs = self.config.host_drain_timeout_secs.max(1);
+            match self
+                .store
+                .recover_expired_draining_host_job(
+                    &job.job_id,
+                    authority_retains,
+                    retry_defer_secs,
+                    now,
+                )
+                .await?
+            {
+                RecoverDrainingResult::TransitionedToDeleting(updated) => {
+                    self.credentials
+                        .lock()
+                        .expect("credentials mutex")
+                        .remove(&updated.node_id, updated.revision);
+                    if let Some(authority) = self.dispatch.authority.get() {
+                        authority.invalidate_computer_incarnation(&updated.node_id, None);
+                    }
+                    job = *updated;
+                }
+                RecoverDrainingResult::DeferredLeaseLive
+                | RecoverDrainingResult::DeferredLiveWork => {
+                    report.awaiting_host_drain += 1;
+                    return Ok(());
+                }
+                RecoverDrainingResult::CancelledStale => {
+                    report.cancelled += 1;
+                    return Ok(());
+                }
+                RecoverDrainingResult::NotDueOrNotDraining => return Ok(()),
+            }
         }
 
         let gate = self.provider_gate(&job.node_id);

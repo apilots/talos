@@ -1,0 +1,548 @@
+use super::*;
+
+pub(super) async fn complete_and_retire_tx(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    node_id: &str,
+    owner_user_id: &str,
+    revision: u64,
+    now: i64,
+) -> TalosResult<bool> {
+    sqlx::query(
+        "UPDATE computer_route_cleanup_jobs SET \
+            state = 'completed', dns_records_json = '[]', last_error = NULL, updated_at = ? \
+         WHERE job_id = ?",
+    )
+    .bind(now)
+    .bind(job_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("complete cleanup job"))?;
+
+    let reopen_rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT b.reopen_requested, j.reason \
+         FROM computer_route_bindings b \
+         JOIN computer_route_cleanup_jobs j ON j.job_id = ? \
+         WHERE b.node_id = ? AND b.owner_user_id = ? AND b.revision = ?",
+    )
+    .bind(job_id)
+    .bind(node_id)
+    .bind(owner_user_id)
+    .bind(revision as i64)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(storage_error("read reopen flag on retire"))?;
+    let reopen_requested = reopen_rows
+        .first()
+        .is_some_and(|(flag, reason)| *flag != 0 && reason != "unlinked");
+
+    sqlx::query(
+        "UPDATE computer_route_bindings SET \
+            state = 'retired', tunnel_id = NULL, hostname = NULL, dns_records_json = '[]', \
+            connector_incarnation = NULL, disconnected_since = NULL, pending_work_count = 0, \
+            active_work_count = 0, update_handoff_until = NULL, reopen_requested = 0, \
+            updated_at = ? \
+         WHERE node_id = ? AND owner_user_id = ? AND revision = ?",
+    )
+    .bind(now)
+    .bind(node_id)
+    .bind(owner_user_id)
+    .bind(revision as i64)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("retire route binding"))?;
+
+    Ok(reopen_requested)
+}
+
+pub(in crate::store) async fn fence_and_enqueue_unlink_tx(
+    conn: &mut SqliteConnection,
+    owner_user_id: &str,
+    node_id: &str,
+    job_id: &str,
+    now: i64,
+) -> TalosResult<Option<StoredRouteBinding>> {
+    let row = sqlx::query(&format!(
+        "SELECT {ROUTE_BINDING_COLUMNS} FROM computer_route_bindings \
+         WHERE node_id = ? AND owner_user_id = ? AND state <> 'retired'"
+    ))
+    .bind(node_id)
+    .bind(owner_user_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read binding for unlink fence"))?;
+    let Some(binding) = row.as_ref().map(row_to_route_binding).transpose()? else {
+        return Ok(None);
+    };
+
+    let updated_rows = sqlx::query(&format!(
+        "UPDATE computer_route_bindings SET state = 'draining', reopen_requested = 0, updated_at = ? \
+         WHERE node_id = ? AND owner_user_id = ? AND revision = ? \
+         RETURNING {ROUTE_BINDING_COLUMNS}"
+    ))
+    .bind(now)
+    .bind(node_id)
+    .bind(owner_user_id)
+    .bind(binding.revision as i64)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(storage_error("fence route binding on unlink"))?;
+
+    let fenced = updated_rows
+        .into_iter()
+        .next()
+        .as_ref()
+        .map(row_to_route_binding)
+        .transpose()?;
+
+    let dns_json = encode_json(&binding.dns_record_ids, "unlink DNS records")?;
+    let upgraded = sqlx::query(
+        "UPDATE computer_route_cleanup_jobs SET \
+            reason = 'unlinked', state = 'deleting_provider', \
+            tunnel_id = COALESCE(?, tunnel_id), dns_records_json = ?, \
+            next_retry_at = ?, updated_at = ? \
+         WHERE node_id = ? AND revision = ? AND state NOT IN ('completed', 'cancelled')",
+    )
+    .bind(binding.tunnel_id.as_deref())
+    .bind(&dns_json)
+    .bind(now)
+    .bind(now)
+    .bind(node_id)
+    .bind(binding.revision as i64)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("upgrade cleanup job for unlink"))?;
+
+    if upgraded.rows_affected() == 0 {
+        sqlx::query(
+            "INSERT INTO computer_route_cleanup_jobs \
+             (job_id, node_id, owner_user_id, revision, allocation_id, allocation_name, \
+              tunnel_id, dns_records_json, reason, state, cutoff_at, attempts, next_retry_at, \
+              last_error, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unlinked', 'deleting_provider', ?, 0, ?, NULL, ?, ?)",
+        )
+        .bind(job_id)
+        .bind(&binding.node_id)
+        .bind(&binding.owner_user_id)
+        .bind(binding.revision as i64)
+        .bind(&binding.allocation_id)
+        .bind(&binding.allocation_name)
+        .bind(binding.tunnel_id.as_deref())
+        .bind(dns_json)
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("insert unlink cleanup job"))?;
+    }
+
+    Ok(fenced)
+}
+
+pub(super) async fn claim_cleanup_job_tx(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    has_live_demand: bool,
+    next_state: CleanupJobState,
+    next_retry_at: i64,
+    now: i64,
+) -> TalosResult<ClaimCleanupResult> {
+    let job_row = sqlx::query(&format!(
+        "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs WHERE job_id = ?"
+    ))
+    .bind(job_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read cleanup job for claim"))?;
+    let Some(job) = job_row.as_ref().map(row_to_cleanup_job).transpose()? else {
+        return Ok(ClaimCleanupResult::NotPending);
+    };
+    if job.state != CleanupJobState::Pending {
+        return Ok(ClaimCleanupResult::NotPending);
+    }
+
+    let binding_row = sqlx::query(&format!(
+        "SELECT {ROUTE_BINDING_COLUMNS} FROM computer_route_bindings WHERE node_id = ?"
+    ))
+    .bind(&job.node_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read binding for cleanup claim"))?;
+    let Some(binding) = binding_row.as_ref().map(row_to_route_binding).transpose()? else {
+        cancel_job_on(conn, job_id, "binding absent", now).await?;
+        return Ok(ClaimCleanupResult::CancelledStale);
+    };
+
+    if binding.owner_user_id != job.owner_user_id
+        || binding.revision != job.revision
+        || binding.allocation_id != job.allocation_id
+        || binding.state == RouteBindingState::Retired
+    {
+        cancel_job_on(conn, job_id, "stale generation or owner mismatch", now).await?;
+        return Ok(ClaimCleanupResult::CancelledStale);
+    }
+
+    let host_returned = matches!(
+        job.reason,
+        CleanupReason::DisconnectedTimeout | CleanupReason::NeverConnectedTimeout
+    ) && binding.state == RouteBindingState::Ready
+        && binding.disconnected_since.is_none();
+    if host_returned {
+        cancel_job_on(conn, job_id, "host returned before claim", now).await?;
+        return Ok(ClaimCleanupResult::CancelledHostReturned);
+    }
+
+    if job.reason != CleanupReason::Unlinked
+        && (has_live_demand
+            || binding.pending_work_count > 0
+            || binding.active_work_count > 0
+            || binding
+                .update_handoff_until
+                .is_some_and(|until| until > now)
+                && job.reason != CleanupReason::PlannedShutdown
+            || job.reason == CleanupReason::IdleExperiment
+                && binding
+                    .last_activity_at
+                    .is_some_and(|at| at > job.created_at))
+    {
+        cancel_job_on(conn, job_id, "live Tunnel work or demand present", now).await?;
+        return Ok(ClaimCleanupResult::CancelledLiveWork);
+    }
+
+    sqlx::query(
+        "UPDATE computer_route_bindings SET state = 'draining', updated_at = ? \
+         WHERE node_id = ? AND owner_user_id = ? AND revision = ?",
+    )
+    .bind(now)
+    .bind(&binding.node_id)
+    .bind(&binding.owner_user_id)
+    .bind(binding.revision as i64)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("transition binding to draining on claim"))?;
+
+    let dns_json = encode_json(&binding.dns_record_ids, "claimed cleanup DNS records")?;
+    let rows = sqlx::query(&format!(
+        "UPDATE computer_route_cleanup_jobs SET \
+            state = ?, tunnel_id = COALESCE(?, tunnel_id), dns_records_json = ?, \
+            next_retry_at = ?, updated_at = ? \
+         WHERE job_id = ? AND state = 'pending' \
+         RETURNING {CLEANUP_JOB_COLUMNS}"
+    ))
+    .bind(cleanup_job_state_str(next_state))
+    .bind(binding.tunnel_id.as_deref())
+    .bind(dns_json)
+    .bind(next_retry_at)
+    .bind(now)
+    .bind(job_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(storage_error("claim cleanup job"))?;
+
+    let claimed = rows
+        .into_iter()
+        .next()
+        .as_ref()
+        .ok_or_else(|| TalosError::internal("Claimed cleanup job missing."))
+        .and_then(row_to_cleanup_job)?;
+    Ok(ClaimCleanupResult::Claimed(Box::new(claimed)))
+}
+
+pub(super) async fn recover_expired_draining_host_job_tx(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    authority_retains: bool,
+    retry_defer_secs: i64,
+    now: i64,
+) -> TalosResult<RecoverDrainingResult> {
+    let job_row = sqlx::query(&format!(
+        "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs WHERE job_id = ?"
+    ))
+    .bind(job_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read draining_host job for recovery"))?;
+    let Some(mut job) = job_row.as_ref().map(row_to_cleanup_job).transpose()? else {
+        return Ok(RecoverDrainingResult::NotDueOrNotDraining);
+    };
+    if job.state != CleanupJobState::DrainingHost || job.next_retry_at > now {
+        return Ok(RecoverDrainingResult::NotDueOrNotDraining);
+    }
+
+    let binding_row = sqlx::query(&format!(
+        "SELECT {ROUTE_BINDING_COLUMNS} FROM computer_route_bindings WHERE node_id = ?"
+    ))
+    .bind(&job.node_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read binding for draining_host recovery"))?;
+    let Some(binding) = binding_row.as_ref().map(row_to_route_binding).transpose()? else {
+        cancel_job_on(conn, job_id, "binding absent on drain recovery", now).await?;
+        return Ok(RecoverDrainingResult::CancelledStale);
+    };
+    if binding.owner_user_id != job.owner_user_id
+        || binding.revision != job.revision
+        || binding.allocation_id != job.allocation_id
+        || binding.state != RouteBindingState::Draining
+    {
+        cancel_job_on(
+            conn,
+            job_id,
+            "stale generation, owner, or state on drain recovery",
+            now,
+        )
+        .await?;
+        return Ok(RecoverDrainingResult::CancelledStale);
+    }
+
+    let node_row: Option<(String, i64, String, bool, Option<i64>)> = sqlx::query_as(
+        "SELECT owner_user_id, revoked, status, lease_token_hash IS NOT NULL, lease_expires_at \
+         FROM agent_nodes WHERE node_id = ?",
+    )
+    .bind(&job.node_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error("read Computer lease for drain recovery"))?;
+
+    let mut upgraded_unlinked = false;
+    if let Some((node_owner, revoked, status, has_lease_token, lease_expires_at)) = node_row {
+        if node_owner != job.owner_user_id {
+            cancel_job_on(conn, job_id, "owner mismatch on drain recovery", now).await?;
+            return Ok(RecoverDrainingResult::CancelledStale);
+        }
+        if revoked != 0 {
+            upgraded_unlinked = true;
+        } else if status == "enabled"
+            && has_lease_token
+            && lease_expires_at.is_some_and(|exp| exp > now)
+        {
+            let defer_until = lease_expires_at.unwrap_or(now).max(now.saturating_add(1));
+            sqlx::query(
+                "UPDATE computer_route_cleanup_jobs SET next_retry_at = ?, updated_at = ? \
+                 WHERE job_id = ? AND state = 'draining_host'",
+            )
+            .bind(defer_until)
+            .bind(now)
+            .bind(job_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(storage_error("defer draining_host job while lease live"))?;
+            return Ok(RecoverDrainingResult::DeferredLeaseLive);
+        }
+    }
+
+    if !upgraded_unlinked {
+        if job.reason != CleanupReason::PlannedShutdown
+            && binding
+                .update_handoff_until
+                .is_some_and(|until| until > now)
+        {
+            let defer_until = binding
+                .update_handoff_until
+                .unwrap_or(now)
+                .max(now.saturating_add(1));
+            sqlx::query(
+                "UPDATE computer_route_cleanup_jobs SET next_retry_at = ?, updated_at = ? \
+                 WHERE job_id = ? AND state = 'draining_host'",
+            )
+            .bind(defer_until)
+            .bind(now)
+            .bind(job_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(storage_error("defer draining_host job for update handoff"))?;
+            return Ok(RecoverDrainingResult::DeferredLiveWork);
+        }
+        if authority_retains || binding.pending_work_count > 0 || binding.active_work_count > 0 {
+            let defer_until = now.saturating_add(retry_defer_secs.max(1));
+            sqlx::query(
+                "UPDATE computer_route_cleanup_jobs SET next_retry_at = ?, updated_at = ? \
+                 WHERE job_id = ? AND state = 'draining_host'",
+            )
+            .bind(defer_until)
+            .bind(now)
+            .bind(job_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(storage_error("defer draining_host job while work live"))?;
+            return Ok(RecoverDrainingResult::DeferredLiveWork);
+        }
+    } else {
+        sqlx::query(
+            "UPDATE computer_route_bindings SET reopen_requested = 0, updated_at = ? \
+             WHERE node_id = ? AND owner_user_id = ? AND revision = ?",
+        )
+        .bind(now)
+        .bind(&binding.node_id)
+        .bind(&binding.owner_user_id)
+        .bind(binding.revision as i64)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error("clear reopen on revoked drain recovery"))?;
+    }
+
+    sqlx::query(
+        "UPDATE computer_connector_commands SET \
+            epoch = epoch + 1, \
+            retired_through = MAX(retired_through, ?), \
+            stopped = CASE WHEN allocation_id = ? THEN stopped ELSE 0 END \
+         WHERE node_id = ? AND epoch < 9223372036854775807",
+    )
+    .bind(binding.revision as i64)
+    .bind(&binding.allocation_id)
+    .bind(&binding.node_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("fence connector command on drain recovery"))?;
+
+    for id in &binding.dns_record_ids {
+        if !job.dns_record_ids.contains(id) {
+            job.dns_record_ids.push(id.clone());
+        }
+    }
+    let dns_json = encode_json(&job.dns_record_ids, "recovered drain cleanup DNS records")?;
+    let next_reason = if upgraded_unlinked {
+        CleanupReason::Unlinked
+    } else {
+        job.reason
+    };
+    let note = if upgraded_unlinked {
+        "computer revoked during host drain; fenced for forced deletion"
+    } else {
+        "host drain deadline expired after lease expiry; fenced for provider deletion"
+    };
+
+    let rows = sqlx::query(&format!(
+        "UPDATE computer_route_cleanup_jobs SET \
+            reason = ?, \
+            state = 'deleting_provider', \
+            tunnel_id = COALESCE(?, tunnel_id), \
+            dns_records_json = ?, \
+            next_retry_at = ?, \
+            last_error = ?, \
+            updated_at = ? \
+         WHERE job_id = ? AND state = 'draining_host' AND next_retry_at <= ? \
+         RETURNING {CLEANUP_JOB_COLUMNS}"
+    ))
+    .bind(cleanup_reason_str(next_reason))
+    .bind(binding.tunnel_id.as_deref())
+    .bind(dns_json)
+    .bind(now)
+    .bind(note)
+    .bind(now)
+    .bind(job_id)
+    .bind(now)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(storage_error("advance expired draining_host job"))?;
+
+    let Some(updated) = rows
+        .into_iter()
+        .next()
+        .as_ref()
+        .map(row_to_cleanup_job)
+        .transpose()?
+    else {
+        return Ok(RecoverDrainingResult::NotDueOrNotDraining);
+    };
+    Ok(RecoverDrainingResult::TransitionedToDeleting(Box::new(
+        updated,
+    )))
+}
+
+pub(super) async fn cancel_job_on(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    note: &str,
+    now: i64,
+) -> TalosResult<()> {
+    sqlx::query(
+        "UPDATE computer_route_cleanup_jobs SET state = 'cancelled', last_error = ?, updated_at = ? \
+         WHERE job_id = ?",
+    )
+    .bind(note)
+    .bind(now)
+    .bind(job_id)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("cancel cleanup job"))?;
+    Ok(())
+}
+
+pub(super) async fn upsert_abandoned_create_tx(
+    conn: &mut SqliteConnection,
+    job: &StoredCleanupJob,
+) -> TalosResult<()> {
+    let existing = sqlx::query(&format!(
+        "SELECT {CLEANUP_JOB_COLUMNS} FROM computer_route_cleanup_jobs \
+         WHERE node_id = ? AND revision = ? AND state NOT IN ('completed', 'cancelled')"
+    ))
+    .bind(&job.node_id)
+    .bind(job.revision as i64)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(storage_error(
+        "read active cleanup job for abandoned create",
+    ))?;
+
+    if let Some(row) = existing {
+        let mut active = row_to_cleanup_job(&row)?;
+        for id in &job.dns_record_ids {
+            if !active.dns_record_ids.contains(id) {
+                active.dns_record_ids.push(id.clone());
+            }
+        }
+        let dns_json = encode_json(&active.dns_record_ids, "merged cleanup DNS records")?;
+        sqlx::query(
+            "UPDATE computer_route_cleanup_jobs SET \
+                tunnel_id = COALESCE(?, tunnel_id), \
+                dns_records_json = ?, \
+                state = 'deleting_provider', \
+                next_retry_at = ?, \
+                updated_at = ? \
+             WHERE job_id = ?",
+        )
+        .bind(job.tunnel_id.as_deref())
+        .bind(dns_json)
+        .bind(job.updated_at)
+        .bind(job.updated_at)
+        .bind(&active.job_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(storage_error(
+            "update active cleanup job for abandoned create",
+        ))?;
+        return Ok(());
+    }
+
+    let dns_json = encode_json(&job.dns_record_ids, "abandoned create DNS records")?;
+    sqlx::query(
+        "INSERT INTO computer_route_cleanup_jobs \
+         (job_id, node_id, owner_user_id, revision, allocation_id, allocation_name, \
+          tunnel_id, dns_records_json, reason, state, cutoff_at, attempts, next_retry_at, \
+          last_error, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&job.job_id)
+    .bind(&job.node_id)
+    .bind(&job.owner_user_id)
+    .bind(job.revision as i64)
+    .bind(&job.allocation_id)
+    .bind(&job.allocation_name)
+    .bind(job.tunnel_id.as_deref())
+    .bind(dns_json)
+    .bind(cleanup_reason_str(job.reason))
+    .bind(cleanup_job_state_str(job.state))
+    .bind(job.cutoff_at)
+    .bind(i64::from(job.attempts))
+    .bind(job.next_retry_at)
+    .bind(job.last_error.as_deref())
+    .bind(job.created_at)
+    .bind(job.updated_at)
+    .execute(&mut *conn)
+    .await
+    .map_err(storage_error("insert abandoned create cleanup job"))?;
+    Ok(())
+}

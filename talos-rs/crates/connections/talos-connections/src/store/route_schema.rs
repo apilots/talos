@@ -420,6 +420,15 @@ pub enum ClaimCleanupResult {
     NotPending,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoverDrainingResult {
+    TransitionedToDeleting(Box<StoredCleanupJob>),
+    DeferredLeaseLive,
+    DeferredLiveWork,
+    CancelledStale,
+    NotDueOrNotDraining,
+}
+
 #[derive(Debug, Clone)]
 pub struct ReserveBindingInput<'a> {
     pub node_id: &'a str,
