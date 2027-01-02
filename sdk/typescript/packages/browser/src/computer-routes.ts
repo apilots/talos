@@ -146,6 +146,9 @@ function mapAlternateHttpFailure(status: number, body: string): RouteSelectionEr
     return new RouteSelectionError("grantInvalidOrConsumed", "Alternate ingress grant or session expired.");
   }
   const apiErr = parseTalosApiErrorBody(body);
+  if (apiErr?.code === "unauthenticated") {
+    return new RouteSelectionError("unauthenticated", "Alternate ingress rejected session credentials.");
+  }
   if (apiErr?.code === "permissionDenied") {
     return new RouteSelectionError("accessDenied", "Alternate ingress denied operation.");
   }
@@ -318,6 +321,33 @@ function createBrowserRouteControlTransport(source: TransportAuthSource, options
   };
 }
 
+/** Once the server replied, a stalled body cannot prove LAN unreachability. */
+async function readHandshakeBody(response: Response, signal?: AbortSignal): Promise<string> {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let remaining = 64 * 1024;
+  try {
+    while (reader) {
+      const { value, done } = await raceAbort(reader.read(), signal);
+      if (done) break;
+      remaining -= value.byteLength;
+      if (remaining < 0) throw new RangeError("Oversized route handshake.");
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+  } catch (error) {
+    void reader?.cancel(error).catch(() => undefined);
+    if (response.ok) {
+      throw new RouteSelectionError("ambiguousPlatformError", "Incomplete alternate handshake.");
+    }
+  } finally {
+    reader?.releaseLock();
+  }
+  if (!response.ok) throw mapAlternateHttpFailure(response.status, text);
+  return text;
+}
+
 /**
  * Credential-isolated transport for restricted Direct and Tunnel ingress.
  * Never sends Cloud bearer tokens, cookies, or triggers Native /v1/user bootstrap.
@@ -338,8 +368,7 @@ function createBrowserAlternateTransport(
         body: JSON.stringify(body),
         signal,
       }, true);
-      const text = await response.text();
-      if (!response.ok) throw mapAlternateHttpFailure(response.status, text);
+      const text = await readHandshakeBody(response, signal);
       return unwrapTalosApiResponse<RouteSessionChallengeResponse>(parseTalosJson(text));
     },
 
@@ -355,8 +384,7 @@ function createBrowserAlternateTransport(
         body: JSON.stringify(body),
         signal,
       }, true);
-      const text = await response.text();
-      if (!response.ok) throw mapAlternateHttpFailure(response.status, text);
+      const text = await readHandshakeBody(response, signal);
       return unwrapTalosApiResponse<CreateRouteSessionResponse>(parseTalosJson(text));
     },
 

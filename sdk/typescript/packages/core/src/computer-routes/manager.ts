@@ -732,8 +732,8 @@ export class ComputerConnectionManager {
       }
       return response;
     } catch (error) {
-      // Never let a late probe timeout overwrite a concrete trust/security/auth failure.
-      if (error instanceof RouteSelectionError && error.kind !== "ambiguousPlatformError") {
+      // Never let a late probe timeout overwrite a received HTTP error or concrete trust/security/auth failure.
+      if (error instanceof RouteSelectionError) {
         throw error;
       }
       if (timedOut) {
@@ -742,7 +742,6 @@ export class ComputerConnectionManager {
       if (signal.aborted) {
         this.assertFenced(authGen, kind === "direct" ? netGen : undefined, signal, deviceKeyId);
       }
-      if (error instanceof RouteSelectionError) throw error;
       throw new RouteSelectionError(
         "ambiguousPlatformError",
         "Alternate route challenge failed with an ambiguous platform error.",
