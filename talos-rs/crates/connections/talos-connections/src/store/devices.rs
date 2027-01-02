@@ -142,6 +142,22 @@ impl Devices<'_> {
         active.then_some(()).ok_or_else(denied)
     }
 
+    pub async fn ensure_session_not_revoked(&self, fingerprint: &str) -> TalosResult<()> {
+        let revoked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM connection_device_sessions s
+            JOIN connection_devices d USING (issuer,owner,device)
+            WHERE s.issuer=? AND s.owner=? AND s.fingerprint=?
+            AND d.revoked_at IS NOT NULL)",
+        )
+        .bind(self.issuer)
+        .bind(self.owner)
+        .bind(fingerprint)
+        .fetch_one(self.pool)
+        .await
+        .map_err(storage_error("check Connections sign-in revocation"))?;
+        (!revoked).then_some(()).ok_or_else(denied)
+    }
+
     pub async fn list(&self, fingerprint: &str) -> TalosResult<Vec<Device>> {
         let rows = sqlx::query(
             "SELECT d.device,d.created_at,d.revoked_at,s.device IS NOT NULL AS current_device
@@ -171,7 +187,13 @@ impl Devices<'_> {
         Ok(result)
     }
 
-    pub async fn revoke(&self, key: &str, fingerprint: &str) -> TalosResult<()> {
+    pub async fn revoke(
+        &self,
+        key: &str,
+        fingerprint: &str,
+    ) -> TalosResult<Vec<(String, Option<i64>)>> {
+        let db = |e| storage_error("revoke Connections device")(e);
+        let mut tx = self.pool.begin().await.map_err(db)?;
         let row = sqlx::query(
             "UPDATE connection_devices SET revoked_at=coalesce(revoked_at,?)
             WHERE issuer=? AND owner=? AND device=? AND NOT EXISTS (
@@ -186,12 +208,26 @@ impl Devices<'_> {
         .bind(self.issuer)
         .bind(self.owner)
         .bind(fingerprint)
-        .execute(self.pool)
+        .execute(&mut *tx)
         .await
-        .map_err(storage_error("revoke Connections device"))?;
+        .map_err(db)?;
         if row.rows_affected() == 0 {
             return Err(denied());
         }
-        Ok(())
+        let rows = sqlx::query(
+            "SELECT fingerprint, expires_at FROM connection_device_sessions
+            WHERE issuer=? AND owner=? AND device=?",
+        )
+        .bind(self.issuer)
+        .bind(self.owner)
+        .bind(key)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get("fingerprint"), r.get("expires_at")))
+            .collect())
     }
 }

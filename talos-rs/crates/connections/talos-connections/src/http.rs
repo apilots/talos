@@ -347,17 +347,26 @@ impl ConnectionsServer {
         headers: &HeaderMap,
     ) -> TalosResult<RequestIdentity> {
         let token = extract_bearer_token(headers)?;
-        if self.config.public_forwarder.is_some() {
-            if let Some(control) = self.route_control() {
-                if control.is_proof_revoked(&crate::http_routes::proof_fingerprint(token)) {
-                    return Err(TalosError::new(
-                        ErrorCode::PermissionDenied,
-                        "Authentication proof has been revoked.",
-                    ));
-                }
+        let fp = self
+            .config
+            .public_forwarder
+            .is_some()
+            .then(|| crate::http_routes::proof_fingerprint(token));
+        if let (Some(control), Some(fp)) = (self.route_control(), fp.as_deref()) {
+            if control.is_proof_revoked(fp) {
+                return Err(TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "Authentication proof has been revoked.",
+                ));
             }
         }
-        self.auth.verify_access_token(token).await
+        let identity = self.auth.verify_access_token(token).await?;
+        if let (Some(control), Some(fp)) = (self.route_control(), fp.as_deref()) {
+            control
+                .ensure_session_not_revoked(self, &identity.user_id, fp)
+                .await?;
+        }
+        Ok(identity)
     }
 
     async fn authenticate_actor(&self, headers: &HeaderMap) -> TalosResult<Actor> {
