@@ -485,3 +485,47 @@ async fn current_version_cannot_hide_a_missing_earlier_migration() {
     assert_eq!(versions, vec![1, 3]);
     pool.close().await;
 }
+
+#[tokio::test]
+async fn side_title_migration_preserves_existing_titles() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE sessions(session_key TEXT PRIMARY KEY, title TEXT);
+         CREATE TABLE child_sessions(session_id TEXT PRIMARY KEY, side_title TEXT);
+         INSERT INTO sessions VALUES ('missing', ''), ('manual', 'Renamed'), ('other', '');
+         INSERT INTO child_sessions VALUES ('missing', 'Original'), ('manual', 'Old');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../../../../conf/migrations/sqlite/0011_side_title_and_fork_context.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let titles: Vec<(String, String)> =
+        sqlx::query_as("SELECT session_key, title FROM sessions ORDER BY session_key")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        titles,
+        vec![
+            ("manual".into(), "Renamed".into()),
+            ("missing".into(), "Original".into()),
+            ("other".into(), "".into()),
+        ]
+    );
+    let old_column: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('child_sessions') WHERE name='side_title')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!old_column);
+}

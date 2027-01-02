@@ -73,7 +73,7 @@ impl SessionService {
             .map(|(page, _)| page)
     }
 
-    async fn child_store(
+    pub(super) async fn child_store(
         &self,
         scope: &AgentSessionContext,
     ) -> TalosResult<&talos_store::SqliteExecutionStore> {

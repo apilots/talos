@@ -63,13 +63,21 @@ Keep screenshots and local test scripts under the repository's `output/`.
   Older pages can be loaded above the current history and live turn.
 - Choose a Provider when creating a chat. Existing chats keep their Provider.
   Model, effort and permission choices are scoped to the selected computer.
-  An unsent draft does not restore an elevated permission override.
+  An unsent draft does not restore an elevated permission override. A Side
+  draft restores staged model and permission choices, but requires fresh
+  confirmation before sending an elevated permission.
   Git projects offer worktree placement before the first send.
 - Use the plus menu for media, files, plugins, Goal or Loop. A draft holds
   one mode at most. Use a dollar sign for a skill and a slash for commands.
   Upload and model input support are independent. Camera capture needs a camera app.
-- The activity row opens Goal and Loop controls, the independent read-only
-  child transcript, Swarm plans and boards, or the server queue. Pending
+- In a Standard Kernel chat with a running or completed turn, select
+  `/side` to open an empty Side or submit `/side <question>` to ask right
+  away. The command leaves files on the main draft. Reopen discussions
+  from the Side chat pill. The sheet has its own history, queue, file
+  picker and stop control. Add a final reply to an idle main draft to
+  review and edit it before sending.
+- The activity row opens Goal and Loop controls, the read-only delegated
+  subagent transcript, Swarm plans and boards, or the server queue. Pending
   approvals block steering. A queue write with an uncertain receipt needs
   review and is never replayed automatically. Queue order changes preserve
   scheduled entries. Clearing a goal or stopping a schedule does not stop

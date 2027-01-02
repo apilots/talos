@@ -54,7 +54,7 @@ struct ComposerInput: View {
 
     private var commands: [ComposerCommand] {
         ComposerCommand.available(hasSessionCommands: hasSessionCommands, hasModels: established && hasModels,
-                                  goal: store.canStart(.goal), loop: store.canStart(.loop))
+                                  goal: store.canStart(.goal), loop: store.canStart(.loop), side: store.canOpenSide)
     }
 
     private func suggestions(_ request: Request) -> [ComposerSuggestion] {
@@ -72,7 +72,7 @@ struct ComposerInput: View {
                                        select: { choose($0, for: request) })
                 Divider()
             }
-            ComposerTextView(text: text, identifier: member ? "team.chat.input" : "session.message",
+            ComposerTextView(text: text, identifier: member ? "team.chat.input" : (store.isSide ? "session.side.message" : "session.message"),
                              selection: selection, change: edit, handleKey: handleKey, focusRequest: focusRequest)
                 .background(alignment: .topLeading) {
                     if text.isEmpty && !isComposing {
@@ -82,6 +82,9 @@ struct ComposerInput: View {
                 }
                 .padding(.horizontal, 9)
                 .disabled(store.sending)
+        }
+        .onAppear {
+            if store.isSide && store.sessionID == nil && text.isEmpty { focusRequest = UUID() }
         }
         .onChange(of: trigger) { _, current in if current != dismissed { dismissed = nil } }
         .onChange(of: request) { _, _ in highlighted = nil }
@@ -137,6 +140,10 @@ struct ComposerInput: View {
             if let edit = current.trigger.replacing(in: text, skill: skill.name) { apply(edit) }
         case .command(let command):
             guard let edit = current.trigger.replacing(in: text, skill: nil) else { return }
+            if command == .side {
+                store.openSide(question: edit.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                return
+            }
             apply(edit)
             switch command {
             case .model: choosingModel = true

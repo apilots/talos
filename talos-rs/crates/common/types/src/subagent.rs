@@ -20,11 +20,6 @@ const MAX_AGENT_PATH_SEGMENT_BYTES: usize = 64;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 pub struct SideContext {
     pub generation: u64,
-    pub title: String,
-    /// Invocation only. Never copy the parent snapshot into the child journal.
-    #[serde(skip)]
-    #[ts(skip)]
-    pub progress: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
@@ -345,6 +340,20 @@ pub struct SpawnSubagentRequest {
     pub task_name: String,
     pub prompt: String,
     pub model_selection: Option<crate::ModelSelection>,
+    #[serde(default)]
+    pub fork_turns: ForkTurns,
+    /// Runtime tool invocation identity, supplied by the tool adapter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+}
+
+/// Selects the caller history available to a newly spawned subagent.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum ForkTurns {
+    #[default]
+    None,
+    All,
 }
 
 /// Public arguments accepted by `spawn_agent`.
@@ -358,6 +367,10 @@ pub struct SpawnAgentArguments {
     /// Only for an explicit user request. Omit to inherit the parent model and effort.
     #[ts(optional = nullable)]
     pub model_selection: Option<crate::ModelSelection>,
+    /// Set to "all" to include the caller's committed conversation as reference context.
+    /// Omit or set to "none" to start with only the delegated task.
+    #[ts(optional = nullable)]
+    pub fork_turns: Option<ForkTurns>,
 }
 
 /// Only messaging can address the caller's parent. Control tools remain descendant-only.

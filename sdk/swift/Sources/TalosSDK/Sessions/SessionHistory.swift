@@ -59,6 +59,7 @@ struct HistoryPage: Decodable {
                 let messages: [WireMessage]
                 var failure: TurnError? = nil
                 var metrics: GatewaySchema.AgentRunMetrics? = nil
+                var completion: GatewaySchema.AgentTurnCompleted? = nil
             }
             let status: String
             let result: Output
@@ -149,7 +150,7 @@ struct SessionProjection {
             let output = turn.result.result
             timings[turn.identity.turnId] = TurnProcessTiming.project(
                 output.messages, metrics: output.metrics, status: turn.result.status,
-                interrupted: output.failure?.reason == .cancelled
+                interrupted: output.failure?.reason == .cancelled, stopReason: output.completion?.stopReason
             )
         }
         self.executions = ordered.compactMap { turn in
@@ -411,7 +412,7 @@ extension TurnProcessTiming {
     /// Match the Web process header. User input and the final answer have their
     /// own timestamps. A tool result updates the call instead of starting a row.
     static func project(_ messages: [WireMessage], metrics: GatewaySchema.AgentRunMetrics?,
-                        status: String, interrupted: Bool = false) -> Self {
+                        status: String, interrupted: Bool = false, stopReason: GatewaySchema.AgentStopReason? = nil) -> Self {
         var first: Int64?
         var last: Int64 = 0
         var cancelled = false
@@ -442,6 +443,7 @@ extension TurnProcessTiming {
             if !ms.overflow { duration = ms.partialValue }
         }
         return Self(startedAt: first.map { Date(timeIntervalSince1970: Double($0)) },
-                    durationMS: duration == 0 ? nil : duration, outcome: outcome)
+                    durationMS: duration == 0 ? nil : duration, outcome: outcome,
+                    endedNormally: stopReason == nil || stopReason == .endTurn)
     }
 }

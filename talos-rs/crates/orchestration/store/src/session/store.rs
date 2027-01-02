@@ -98,6 +98,9 @@ pub trait SessionStore: Send + Sync {
     /// Discards a just-created Session only while it has no durable work.
     async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool>;
 
+    /// Remove only the previously authorized Side branch after execution retirement.
+    async fn delete_side_branch(&self, root: &str, ids: &[String]) -> TalosResult<bool>;
+
     /// Deletes one Primary Session and every Session in its Agent tree.
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool>;
 }
@@ -705,6 +708,39 @@ impl SessionStore for SqliteSessionStore {
             .await?;
         transaction.commit().await?;
         Ok(retired + deleted > 0)
+    }
+
+    async fn delete_side_branch(&self, root: &str, ids: &[String]) -> TalosResult<bool> {
+        let mut tx = self.storage.begin_transaction().await?;
+        let mut changed = 0;
+        for id in ids {
+            if tx
+                .exists(
+                    "SELECT 1 FROM swarm_private_sessions WHERE session_id=?",
+                    &[id],
+                )
+                .await?
+            {
+                return Err(TalosError::authorization_denied());
+            }
+            tx.execute(
+                "DELETE FROM native_session_bindings WHERE session_id IN
+                 (SELECT session_key FROM sessions WHERE session_key=? AND tree_root_session_id=?)",
+                &[id, root],
+            )
+            .await?;
+            changed += tx.execute(
+                "UPDATE sessions SET title='', pinned=0, settings=NULL, initial_statistics=NULL, project_id=NULL
+                 WHERE session_key=? AND tree_root_session_id=? AND settings IS NOT NULL AND binding_json IS NOT NULL",
+                &[id, root],
+            ).await?;
+            changed += tx.execute(
+                "DELETE FROM sessions WHERE session_key=? AND tree_root_session_id=? AND settings IS NOT NULL AND binding_json IS NULL",
+                &[id, root],
+            ).await?;
+        }
+        tx.commit().await?;
+        Ok(changed > 0)
     }
 
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {

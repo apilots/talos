@@ -22,6 +22,9 @@ internal class MemoryVault : Vault {
         check(!failReceipt || draft != Draft())
         drafts[Triple(user, computer, session)] = draft
     }
+    override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) {
+        drafts.keys.removeAll { (u, c, k) -> u == user && c == computer && (k == rootKey || k?.startsWith(sidePrefix) == true) }
+    }
     override suspend fun clear() { drafts.clear(); saved = null }
 }
 
@@ -111,6 +114,207 @@ class ConversationTest {
     private val gateway = TestGateway()
     private fun TestScope.open() = Conversation(backgroundScope, gateway, vault, "user", "mac", null) { fail() }
         .also { runCurrent() }
+
+    @Test fun busyRootNeverForwardsSideCommandsAndChildRetriesUseTheirOriginalReceipt() = runTest {
+        val calls = mutableListOf<Triple<String, String?, String>>()
+        val sideOptions = mutableListOf<ProviderOptions?>()
+        var rejectSide = false
+        val main = Snapshot(emptyList(), "mainTurn", false, false, false)
+        var child = Snapshot(emptyList(), "childTurn", false, false, false)
+        val service = object : Gateway by gateway {
+            override fun observe(sessionId: String) = flow {
+                emit(if (sessionId == "root") main else child)
+            }
+            override suspend fun askSide(rootId: String, sideId: String?, requestId: String, text: String,
+                                         projectId: String?, attachments: List<Attachment>, options: ProviderOptions?): SideTurn {
+                assertEquals("root", rootId)
+                assertEquals("project", projectId)
+                assertTrue(attachments.isEmpty())
+                calls += Triple(text, sideId, requestId)
+                sideOptions += options
+                if (rejectSide) { rejectSide = false; throw TalosException(TalosException.Reason.INVALID_REQUEST) }
+                if (calls.size == 1) throw TalosException(TalosException.Reason.NETWORK)
+                return SideTurn("discussion", "childTurn")
+            }
+        }
+        val parent = Conversation(backgroundScope, service, vault, "user", "mac",
+            SessionSummary("root", "title", 0, true, "kernel", "project")) { fail() }
+        runCurrent()
+        val file = Attachment("id", "f.png", "image/png", 1, "project")
+        parent.attach(file)
+        parent.edit("/Side hello")
+        for (route in FollowUpRoute.entries) parent.send(route)
+        runCurrent()
+        assertEquals(0, gateway.followUps)
+        val side = checkNotNull(parent.child("root", null, null))
+        side.startSide("hello") { parent.consumeCommand("/Side hello") }
+        runCurrent()
+        assertEquals("", parent.chat.value.draft)
+        assertEquals(listOf(file), parent.chat.value.files)
+        assertEquals(Problem.UNCONFIRMED, side.chat.value.problem)
+        side.close()
+        val restored = checkNotNull(parent.child("root", null, null))
+        runCurrent()
+        assertEquals(1, calls.size)
+        restored.retry()
+        runCurrent()
+        assertEquals(calls[0], calls[1])
+        assertEquals("hello", calls.first().first)
+        assertNull(calls.first().second)
+        restored.stop()
+        runCurrent()
+        assertEquals("discussion" to "childTurn", gateway.stopped)
+        assertEquals("mainTurn", parent.chat.value.snapshot?.activeTurnId)
+        child = child.copy(activeTurnId = null)
+        restored.retry()
+        runCurrent()
+        val saved = SideChat("discussion", "Plan", SessionChild.Status.COMPLETED, 1, "model", "demo", null, "askForApproval")
+        child = child.copy(activeTurnId = "remote")
+        restored.refreshSide(saved, saved.copy(status = SessionChild.Status.RUNNING, statusAt = 2))
+        runCurrent()
+        assertEquals("remote", restored.chat.value.snapshot?.activeTurnId)
+        child = child.copy(activeTurnId = null)
+        restored.retry()
+        runCurrent()
+        val model = ProviderModel("openai", "gpt-5", "GPT-5", efforts = listOf("low", "high"), defaultEffort = "low")
+        val altModel = ProviderModel("openai", "gpt-5-mini", "GPT-5 Mini", efforts = listOf("low", "high"), defaultEffort = "low")
+        val restrictive = ProviderOptions("kernel", model, "high", "askForApproval")
+        restored.changeOptions(restrictive)
+        restored.edit("again")
+        restored.close()
+        runCurrent()
+        val reopened = checkNotNull(parent.child("root", null, saved))
+        runCurrent()
+        assertEquals("again", reopened.chat.value.draft)
+        assertEquals(restrictive, reopened.chat.value.options)
+        child = child.copy(completedTurnIds = setOf("childTurn"))
+        reopened.send()
+        runCurrent()
+        assertEquals("discussion", calls.last().second)
+        assertEquals(restrictive, sideOptions.last())
+        assertNull(reopened.chat.value.options)
+        assertEquals(Draft(), vault.read("user", "mac", SideParent("root", null, "project").key("discussion")))
+        val elevated = ProviderOptions("kernel", model, "high", "fullAccess")
+        reopened.changeOptions(elevated)
+        reopened.edit("elevated")
+        reopened.close()
+        runCurrent()
+        val gated = checkNotNull(parent.child("root", null, saved))
+        runCurrent()
+        assertEquals("elevated", gated.chat.value.draft)
+        assertEquals(elevated, gated.chat.value.options)
+        val updated = elevated.copy(model = altModel)
+        gated.changeOptions(updated)
+        val beforeSend = calls.size
+        gated.send()
+        runCurrent()
+        assertEquals(beforeSend, calls.size)
+        assertEquals("fullAccess", gated.chat.value.confirmPermission)
+        gated.confirmPermission("approveForMe")
+        runCurrent()
+        assertEquals(beforeSend, calls.size)
+        gated.dismissPermissionConfirmation()
+        assertNull(gated.chat.value.confirmPermission)
+        assertEquals("elevated", gated.chat.value.draft)
+        assertEquals(updated, gated.chat.value.options)
+        gated.send()
+        runCurrent()
+        assertEquals("fullAccess", gated.chat.value.confirmPermission)
+        gated.confirmPermission("fullAccess")
+        runCurrent()
+        assertEquals(beforeSend + 1, calls.size)
+        assertEquals("discussion", calls.last().second)
+        assertEquals(updated, sideOptions.last())
+        assertNull(gated.chat.value.confirmPermission)
+        assertNull(gated.chat.value.options)
+        assertEquals(Draft(), vault.read("user", "mac", SideParent("root", null, "project").key("discussion")))
+        val sideKey = SideParent("root", null, "project").key("discussion")
+        vault.write("user", "mac", sideKey, Draft("queued", "req-q", "discussion", route = FollowUpRoute.QUEUE, activeTurn = "childTurn", options = elevated))
+        val recovered = checkNotNull(parent.child("root", null, saved))
+        runCurrent()
+        recovered.retry()
+        runCurrent()
+        val beforeQueuedSend = calls.size
+        recovered.send()
+        runCurrent()
+        assertEquals(beforeQueuedSend, calls.size)
+        assertEquals("fullAccess", recovered.chat.value.confirmPermission)
+        recovered.close()
+        vault.write("user", "mac", sideKey, Draft("steer", "req-s", "discussion", route = FollowUpRoute.STEER, activeTurn = "childTurn", options = elevated))
+        val steered = checkNotNull(parent.child("root", null, saved))
+        runCurrent()
+        val beforeSteer = gateway.followUps
+        steered.retry()
+        runCurrent()
+        assertEquals(beforeSteer + 1, gateway.followUps)
+        assertEquals(Draft(options = elevated), vault.read("user", "mac", sideKey))
+        steered.close()
+        vault.write("user", "mac", sideKey, Draft("retry-reject", "req-r", "discussion", options = elevated))
+        rejectSide = true
+        val rejectedReplay = checkNotNull(parent.child("root", null, saved))
+        runCurrent()
+        val beforeReplay = calls.size
+        rejectedReplay.retry()
+        runCurrent()
+        assertEquals(beforeReplay + 1, calls.size)
+        assertEquals(Problem.SEND, rejectedReplay.chat.value.problem)
+        rejectedReplay.retry()
+        rejectedReplay.send()
+        runCurrent()
+        assertEquals(beforeReplay + 1, calls.size)
+        assertEquals("fullAccess", rejectedReplay.chat.value.confirmPermission)
+        assertTrue(gateway.requests.isEmpty())
+    }
+
+    @Test fun deletingRootClearsOnlyItsSideDraftsAcrossGenerations() = runTest {
+        val parent = Conversation(backgroundScope, gateway, vault, "user", "mac",
+            SessionSummary("root", "chat", 0, false, "kernel")) { fail() }
+        runCurrent()
+        val draft = SideParent("root", 1, null).key(null)
+        val reply = SideParent("root", 2, null).key("reply")
+        val other = SideParent("root/1", 1, null).key("other")
+        for (key in listOf(draft, reply, other)) vault.write("user", "mac", key, Draft("keep"))
+        vault.write("user", "pc", draft, Draft("pc"))
+        parent.deleted()
+        runCurrent()
+        assertEquals(Draft(), vault.read("user", "mac", draft))
+        assertEquals(Draft(), vault.read("user", "mac", reply))
+        assertEquals("keep", vault.read("user", "mac", other).text)
+        assertEquals("pc", vault.read("user", "pc", draft).text)
+    }
+
+    @Test fun onlyFreshFinalAnswersMarkRepliesAndAppendIsExplicit() = runTest {
+        val saved = SideChat("side", "Plan", SessionChild.Status.COMPLETED, 1, "model", "demo", null, "askForApproval")
+        var rows = listOf(saved)
+        var history = Snapshot(listOf(Message("partial", "t", false, "progress")), null, false, false, false, setOf("t"))
+        val service = object : Gateway by gateway {
+            override suspend fun sideChats(sessionId: String) = rows
+            override suspend fun snapshot(sessionId: String) = history
+        }
+        val directory = SideDirectory(service, "parent")
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        rows = listOf(saved.copy(statusAt = 2))
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        history = history.copy(messages = listOf(Message("done", "t", false, "answer",
+            reply = ReplyInfo(null, null, null, null, null, null))))
+        rows = listOf(saved.copy(statusAt = 3))
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        history = history.copy(messages = listOf(Message("new", "t2", false, "answer",
+            reply = ReplyInfo(3000, null, null, null, null, null))), completedTurnIds = setOf("t", "t2"))
+        directory.refresh()
+        assertEquals(setOf(saved.id), directory.unread)
+        directory.observed(saved.id, history)
+        directory.refresh()
+        assertTrue(directory.unread.isEmpty())
+        assertNull(history.copy(interrupted = true).finalAnswer())
+        val main = Chat("main", history, draft = "keep", loading = false)
+        assertEquals("keep\n\n> /clear", main.withAnswer(" /clear"))
+        assertNull(main.copy(pending = "sent").withAnswer("answer"))
+        assertNull(main.copy(draft = "keep\n\nanswer").withAnswer("answer"))
+    }
 
     @Test fun staleUploadRestoresEditableDraftAndProjectDraftsDoNotLeak() = runTest {
         val project = SessionProject("folder", "Project", "/folder", 0, true)

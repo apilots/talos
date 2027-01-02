@@ -109,10 +109,8 @@ internal class ComputerGateway(
         if (sessionId.isBlank() || sessionId == "." || sessionId == "..") fail(INVALID_REQUEST)
     }
 
-    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
-                              projectId: String?, attachments: List<Attachment>,
-                              activation: ModeActivation?, options: ProviderOptions?, gitPlacement: GitPlacement?): Admission {
-        validateSession(sessionId)
+    private suspend fun checkedInput(text: String, projectId: String?, attachments: List<Attachment>,
+                                     activation: ModeActivation? = null): JsonObject {
         if (text.isBlank() && attachments.isEmpty()) fail(INVALID_REQUEST)
         if (projectId?.isBlank() == true || attachments.distinctBy { it.id }.size != attachments.size) fail(INVALID_REQUEST)
         try {
@@ -122,6 +120,39 @@ internal class ComputerGateway(
         } catch (e: TalosException) {
             throw TalosException(e.reason, e.code, attachmentCheckFailed = true)
         }
+        return buildJsonObject {
+            putJsonArray("content") {
+                if (activation != null) addMode(activation, nodeId) else if (text.isNotBlank()) addJsonObject {
+                    put("type", "text")
+                    put("text", text)
+                }
+                addAttachments(attachments)
+            }
+        }
+    }
+
+    override suspend fun askSide(rootId: String, sideId: String?, requestId: String, text: String,
+                                 projectId: String?, attachments: List<Attachment>, options: ProviderOptions?): SideTurn {
+        validateSession(rootId)
+        sideId?.let(::validateSession)
+        if (sideId == rootId || requestId.isBlank() || (options != null && options.provider != "kernel")) fail(INVALID_REQUEST)
+        val input = checkedInput(text, projectId, attachments)
+        val result = http.api.sessionSideChat(buildJsonObject {
+            put("sessionId", rootId)
+            put("sideId", sideId)
+            put("clientRequestId", requestId)
+            put("input", input)
+            putProviderOptions(true, options, attachments, side = true)
+        }).read<Identity>()
+        if (result.sessionId in setOf(rootId, ".", "..") || result.sessionId.isBlank()) fail()
+        return SideTurn(result.sessionId, result.checked(sideId ?: result.sessionId))
+    }
+
+    override suspend fun send(sessionId: String, requestId: String, text: String, newSession: Boolean,
+                              projectId: String?, attachments: List<Attachment>,
+                              activation: ModeActivation?, options: ProviderOptions?, gitPlacement: GitPlacement?): Admission {
+        validateSession(sessionId)
+        val input = checkedInput(text, projectId, attachments, activation)
         val body = buildJsonObject {
             put("nodeId", nodeId)
             put("sessionId", sessionId)
@@ -132,15 +163,7 @@ internal class ComputerGateway(
                 put("currentDirectory", JsonNull)
             }
             if (gitPlacement != null) addGitPlacement(gitPlacement, newSession, projectId)
-            putJsonObject("input") {
-                putJsonArray("content") {
-                    if (activation != null) addMode(activation, nodeId) else if (text.isNotBlank()) addJsonObject {
-                        put("type", "text")
-                        put("text", text)
-                    }
-                    addAttachments(attachments)
-                }
-            }
+            put("input", input)
         }
         return http.api.turnStart(body).turnAdmission(sessionId)
     }

@@ -3,6 +3,13 @@ import Foundation
 public protocol SessionReading: Sendable {
     func snapshot(sessionID: String) async throws -> SessionSnapshot
     func updates(sessionID: String, after: String?) -> AsyncThrowingStream<SessionSnapshot, Error>
+    func updates(sessionID: String, after: String?, keepListening: Bool) -> AsyncThrowingStream<SessionSnapshot, Error>
+}
+
+public extension SessionReading {
+    func updates(sessionID: String, after: String?, keepListening: Bool) -> AsyncThrowingStream<SessionSnapshot, Error> {
+        updates(sessionID: sessionID, after: after)
+    }
 }
 
 /// A single account and Computer. A new scope requires a new client.
@@ -37,11 +44,14 @@ public struct SessionSummary: Identifiable, Equatable, Codable, Sendable {
     public let providerKind: String
     public let projectID: String?
 
+    public let sessionKind: String?
+
     /// Absent when this response did not report a pin state.
     public let pinned: Bool?
 
     public init(id: String, title: String, lastActivity: Date, hasActiveTurn: Bool, providerKind: String,
-                projectID: String? = nil, pinned: Bool? = nil) {
+                projectID: String? = nil, pinned: Bool? = nil, sessionKind: String? = nil) {
+        self.sessionKind = sessionKind
         self.pinned = pinned
         self.id = id
         self.title = title
@@ -58,11 +68,13 @@ public struct TurnProcessTiming: Equatable, Sendable {
     public let startedAt: Date?
     public let durationMS: UInt64?
     public let outcome: Outcome
+    public let endedNormally: Bool
 
-    public init(startedAt: Date? = nil, durationMS: UInt64? = nil, outcome: Outcome = .worked) {
+    public init(startedAt: Date? = nil, durationMS: UInt64? = nil, outcome: Outcome = .worked, endedNormally: Bool = true) {
         self.startedAt = startedAt
         self.durationMS = durationMS
         self.outcome = outcome
+        self.endedNormally = endedNormally
     }
 }
 

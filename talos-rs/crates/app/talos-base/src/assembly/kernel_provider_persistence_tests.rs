@@ -585,14 +585,23 @@ async fn open_service(
     provider: KernelAgentProvider,
     storage: Arc<talos_storage::SqliteStorage>,
 ) -> TalosService {
-    let config = test_config(root);
-    let workspace = config.resolve_workspace("default", "user-1").unwrap();
-    std::fs::create_dir_all(&workspace.root).unwrap();
     let journal = Arc::new(
         SqliteExecutionStore::open(&root.join("execution.sqlite"))
             .await
             .unwrap(),
     );
+    service_with_journal(root, provider, storage, journal).await
+}
+
+async fn service_with_journal(
+    root: &Path,
+    provider: KernelAgentProvider,
+    storage: Arc<talos_storage::SqliteStorage>,
+    journal: Arc<SqliteExecutionStore>,
+) -> TalosService {
+    let config = test_config(root);
+    let workspace = config.resolve_workspace("default", "user-1").unwrap();
+    std::fs::create_dir_all(&workspace.root).unwrap();
     let session_store = Arc::new(SqliteSessionStore::new(storage.clone()).await.unwrap());
     let project_store = Arc::new(SqliteProjectStore::new(storage.clone()).await.unwrap());
     let node_store = Arc::new(SqliteNodeStore::new(&storage));

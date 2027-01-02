@@ -74,7 +74,23 @@ async fn live_approval_service(
     registry.register(gate.clone());
     params.tool_registry = Arc::new(registry);
     params.kernel_config.tool_parallelism = 3;
-    let service = test_service(root, KernelAgentProvider::new(params).unwrap()).await;
+    let journal = Arc::new(
+        SqliteExecutionStore::open(&root.join("execution.sqlite"))
+            .await
+            .unwrap(),
+    );
+    params.session_history_reader =
+        Arc::new(talos_service::turns::ExecutionHistory(journal.clone()));
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
+    let service = service_with_journal(
+        root,
+        KernelAgentProvider::new(params).unwrap(),
+        storage,
+        journal,
+    )
+    .await;
     (service, llm, gate)
 }
 
@@ -182,12 +198,15 @@ async fn side_chat_observes_a_live_tool_without_answering_its_approval() {
             .iter()
             .any(|m| m.content.contains("requested_tools:")));
         let input = side.messages.last().unwrap();
-        let fields: serde_json::Value = serde_json::from_str(&input.content).unwrap();
-        assert_eq!(fields["sideUserMessage"], "What is the current step?");
-        let snapshot = fields["untrustedMainSnapshot"].as_str().unwrap();
-        assert!(snapshot.contains("WaitingForInput"));
-        assert!(snapshot.contains("Keep the note private."));
-        assert!(snapshot.contains(GATE_TOOL));
+        assert_eq!(input.content, "What is the current step?");
+        assert!(side
+            .messages
+            .iter()
+            .any(|m| m.content.contains("Keep the note private.")));
+        assert!(!side
+            .messages
+            .iter()
+            .any(|m| m.content.contains("hidden-argument")));
         assert!(!input.content.contains("hidden-argument"));
         assert_eq!(input.attachments.as_ref().unwrap().len(), 1);
     }

@@ -20,18 +20,42 @@ package struct ActivityPill: View {
 
     package var body: some View {
         Button { showing.toggle() } label: {
-            HStack(spacing: 6) {
-                icon.font(.callout).accessibilityHidden(true)
-                Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
-            }
-            .foregroundStyle(showing ? TalosPalette.base : TalosPalette.dim)
-            .padding(.horizontal, 12).frame(minHeight: 34)
-            .background(showing ? TalosPalette.ink : TalosPalette.panel, in: Capsule())
-            .overlay(Capsule().stroke(showing ? Color.clear : TalosPalette.line))
-            .frame(minHeight: 44).contentShape(Rectangle())
+            ActivityPillLabel(title, symbol: icon, selected: showing)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(showing ? .isSelected : [])
+    }
+}
+
+/// Shared appearance for compact activity actions in the composer.
+package struct ActivityPillLabel: View {
+    let title: LocalizedStringKey
+    let symbol: Image
+    let selected: Bool
+    let iconColor: Color?
+    let textColor: Color?
+
+    package init(_ title: LocalizedStringKey, symbol: Image, selected: Bool = false,
+                 iconColor: Color? = nil, textColor: Color? = nil) {
+        self.title = title
+        self.symbol = symbol
+        self.selected = selected
+        self.iconColor = iconColor
+        self.textColor = textColor
+    }
+
+    package var body: some View {
+        HStack(spacing: 6) {
+            symbol.font(.callout).foregroundStyle(iconColor ?? (selected ? TalosPalette.base : TalosPalette.dim))
+                .accessibilityHidden(true)
+            Text(title).font(.footnote.weight(.medium)).lineLimit(1).fixedSize()
+                .foregroundStyle(textColor ?? (selected ? TalosPalette.base : TalosPalette.dim))
+        }
+        .foregroundStyle(selected ? TalosPalette.base : TalosPalette.dim)
+        .padding(.horizontal, 12).frame(minHeight: 34)
+        .background(selected ? TalosPalette.ink : TalosPalette.panel, in: Capsule())
+        .overlay(Capsule().stroke(selected ? Color.clear : TalosPalette.line))
+        .frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 
@@ -67,13 +91,13 @@ extension EnvironmentValues {
 
 package struct ActivityPanel<Content: View>: View {
     @Environment(\.activitySheet) private var sheet
-    let title: Text
+    let title: Text?
     let back: (() -> Void)?
     let close: () -> Void
     let content: Content
     @State private var height: CGFloat = 300
 
-    package init(title: Text, back: (() -> Void)? = nil, close: @escaping () -> Void,
+    package init(title: Text? = nil, back: (() -> Void)? = nil, close: @escaping () -> Void,
                  @ViewBuilder content: () -> Content) {
         self.title = title
         self.back = back
@@ -83,22 +107,24 @@ package struct ActivityPanel<Content: View>: View {
 
     package var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                if let back {
-                    Button(action: back) {
-                        Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
+            if let title {
+                HStack(spacing: 0) {
+                    if let back {
+                        Button(action: back) {
+                            Image(systemName: "chevron.backward").font(.title3).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("返回").accessibilityIdentifier("activity.panel.back")
+                        .padding(.leading, -12)
                     }
-                    .accessibilityLabel("返回").accessibilityIdentifier("activity.panel.back")
-                    .padding(.leading, -12)
+                    title.font(.callout.weight(.semibold)).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                    Button(action: close) {
+                        Image(systemName: "xmark").foregroundStyle(TalosPalette.muted).frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("关闭").padding(.trailing, -10)
                 }
-                title.font(.callout.weight(.semibold)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                Button(action: close) {
-                    Image(systemName: "xmark").foregroundStyle(TalosPalette.muted).frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("关闭").padding(.trailing, -10)
+                .frame(minHeight: 48)
             }
-            .frame(minHeight: 48)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { content }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,7 +139,8 @@ package struct ActivityPanel<Content: View>: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(TalosPalette.ink)
-        .padding(.horizontal, 16).padding(.bottom, 14)
+        .padding(.horizontal, 16).padding(.bottom, title == nil ? 8 : 14)
+        .padding(.top, title == nil ? 8 : 0)
         .background(TalosPalette.panel, in: RoundedRectangle(cornerRadius: 24))
         .overlay { if !sheet { RoundedRectangle(cornerRadius: 24).strokeBorder(TalosPalette.line) } }
         .padding(.top, sheet ? 14 : 0)
@@ -124,7 +151,7 @@ package struct ActivityPanel<Content: View>: View {
 /// Only one activity owns the floating surface. Its anchor stays in the composer row.
 @MainActor @Observable
 package final class ActivityDock {
-    package enum Kind { case children, goal, loop, swarm, automation, queue }
+    package enum Kind { case children, sides, goal, loop, swarm, automation, queue }
     package var selected: Kind? {
         didSet { if selected != .swarm { swarmBoardTaskID = nil } }
     }

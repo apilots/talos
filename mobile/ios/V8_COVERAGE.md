@@ -59,7 +59,7 @@ The [control probe](TalosTests/AutomationControlAcceptance.swift) checks **T05**
 
 ### Limits of the current Gateway contract
 
-- Child Session execution stays read-only. There is no product SDK operation to send a stop message to a child. Root interruption must not be used as a substitute.
+- Delegated Subagent execution stays read-only. Only a user-created Side chat can stop its own Turn from its sheet. Root interruption must not be used as a substitute.
 - The Swarm owner decision accepts edits before confirmation. No Swarm stop command is exposed by the automation command resolver. A text request alone is not a cancellation receipt.
 - Clearing a Goal or stopping a Loop removes it from the active list. This does not establish a terminal state for the current Turn. Queue deletion applies only before delivery.
 
@@ -182,7 +182,7 @@ cover multitasking, signed-in tablet workflows or physical device installation.
 
 - The core probe covers the ordinary and Project Session paths, file staging and preview, search, pending-action priority, model settings and workspace reads. The [workspace probe](TalosTests/WorkspaceProbe.swift) checks scoped drafts and Computer resources.
 - The activities scenario covers parallel children, Goal and Loop controls and [queued input during approval](TalosTests/ChatProbe.swift). With two Computers it verifies policy isolation. The controls scenario separately verifies a live steering receipt, interruption, Goal resumption and maintenance pause and resume.
-- The shared Session view uses an independent child identity, event cursor and retry lifecycle. Only the parent exposes its composer and decision controls. Team conversations and Session children use separate entry points.
+- The shared Session view uses an independent child identity, event cursor and retry lifecycle. Delegated Subagents have no composer or decision controls. Side chats have independent controls. Team conversations and Session children use separate entry points.
 - For release, verify touch navigation, background and lock recovery, denial and cross-owner behavior on hardware. Record OS, locale, appearance and evidence per ID. Confirm the mobile push and login contracts (S07, Q04).  The live C10 run verified image-only and mixed messages and restored history on a compatible model.
 
 Desktop-owned administration such as enrollment, destructive project removal, provider keys, marketplace installation, workspace document editing and advanced schedules stays outside this checklist. See the [delivery gates](../../spec/feat-075-talos-mobile/design.md).

@@ -22,8 +22,8 @@ struct ConversationFooter<Content: View>: View {
 }
 
 extension View {
-    @ViewBuilder func transcriptTargets() -> some View {
-        if #available(iOS 18, *) {
+    @ViewBuilder func transcriptTargets(side: Bool = false) -> some View {
+        if #available(iOS 18, *), !side {
             self
         } else {
             scrollTargetLayout()
@@ -39,7 +39,9 @@ struct TranscriptViewport: ViewModifier {
     let outgoing: String?
     var failed = false
     var decision: PendingAction? = nil
+    var followSide = false
     var latestTeamReceipt: AgentReceipt? = nil
+    var sidePosition: Binding<String?>? = nil
     @State private var readingHistory = false
     @State private var position: String?
     @State private var away = false
@@ -55,7 +57,7 @@ struct TranscriptViewport: ViewModifier {
 
     private func transcript(_ content: Content) -> some View {
         ScrollViewReader { reader in
-            tracking(content)
+            positioned(content, reader: reader)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: outgoing) { _, text in
                     if text != nil {
@@ -98,10 +100,42 @@ struct TranscriptViewport: ViewModifier {
         }
     }
 
-    @ViewBuilder private func tracking(_ content: Content) -> some View {
+    @ViewBuilder private func positioned(_ content: Content, reader: ScrollViewProxy) -> some View {
+        if #available(iOS 18, *), let sidePosition {
+            tracking(content, reader: reader)
+                .scrollPosition(id: Binding(get: { sidePosition.wrappedValue }, set: { value in
+                    if readingHistory, let value { sidePosition.wrappedValue = value }
+                }), anchor: .top)
+                .onAppear { if sidePosition.wrappedValue != nil { readingHistory = true } }
+                .onChange(of: readingHistory) { _, value in
+                    if !value { sidePosition.wrappedValue = nil }
+                }
+        } else if let sidePosition {
+            tracking(content, reader: reader)
+                .onAppear {
+                    if let saved = sidePosition.wrappedValue {
+                        readingHistory = true
+                        position = saved
+                    }
+                }
+                .onChange(of: position) { _, value in
+                    guard let value else { return }
+                    sidePosition.wrappedValue = value == Self.end ? nil : value
+                }
+        } else { tracking(content, reader: reader) }
+    }
+
+    @ViewBuilder private func tracking(_ content: Content, reader: ScrollViewProxy) -> some View {
         if #available(iOS 18, *) {
             // A second position binding can overshoot the end as lazy rows resolve.
             content.defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
+                // A Side can shrink from full screen to half height as the keyboard dismisses.
+                // Keep following until the user scrolls up, including a later final-answer row.
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    followSide ? geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.height : 0
+                } action: { _, _ in
+                    if followSide && !readingHistory { reader.scrollTo(Self.end, anchor: .bottom) }
+                }
                 .onScrollPhaseChange { old, phase in
                     if phase == .interacting { readingHistory = true }
                     if phase == .idle && (old == .interacting || old == .decelerating) { readingHistory = away }
@@ -117,7 +151,7 @@ struct TranscriptViewport: ViewModifier {
             content.defaultScrollAnchor(.bottom)
                 .scrollPosition(id: $position, anchor: .bottom)
                 .onChange(of: loaded, initial: true) { _, ready in
-                    if ready { position = Self.end }
+                    if ready && sidePosition?.wrappedValue == nil { position = Self.end }
                 }
                 .onChange(of: position) { _, id in away = id != Self.end }
         }

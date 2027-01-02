@@ -40,6 +40,13 @@ impl SessionHistoryReader for KernelExecutionHistory {
     ) -> AgentFuture<'_, AgentResult<Vec<SessionHistoryReadTurn>>> {
         self.0.read(params)
     }
+    fn fork_messages(
+        &self,
+        session_id: String,
+    ) -> talos_agent::AgentFuture<'_, talos_agent::AgentResult<Vec<talos_agent_api::AgentMessage>>>
+    {
+        self.0.fork_messages(session_id)
+    }
     fn append_supplement(
         &self,
         supplement: talos_agent_api::trajectory::SessionHistorySupplement,

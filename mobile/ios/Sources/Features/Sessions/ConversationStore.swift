@@ -83,21 +83,39 @@ final class ConversationStore {
     private var dirty = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
+    var sideReadingPosition: String?
+    let sides = SideChats()
+    @ObservationIgnored weak var parent: ConversationStore?
+    let root: SideRoot?
+    var isSide: Bool { root != nil }
+    let isStandard: Bool
+    private(set) var inheritedModel: SessionModel?
+    private(set) var inheritedEffort: String?
     let child: SessionChild?
     let primaryAgentID: String?
 
     init(scope: SessionScope, session: SessionSummary?, project: SessionProject? = nil,
-         initialMode: AutomationMode? = nil, child: SessionChild? = nil, primaryAgentID: String? = nil) {
+         initialMode: AutomationMode? = nil, child: SessionChild? = nil, primaryAgentID: String? = nil,
+         parent: ConversationStore? = nil, root: SideRoot? = nil, savedSide: SideChat? = nil) {
+        self.parent = parent
+        self.root = root
+        isStandard = session == nil || session?.sessionKind == "standard"
         self.primaryAgentID = primaryAgentID
         self.child = child
-        let owner = session == nil ? project?.id : session?.projectID
-        self.scope = scope.scoped(projectID: owner)
+        let owner = parent?.projectID ?? (session == nil ? project?.id : session?.projectID)
+        if let root {
+            self.scope = SessionScope(service: scope.service,
+                drafts: scope.drafts.sideDrafts(rootID: root.id, generation: root.generation),
+                computerName: scope.computerName, onUnauthorized: scope.onUnauthorized, onUnavailable: scope.onUnavailable)
+        } else {
+            self.scope = scope.scoped(projectID: owner)
+        }
         self.project = project?.id == owner ? project : nil
         self.projectID = owner
-        sessionID = child?.id ?? session?.id
+        sessionID = savedSide?.id ?? child?.id ?? session?.id
         automation = child == nil ? session.map { AutomationStore(service: scope.service, sessionID: $0.id) } : nil
-        boundProvider = session?.providerKind
-        title = child?.path ?? session?.title ?? "新会话"
+        boundProvider = root == nil ? session?.providerKind : "kernel"
+        title = savedSide?.title ?? child?.path ?? session?.title ?? "新会话"
         if child == nil { restoreDraft() }
         if creating, let initialMode, draft.mode == nil, draft.pending == nil {
             selectMode(initialMode)
@@ -320,7 +338,8 @@ final class ConversationStore {
     }
 
     var context: String { [project?.name, scope.computerName].compactMap { $0 }.joined(separator: " · ") }
-    var creating: Bool { sessionID == nil }
+    var creating: Bool { sessionID == nil && !isSide }
+    var usesDraftSettings: Bool { creating || isSide }
     private var draftSubmitted = false
     var provider: String { boundProvider ?? draft.provider }
     var providerName: String {
@@ -335,7 +354,7 @@ final class ConversationStore {
 
     var needsAccessConfirmation: Bool {
         // Inheritance leaves the wire override unset, even when the Computer grants full access.
-        guard creating, let mode = draft.permissionMode, confirmedMode != mode else { return false }
+        guard usesDraftSettings, let mode = draft.permissionMode, confirmedMode != mode else { return false }
         let baseline = defaultPermissionMode ?? .askForApproval
         return mode == .fullAccess || (mode == .approveForMe && baseline == .askForApproval)
     }
@@ -348,7 +367,7 @@ final class ConversationStore {
     }
 
     func selectPermission(_ mode: SessionPermissionMode?, confirmed: Bool = false) {
-        guard creating, !sending, scope.drafts.isCurrent, catalogReady,
+        guard usesDraftSettings, !sending, scope.drafts.isCurrent, catalogReady,
               mode.map(permissionModes.contains) ?? true,
               mode == nil || mode != draftPermissionMode || needsAccessConfirmation,
               confirmed || !requiresAccessConfirmation(for: mode) else { return }
@@ -371,7 +390,7 @@ final class ConversationStore {
     }
 
     var attachmentKinds: [String] {
-        guard creating else { return existingAttachmentKinds }
+        guard usesDraftSettings else { return existingAttachmentKinds }
         guard let model = draft.model else { return defaultAttachmentKinds }
         return models.first(where: { $0.id == model.id })?.attachmentKinds ?? []
     }
@@ -405,7 +424,42 @@ final class ConversationStore {
             approval.acknowledged || snapshot?.cancellationRequested == true)
     }
 
+    func loadSidePreferences(_ service: any SessionPreferencesServing) async {
+        guard let root, scope.drafts.isCurrent else { return }
+        catalogRevision += 1
+        let revision = catalogRevision
+        catalogLoading = true
+        catalogFailure = nil
+        defer { if revision == catalogRevision { catalogLoading = false } }
+        do {
+            let current = try await preferenceReader.read(service, sessionID: root.id, provider: provider)
+            guard revision == catalogRevision, !Task.isCancelled else { return }
+            configureSide(current)
+        } catch {
+            guard revision == catalogRevision, !Task.isCancelled, scope.drafts.isCurrent else { return }
+            catalogFailure = scope.explain(error, fallback: "暂时无法读取模型列表。")
+        }
+    }
+
+    func configureSide(_ preferences: SessionPreferences) {
+        guard let root, preferences.sessionID == root.id, scope.drafts.isCurrent else { return }
+        let saved = parent?.sides.rows.first { $0.id == sessionID }
+        models = preferences.models.map(\.model)
+        let selection = saved?.model ?? preferences.selected
+        inheritedModel = models.first { $0.id == selection.id } ?? selection
+        inheritedEffort = saved == nil ? preferences.effort : saved?.effort
+        defaultAttachmentKinds = inheritedModel?.attachmentKinds ?? []
+        permissionModes = preferences.permissionModes
+        defaultPermissionMode = saved?.permission ?? preferences.effectiveMode
+        catalogReady = true
+    }
+
     var canSend: Bool {
+        if Self.sideQuestion(draft.text) != nil { return canOpenSide }
+        if let root {
+            guard parent?.sideRoot == root else { return false }
+            if snapshot?.activeTurnID == nil && (needsAccessConfirmation || hasUnavailablePermission) { return false }
+        }
         guard child == nil, !teamInputLocked, snapshot?.runningCompaction == nil else { return false }
         let hasText = !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         guard project?.available != false, loadedDraft, draft.failed != true,
@@ -424,7 +478,7 @@ final class ConversationStore {
             return draft.pendingTurnID == nil || timelineFailure != nil
         }
         guard timelineFailure == nil else { return false }
-        if !creating { return snapshot != nil }
+        if !creating { return snapshot != nil || (isSide && sessionID == nil) }
         return true
     }
 
@@ -447,7 +501,7 @@ final class ConversationStore {
     }
 
     func canStart(_ mode: AutomationMode) -> Bool {
-        guard primaryAgentID == nil, project?.available != false else { return false }
+        guard !isSide, primaryAgentID == nil, project?.available != false else { return false }
         guard !creating else { return true }
         return (mode == .goal ? automation?.canStartGoal : automation?.canStartLoop) == true
     }
@@ -507,7 +561,7 @@ final class ConversationStore {
     }
 
     func selectModel(_ model: SessionModel?) {
-        guard creating, !sending, draft.model != model, model == nil || models.contains(where: { $0 == model }) else { return }
+        guard usesDraftSettings, !sending, draft.model != model, model == nil || models.contains(where: { $0 == model }) else { return }
         draft.model = model
         draft.effort = model?.defaultEffort
         catalogFailure = nil
@@ -515,7 +569,7 @@ final class ConversationStore {
     }
 
     func setEffort(_ effort: String) {
-        guard creating, !sending, draft.effort != effort, draft.model?.efforts.contains(effort) == true else { return }
+        guard usesDraftSettings, !sending, draft.effort != effort, draft.model?.efforts.contains(effort) == true else { return }
         draft.effort = effort
         edit()
     }
@@ -544,7 +598,7 @@ final class ConversationStore {
         guard child == nil, sessionID == id, scope.drafts.isCurrent else { throw CancellationError() }
         saveTask?.cancel()
         dirty = false
-        try scope.drafts.save(SessionDraft(), for: id)
+        try scope.drafts.removeSession(id)
     }
 
     func flush() {
@@ -678,6 +732,10 @@ final class ConversationStore {
     func send() async {
         guard child == nil else { return }
         guard canSend else { return }
+        if let question = Self.sideQuestion(draft.text) {
+            openSide(question: question)
+            return
+        }
         let destination = sessionID
         let activeTurn = snapshot?.activeTurnID
         let expectedRoute = followUpRoute
@@ -696,7 +754,7 @@ final class ConversationStore {
         } else {
             let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             var activation: AutomationActivation?
-            if primaryAgentID == nil, draft.mode != nil || text.hasPrefix("/") {
+            if !isSide, primaryAgentID == nil, draft.mode != nil || text.hasPrefix("/") {
                 do {
                     let resolved = try await scope.service.resolveSubmission(text: text, mode: draft.mode)
                     guard !Task.isCancelled, scope.drafts.isCurrent else { return }
@@ -753,13 +811,14 @@ final class ConversationStore {
                     return
                 }
             }
+            let applySettings = usesDraftSettings && activeTurn == nil
             request = TurnSubmission(
-                sessionID: destination ?? UUID().uuidString.lowercased(),
+                sessionID: destination ?? root?.id ?? UUID().uuidString.lowercased(),
                 requestID: UUID().uuidString.lowercased(), text: text,
                 providerKind: creating ? provider : nil,
-                model: creating ? draft.model : nil, effort: creating ? draft.effort : nil,
+                model: applySettings ? draft.model : nil, effort: applySettings ? draft.effort : nil,
                 projectID: projectID, gitPlacement: creating ? draft.gitPlacement : nil,
-                activation: activation, permissionMode: creating ? draft.permissionMode : nil,
+                activation: activation, permissionMode: applySettings ? draft.permissionMode : nil,
                 attachments: draft.attachments, followUpTurnID: activeTurn
             )
             draft.pending = request
@@ -771,10 +830,22 @@ final class ConversationStore {
             if request.followUpTurnID != nil {
                 guard let service = scope.service as? any FollowUpServing, let expectedRoute else { return }
                 let route: FollowUpRoute = request.activation == nil ? expectedRoute : .queue
-                let receipt = try await service.followUp(request, route: route)
+                let receipt: FollowUpReceipt
+                if let root {
+                    guard parent?.sideRoot == root, let sides = service as? any SideChatServing else { return }
+                    receipt = try await sides.followUpSide(rootID: root.id, submission: request, route: route)
+                } else {
+                    receipt = try await service.followUp(request, route: route)
+                }
                 guard scope.drafts.isCurrent else { return }
                 guard consumeReceipt(request) else { return }
-                draft = SessionDraft()
+                var next = SessionDraft()
+                if isSide {
+                    next.model = draft.model
+                    next.effort = draft.effort
+                    next.permissionMode = draft.permissionMode
+                }
+                draft = next
                 if case .queued = receipt {
                     // A queue receipt can contain scheduled messages without their source.
                     // Keep the live timeline attached and read back only the user queue.
@@ -784,6 +855,15 @@ final class ConversationStore {
                     followUpReceipt = receipt
                     refresh()
                 }
+                return
+            }
+            if let root {
+                guard let service = scope.service as? any SideChatServing, parent?.sideRoot == root else { return }
+                let reply = try await service.askSide(rootID: root.id, sideID: destination, submission: request)
+                guard scope.drafts.isCurrent, parent?.sideRoot == root, reply.sessionID != root.id,
+                      destination == nil || destination == reply.sessionID else { return }
+                admit(request, turnID: reply.turnID, messageID: nil, sideID: reply.sessionID)
+                parent?.sides.admitted(reply.sessionID)
                 return
             }
             let response: TurnAdmission
@@ -853,9 +933,18 @@ final class ConversationStore {
         return true
     }
 
-    private func admit(_ request: TurnSubmission, turnID: String, messageID: String?) {
+    private func admit(_ request: TurnSubmission, turnID: String, messageID: String?, sideID: String? = nil) {
         guard consumeReceipt(request) else { return }
-        if creating {
+        if let sideID {
+            if sessionID == nil { title = String(displayText(request).prefix(64)) }
+            sessionID = sideID
+            if let model = request.model {
+                inheritedModel = model
+                inheritedEffort = request.effort
+                defaultAttachmentKinds = model.attachmentKinds
+            }
+            if let mode = request.permissionMode { defaultPermissionMode = mode }
+        } else if creating {
             sessionID = request.sessionID
             automation = AutomationStore(service: scope.service, sessionID: request.sessionID)
             title = String(displayText(request).prefix(40))
@@ -923,10 +1012,10 @@ final class ConversationStore {
         timelineFailure = nil
         let liveTeam = keepListening && primaryAgentID != nil
         var attempt = 0
-        while attempt <= 3 || liveTeam {
+        while attempt <= 3 || keepListening {
             guard valid() else { return }
             do {
-                if !liveTeam || snapshot == nil { syncing = true }
+                if !keepListening || snapshot == nil { syncing = true }
                 var current = try await scope.service.snapshot(sessionID: id)
                 guard valid() else { return }
                 if liveTeam, let turn = refreshHandoffTurn, let history = scope.service as? any SessionHistoryServing {
@@ -953,14 +1042,14 @@ final class ConversationStore {
                 // Admission can precede history. Re-read the baseline during that gap
                 // instead of waiting on a stream that may never produce a frame.
                 let awaitingAdmission = acceptedTurnID != nil || draft.pendingTurnID != nil
-                guard liveTeam || current.activeTurnID != nil || awaitingAdmission else { return }
-                if current.activeTurnID != nil || (liveTeam && !awaitingAdmission) {
-                    for try await update in scope.service.updates(sessionID: id, after: current.lastEventID) {
+                guard keepListening || current.activeTurnID != nil || awaitingAdmission else { return }
+                if current.activeTurnID != nil || (keepListening && !awaitingAdmission) {
+                    for try await update in scope.service.updates(sessionID: id, after: current.lastEventID, keepListening: keepListening) {
                         guard valid() else { return }
-                        if liveTeam && attempt > 0 && update != snapshot { attempt = 0 }
+                        if keepListening && attempt > 0 && update != snapshot { attempt = 0 }
                         restoringTeamHistory = false
                         receive(update)
-                        if !liveTeam && update.activeTurnID == nil {
+                        if !keepListening && update.activeTurnID == nil {
                             if acceptedTurnID == nil && draft.pendingTurnID == nil { return }
                             break
                         }
@@ -968,7 +1057,7 @@ final class ConversationStore {
                 }
                 guard valid() else { return }
                 // Admission gaps and clean idle EOFs require another read, not a connection warning.
-                if liveTeam {
+                if keepListening {
                     reconnecting = snapshot?.activeTurnID != nil
                     if !reconnecting { attempt = 0 }
                 }
@@ -976,15 +1065,15 @@ final class ConversationStore {
                 guard valid() else { return }
                 syncing = false
                 if let serviceError = error as? ServiceError, serviceError != .network,
-                   !(liveTeam && (serviceError == .unavailable || (serviceError == .invalidResponse && attempt < 3))) {
+                   !(keepListening && (serviceError == .unavailable || (serviceError == .invalidResponse && attempt < 3))) {
                     timelineFailure = scope.explain(error, fallback: "暂时无法读取会话。")
                     return
                 }
-                if liveTeam { reconnecting = true }
+                if keepListening { reconnecting = true }
             }
             guard valid() else { return }
-            if attempt >= 3 && liveTeam { timelineFailure = "连接已中断，请刷新会话。" }
-            if attempt < 3 || liveTeam {
+            if attempt >= 3 && keepListening { timelineFailure = "连接已中断，请刷新会话。" }
+            if attempt < 3 || keepListening {
                 do { try await Task.sleep(for: .seconds(1 << min(attempt, 4))) } catch { return }
             }
             attempt += 1
@@ -1007,6 +1096,9 @@ final class ConversationStore {
                 snapshot = snapshot.map { state.preservingHistory(from: $0) } ?? state
             }
             approval.reconcile(state, sessionID: sessionID)
+            if let sessionID, parent?.sides.destination?.store === self {
+                parent?.sides.markSeen(sessionID, snapshot: state)
+            }
         }
         if let id = acceptedTurnID, contains(id) {
             // A turn ID can arrive before the user message in either kind of chat.

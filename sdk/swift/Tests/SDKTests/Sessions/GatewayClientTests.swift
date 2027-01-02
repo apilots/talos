@@ -207,7 +207,9 @@ private final class SessionProtocol: URLProtocol, @unchecked Sendable {
             send(body, type: "application/json", status: 410)
             client?.urlProtocolDidFinishLoading(self)
             return
-        case ("GET", "/v1/sessions/s/events") where url.query == "after_event_id=offset%2B8" ||
+        case ("GET", "/v1/sessions/s/events") where
+            (url.host == "side.test" && url.query == "after_event_id=offset%2B8&close_when_idle=false") ||
+            (url.host == "sessions.test" && url.query == "after_event_id=offset%2B8") ||
             (url.host == "expired.test" && url.query == nil):
             send("event: timeline/message/block/delta\ndata: \(Self.delta)\n\n", type: "text/event-stream")
             // Keep the stream alive until the observer cancels.
@@ -433,14 +435,14 @@ struct GatewayClientTests {
         #expect(throws: ServiceError.invalidRequest) { try GatewayClient.startBody(bad, nodeID: "mac") }
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: ["sessions.test", "expired.test"])
+    @Test(.timeLimit(.minutes(1)), arguments: ["sessions.test", "expired.test", "side.test"])
     func restoresAndStreamsText(host: String) async throws {
         let client = service(host: host)
         let snapshot = try await client.snapshot(sessionID: "s")
         #expect(snapshot.messages.map(\.text) == ["Hi", "Hel"])
         #expect(snapshot.activeTurnID == "t")
         #expect(snapshot.completedTurnIDs == ["prior"])
-        for try await update in client.updates(sessionID: "s", after: snapshot.lastEventID) {
+        for try await update in client.updates(sessionID: "s", after: snapshot.lastEventID, keepListening: host == "side.test") {
             guard update.lastEventID == "offset+9" else { continue }
             #expect(update.messages.map(\.text) == ["Hi", "Hello"])
             return

@@ -62,7 +62,7 @@ public struct GatewayClient: SessionServing {
         return SessionSummary(id: id, title: row.title,
                               lastActivity: Date(timeIntervalSince1970: Double(row.lastActivity) / 1000),
                               hasActiveTurn: state.activeTurn != nil, providerKind: row.providerKind.rawValue,
-                              projectID: row.projectId.value, pinned: row.pinned)
+                              projectID: row.projectId.value, pinned: row.pinned, sessionKind: row.sessionKind.rawValue)
     }
 
     public func list(cursor: String?) async throws -> SessionPage {
@@ -283,12 +283,13 @@ private struct ListResponse: Decodable {
         let providerKind: String
         let boundAgentId: String?
         let projectId: String?
+        let sessionKind: String?
         let pinned: Bool?
 
         func summary(ordinaryOnly: Bool = false) -> SessionSummary {
             SessionSummary(id: id, title: title, lastActivity: Date(timeIntervalSince1970: Double(lastActivity) / 1000),
                            hasActiveTurn: hasActiveTurn, providerKind: providerKind,
-                           projectID: ordinaryOnly ? nil : projectId, pinned: pinned)
+                           projectID: ordinaryOnly ? nil : projectId, pinned: pinned, sessionKind: sessionKind)
         }
     }
     let sessions: [Row]

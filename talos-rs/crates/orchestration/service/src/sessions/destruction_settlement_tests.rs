@@ -151,6 +151,7 @@ impl Fixture {
             crate::test_support::canonical_user_admission(identity.clone(), input.clone(), 1, true);
         let command = AgentExecutionCommand::Run {
             params: Box::new(AgentRunParams {
+                child_start: None,
                 agent_origin: None,
                 session_input: None,
                 context,

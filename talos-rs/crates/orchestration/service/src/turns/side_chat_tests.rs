@@ -58,15 +58,6 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .is_err());
     let store = service.turns.core.execution_store().unwrap();
     let scope = store.session_scope(id).await.unwrap().unwrap();
-    let generation = store.history_generation(&scope).await.unwrap().unwrap();
-    let (source, live) = service
-        .turns
-        .side_progress(&scope, generation)
-        .await
-        .unwrap();
-    assert_eq!(source, parent);
-    assert!(live.contains("main task") && live.contains("Running"));
-    assert!(live.len() <= budget && live.contains("Truncated: true"));
     let turn = send(first.clone()).await.unwrap();
     assert_eq!(send(first).await.unwrap(), turn);
     assert!(send(ask(None, "q1", "changed"))
@@ -149,7 +140,8 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
     let initial = service.get_session(&actor, id).await.unwrap();
     assert_eq!(data[0].model_selection, initial.model_selection);
     let saved = store.side_context(&turn.session_id, id).await.unwrap();
-    assert!(saved.tree_identity.side().unwrap().progress.is_empty());
+    let inherited = store.fork_messages(&turn.session_id).await.unwrap();
+    assert!(inherited.iter().any(|m| m.turn_id == parent.turn_id));
     assert_eq!(
         Some(data[0].side.as_ref().unwrap().effective_mode),
         saved.permission_mode
@@ -160,13 +152,10 @@ async fn side_chat_is_private_replayable_and_survives_parent_settlement() {
         .is_err());
     stop(turn.clone()).await.unwrap();
     stop(parent.clone()).await.unwrap();
-    let (source, progress) = service
-        .turns
-        .side_progress(&scope, generation)
-        .await
-        .unwrap();
-    assert_eq!(source, parent);
-    assert!(progress.contains("idle") && progress.matches("main task").count() == 1);
+    assert_eq!(
+        store.fork_messages(&turn.session_id).await.unwrap(),
+        inherited
+    );
     let selection = talos_types::ModelSelection::new(
         talos_types::ModelRef {
             provider: "anthropic".into(),

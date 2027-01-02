@@ -40,7 +40,7 @@ struct SessionComposer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if store.creating && store.needsAccessConfirmation {
+            if store.usesDraftSettings && store.needsAccessConfirmation {
                 Button("确认权限模式") { choosingModel = true }
                     .font(.footnote.weight(.medium)).foregroundStyle(TalosPalette.gold)
                     .frame(minHeight: 44)
@@ -111,7 +111,7 @@ struct SessionComposer: View {
                         }
                     }.frame(minHeight: 44)
                 }
-                .disabled(store.sending || !established)
+                .disabled(store.sending || !established || (store.isSide && !idle))
                 .accessibilityLabel("Agent Provider 和模型，\(store.providerName)，\(modelLabel)")
                 .accessibilityIdentifier("session.model")
                 if store.creating, store.projectID != nil, memberName == nil {
@@ -126,7 +126,7 @@ struct SessionComposer: View {
                         Image(systemName: "person.2").font(.body).frame(width: 44, height: 44)
                     }
                     .accessibilityLabel("联系团队成员").accessibilityIdentifier("team.chat.peers")
-                } else if let mode = store.creating ? store.draftPermissionMode : preferences?.effectiveMode {
+                } else if let mode = store.usesDraftSettings ? store.draftPermissionMode : preferences?.effectiveMode {
                     Button { choosingModel = true } label: {
                         HStack(spacing: 4) {
                             Image(systemName: mode.symbol).font(.body)
@@ -137,7 +137,7 @@ struct SessionComposer: View {
                     }
                     .accessibilityLabel(mode.title)
                     .accessibilityIdentifier("session.permissions")
-                    .disabled(store.sending)
+                    .disabled(store.sending || (store.isSide && !idle))
                 }
                 if let stopAction, !store.canSend, !store.sending, !isComposing {
                     stopButton(stopAction)
@@ -177,7 +177,7 @@ struct SessionComposer: View {
     private var idle: Bool { !store.sending && store.snapshot?.activeTurnID == nil && !changingContext }
 
     private var canManageContext: Bool {
-        idle && memberName == nil && store.sessionID != nil && store.snapshot != nil &&
+        idle && !store.isSide && memberName == nil && store.sessionID != nil && store.snapshot != nil &&
             store.scope.management is any SessionContextManaging
     }
 
@@ -195,7 +195,7 @@ struct SessionComposer: View {
             store.composerResponse = nil
             confirmingClear = true
         case .compact: changeContext(.compact)
-        case .model, .goal, .loop: break // Handled by ComposerInput.
+        case .model, .goal, .loop, .side: break // Handled by ComposerInput.
         }
     }
 
@@ -211,6 +211,7 @@ struct SessionComposer: View {
     }
 
     private var sendLabel: LocalizedStringKey {
+        if ConversationStore.sideQuestion(store.draft.text) != nil { return "开始侧聊" }
         if store.draft.pending != nil { return "重试发送" }
         switch store.followUpRoute {
         case .queue: return "排队发送"
@@ -242,7 +243,7 @@ struct SessionComposer: View {
                 if store.sending {
                     ProgressView().tint(Color.primary)
                 } else {
-                    Image(systemName: store.followUpRoute == .queue ? SessionIcons.queue :
+                    Image(systemName: store.followUpRoute == .queue && ConversationStore.sideQuestion(store.draft.text) == nil ? SessionIcons.queue :
                           store.draft.pending == nil ? "arrow.up" : "arrow.clockwise")
                         .font(.headline.bold())
                         .foregroundStyle(store.canSend ? TalosPalette.base : TalosPalette.muted)
@@ -254,11 +255,11 @@ struct SessionComposer: View {
         .buttonStyle(.plain)
         .disabled(!store.canSend || isComposing)
         .accessibilityLabel(sendLabel)
-        .accessibilityIdentifier(memberName == nil ? "session.send" : "team.chat.send")
+        .accessibilityIdentifier(memberName != nil ? "team.chat.send" : (store.isSide ? "session.side.send" : "session.send"))
     }
 
     private var modelLabel: String {
-        if !store.creating {
+        if !store.usesDraftSettings {
             guard let preferences else { return store.providerName }
             let name = preferences.selected.name.isEmpty ? talosLocalized("默认", locale: locale) : preferences.selected.name
             return [name, preferences.effort.map(effortLabel)]
@@ -266,6 +267,9 @@ struct SessionComposer: View {
         }
         if store.catalogLoading && !store.sending {
             return talosLocalized("正在加载模型…", locale: locale)
+        }
+        if store.isSide, store.draft.model == nil, let model = store.inheritedModel {
+            return [model.name, store.inheritedEffort.map(effortLabel)].compactMap { $0 }.joined(separator: " · ")
         }
         guard let model = store.draft.model else {
             return store.provider == "kernel" ? talosLocalized("默认", locale: locale) : talosLocalized("\(store.providerName) · 默认", locale: locale)

@@ -25,7 +25,7 @@ import love.talos.ui.TalosColors
 
 internal enum class Panel { CHILDREN, SWARM, GOAL, LOOP, QUEUE }
 
-internal class SessionActivity(val gateway: Gateway, val id: String) {
+internal class SessionActivity(val gateway: Gateway, val id: String, val side: Boolean = false) {
     var open by mutableStateOf<Panel?>(null)
     var modes by mutableStateOf<ModeSnapshot?>(null)
     var policy by mutableStateOf<FollowUpPolicy?>(null)
@@ -110,7 +110,7 @@ internal fun SessionActivity.Observe(provider: String, version: Int, active: Boo
                     })
                 }
             }
-            while (isActive) {
+            while (!side && isActive) {
                 coroutineScope {
                     launch { load(Panel.GOAL) { modes = gateway.modes(id) } }
                     launch { load(Panel.CHILDREN) { children = gateway.subagents(id) } }
@@ -130,6 +130,7 @@ internal fun SessionActivity.Observe(provider: String, version: Int, active: Boo
 internal fun SessionActivity.ActivityBar(
     computer: String, provider: String, snapshot: Snapshot?, ready: Boolean, onRefresh: () -> Unit,
     loadAttachment: suspend (Attachment) -> ByteArray, resolveAttachment: suspend (String) -> Attachment,
+    sides: SideControls? = null,
 ) {
     val scope = rememberCoroutineScope()
     val active = snapshot?.activeTurnId
@@ -149,7 +150,7 @@ internal fun SessionActivity.ActivityBar(
     LaunchedEffect(pending, panel) {
         if (pending == 0 && panel == Panel.QUEUE) close()
     }
-    if (count > 0 || loops > 0 || goal != null || pending > 0 || swarm.tasks.any { it.status.isLive }) {
+    if (!sides?.rows.isNullOrEmpty() || count > 0 || loops > 0 || goal != null || pending > 0 || swarm.tasks.any { it.status.isLive }) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             @Composable
             fun pill(panel: Panel, title: String) {
@@ -164,6 +165,7 @@ internal fun SessionActivity.ActivityBar(
                     }
                 }
             }
+            if (sides != null && sides.rows.isNotEmpty()) SidePill(sides)
             if (pending > 0) {
                 val density = LocalDensity.current
                 var top by remember { mutableIntStateOf(0) }

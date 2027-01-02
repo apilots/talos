@@ -620,6 +620,7 @@ impl TurnService {
                 }
             }
             Ok(AgentRunParams {
+                child_start: None,
                 agent_origin: None,
                 session_input: None,
                 subagent_limit: None,

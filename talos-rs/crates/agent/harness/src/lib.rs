@@ -39,13 +39,6 @@ pub use {
 type RunConsumer =
     dyn Fn(AdmittedRun) -> agent_protocol::AgentFuture<'static, Completion> + Send + Sync;
 
-type SideProgress = dyn Fn(
-        agent_protocol::AgentSessionContext,
-        u64,
-    ) -> agent_protocol::AgentFuture<'static, talos_error::TalosResult<String>>
-    + Send
-    + Sync;
-
 /// Scoped handle over the shared gate, journal and queue. No consumer is
 /// retained by a Provider, the registry or the queue between invocations.
 #[derive(Clone)]
@@ -53,20 +46,13 @@ pub struct Execution {
     core: ExecutionCore,
     queue: queue::TurnQueue,
     consume: Arc<RunConsumer>,
-    side_progress: Option<Arc<SideProgress>>,
 }
 impl Execution {
-    pub fn new(
-        core: ExecutionCore,
-        queue: queue::TurnQueue,
-        consume: Arc<RunConsumer>,
-        side_progress: Option<Arc<SideProgress>>,
-    ) -> Self {
+    pub fn new(core: ExecutionCore, queue: queue::TurnQueue, consume: Arc<RunConsumer>) -> Self {
         Self {
             core,
             queue,
             consume,
-            side_progress,
         }
     }
 }

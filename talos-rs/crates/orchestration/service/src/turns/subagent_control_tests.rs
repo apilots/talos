@@ -24,6 +24,22 @@ async fn running_parent(
     AgentCaller,
     SubagentService,
 ) {
+    running_parent_with_history(mode, max_active, bound_agent_id, None).await
+}
+
+async fn running_parent_with_history(
+    mode: FakeMode,
+    max_active: u32,
+    bound_agent_id: Option<&str>,
+    history: Option<&str>,
+) -> (
+    tempfile::TempDir,
+    (Arc<tokio_util::sync::DropGuard>, Box<dyn Send>),
+    Arc<crate::turns::TurnService>,
+    String,
+    AgentCaller,
+    SubagentService,
+) {
     let home = tempfile::tempdir().unwrap();
     let mut config = talos_config::Config::default()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
@@ -110,6 +126,20 @@ async fn running_parent(
     };
     let mut parent = run_params(caller.turn_ref(), "p");
     parent.context.session.bound_agent_id = caller.bound_agent_id.clone();
+    if let Some(text) = history {
+        parent
+            .input
+            .blocks
+            .push(talos_agent_api::AgentMessageBlock {
+                block_id: "parent-input".into(),
+                status: talos_agent_api::AgentMessageBlockStatus::Completed,
+                content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+                    text: text.into(),
+                }),
+                started_at: 1,
+                completed_at: Some(1),
+            });
+    }
     let files = Arc::new(super::resources::tests::UnusedFiles);
     let guard = host
         .resources()
@@ -285,7 +315,187 @@ fn spawn_request(caller: &AgentCaller, name: &str) -> SpawnSubagentRequest {
         task_name: name.into(),
         prompt: "Review".into(),
         model_selection: None,
+        fork_turns: talos_types::ForkTurns::None,
+        call_id: None,
     }
+}
+
+fn contains_user_text(messages: &[talos_agent_api::AgentMessage], text: &str) -> bool {
+    messages.iter().any(|message| {
+        message.blocks.iter().any(|block| {
+            matches!(&block.content, AgentMessageBlockContent::UserContent(AgentUserContent::Text { text: value }) if value == text)
+        })
+    })
+}
+
+#[tokio::test]
+async fn spawn_history_is_optional_frozen_and_scoped_to_the_direct_caller() {
+    let (_home, _host, turns, _peer, caller, service) =
+        running_parent_with_history(FakeMode::Input, 20, None, Some("parent question")).await;
+    let mut none = spawn_request(&caller, "isolated");
+    none.fork_turns = ForkTurns::None;
+    let isolated = AgentControl::spawn(&service, none).await.unwrap();
+    assert!(service
+        .store
+        .fork_messages(&isolated.subagent.session_id)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let mut all = spawn_request(&caller, "inherited");
+    all.fork_turns = ForkTurns::All;
+    let inherited = AgentControl::spawn(&service, all).await.unwrap();
+    let messages = service
+        .store
+        .fork_messages(&inherited.subagent.session_id)
+        .await
+        .unwrap();
+    assert!(contains_user_text(&messages, "parent question"));
+
+    let scope = child_scope(&service, &inherited.subagent).await;
+    let child_service = SubagentService {
+        session: scope.clone(),
+        ..service.clone()
+    };
+    let mut nested = spawn_request(&child_caller(&inherited), "nested");
+    nested.fork_turns = ForkTurns::All;
+    let nested = AgentControl::spawn(&child_service, nested).await.unwrap();
+    let nested_messages = service
+        .store
+        .fork_messages(&nested.subagent.session_id)
+        .await
+        .unwrap();
+    assert!(contains_user_text(&nested_messages, "parent question"));
+    assert!(contains_user_text(&nested_messages, "Review"));
+
+    let page = talos_harness::read_events_from(
+        Some(&service.store),
+        None,
+        agent_protocol::AgentSessionEventsParams {
+            session: scope,
+            after_cursor: None,
+            limit: 64,
+        },
+    )
+    .await
+    .unwrap();
+    let visible: Vec<_> = page
+        .events
+        .into_iter()
+        .filter_map(|item| match item.event.payload {
+            AgentEventPayload::MessageCompleted(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert!(!contains_user_text(&visible, "parent question"));
+    assert_eq!(
+        service
+            .store
+            .fork_messages(&inherited.subagent.session_id)
+            .await
+            .unwrap(),
+        messages
+    );
+    interrupt_child(&child_service, &child_caller(&inherited), &nested.subagent).await;
+    interrupt_child(&service, &caller, &inherited.subagent).await;
+    interrupt_child(&service, &caller, &isolated.subagent).await;
+    let mut later = input_params(&caller.turn_ref(), "later");
+    later.bound_agent_id = None;
+    later.input.blocks.push(talos_agent_api::AgentMessageBlock {
+        block_id: "later-input".into(),
+        status: talos_agent_api::AgentMessageBlockStatus::Completed,
+        content: AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+            text: "later parent input".into(),
+        }),
+        started_at: 2,
+        completed_at: Some(2),
+    });
+    turns
+        .submit_input(later)
+        .await
+        .unwrap()
+        .permit
+        .consume()
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while service
+            .store
+            .active_turn_state(&caller.session_id)
+            .await
+            .unwrap()
+            .is_some()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        service
+            .store
+            .fork_messages(&inherited.subagent.session_id)
+            .await
+            .unwrap(),
+        messages
+    );
+}
+
+#[tokio::test]
+async fn bound_agent_cannot_request_history_inheritance() {
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
+    let mut request = spawn_request(&caller, "rejected");
+    request.fork_turns = ForkTurns::All;
+    assert!(AgentControl::spawn(&service, request)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::InvalidRequest));
+    assert!(AgentControl::list(
+        &service,
+        ListSubagentsRequest {
+            caller: caller.clone()
+        }
+    )
+    .await
+    .unwrap()
+    .children
+    .is_empty());
+    stop_parent(&turns, &peer, &caller).await;
+}
+
+#[tokio::test]
+async fn spawn_replays_the_same_call_and_rejects_changed_arguments() {
+    let (_home, _host, turns, peer, caller, service) =
+        running_parent(FakeMode::Input, 20, Some(TEST_AGENT_ID)).await;
+    let mut request = spawn_request(&caller, "review");
+    request.call_id = Some("runtime-call".into());
+    let (first, second) = tokio::join!(
+        AgentControl::spawn(&service, request.clone()),
+        AgentControl::spawn(&service, request.clone())
+    );
+    let first = first.unwrap();
+    assert_eq!(first, second.unwrap());
+    assert_eq!(
+        first,
+        AgentControl::spawn(&service, request.clone())
+            .await
+            .unwrap()
+    );
+    let mut changed = request.clone();
+    changed.prompt = "Different task".into();
+    assert!(AgentControl::spawn(&service, changed)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::IdempotencyConflict));
+    let mut changed = request;
+    changed.fork_turns = ForkTurns::All;
+    assert!(AgentControl::spawn(&service, changed)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::IdempotencyConflict));
+    interrupt_child(&service, &caller, &first.subagent).await;
+    stop_parent(&turns, &peer, &caller).await;
 }
 
 async fn interrupt_child(
@@ -511,11 +721,7 @@ async fn side_chat_reports_to_its_running_parent_and_denies_delegation() {
         path: "/root/side".parse().unwrap(),
         tree_root_session_id: parent.session_id.clone(),
         parent: parent.turn_ref(),
-        side: Some(talos_types::SideContext {
-            generation,
-            title: "Decision".into(),
-            progress: String::new(),
-        }),
+        side: Some(talos_types::SideContext { generation }),
     };
     let side = SubagentService {
         session: params.context.session.clone(),

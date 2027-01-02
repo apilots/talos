@@ -205,9 +205,7 @@ pub(super) fn project(turn: &AgentTurnRef, message: &AgentMessage) -> Option<Ses
     })
 }
 
-pub(in crate::turns) fn visible_text(
-    message: &AgentMessage,
-) -> Option<(SessionToolReadRole, String)> {
+fn visible_text(message: &AgentMessage) -> Option<(SessionToolReadRole, String)> {
     let role = match message.role {
         // Reports use the live User input channel but must retain agent lineage on forward.
         AgentMessageRole::User if message.is_subagent_report() => SessionToolReadRole::Agent,

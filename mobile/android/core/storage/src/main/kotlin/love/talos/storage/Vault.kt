@@ -26,6 +26,7 @@ interface Vault {
     suspend fun save(credential: Credential)
     suspend fun read(user: String, computer: String, session: String?): Draft
     suspend fun write(user: String, computer: String, session: String?, draft: Draft)
+    suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String)
     suspend fun clear()
 }
 
@@ -101,6 +102,18 @@ class DeviceVault(context: Context) : Vault {
                 .put("route", draft.route?.name).put("activeTurn", draft.activeTurn)
                 .put("options", encodeProviderOptions(draft.options)).put("git", draft.gitPlacement?.let(::encodeGit))
         put(route(user, computer, session), data)
+    }
+
+    override suspend fun removeSession(user: String, computer: String, rootKey: String, sidePrefix: String) = withContext(io) {
+        val edit = prefs.edit().remove(route(user, computer, rootKey))
+        for (key in prefs.all.keys) {
+            if (!key.startsWith("[")) continue
+            val path = JSONArray(key)
+            if (path.optString(0) == user && path.optString(1) == computer && path.optString(2).startsWith(sidePrefix)) {
+                edit.remove(key)
+            }
+        }
+        check(edit.commit())
     }
 
     override suspend fun clear() = withContext(io) {

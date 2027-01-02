@@ -4,4 +4,8 @@
     <string name="chat_queue_hint">Queue another message…</string>
     <string name="chat_steer_hint">Steer this conversation…</string>
     <string name="activity_failed">Could not refresh the task. Check its status before trying again.</string>
+    <string name="side_title">Side chat</string>
+    <string name="side_reply">New reply</string>
+    <string name="side_append">Add to main draft</string>
+    <string name="side_unavailable">Side chat unavailable</string>
 </resources>

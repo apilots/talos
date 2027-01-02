@@ -115,9 +115,9 @@ impl SqliteExecutionStore {
 
     pub async fn tree_identity(&self, session_id: &str) -> TalosResult<SessionTreeIdentity> {
         // A clear invalidates the entire private branch, including delegated descendants.
-        type TreeRow = (String, String, String, Option<i64>, Option<String>, bool);
+        type TreeRow = (String, String, String, Option<i64>, bool);
         let row: Option<TreeRow> = sqlx::query_as(
-            "SELECT c.root_id,c.agent_path,c.parent_json,c.side_generation,c.side_title,
+            "SELECT c.root_id,c.agent_path,c.parent_json,c.side_generation,
                 EXISTS (SELECT 1 FROM child_sessions side WHERE side.root_id=c.root_id
                     AND side.side_generation IS NOT NULL AND side.side_generation IS NOT s.generation
                     AND instr(c.agent_path || '/', side.agent_path || '/')=1)
@@ -128,15 +128,13 @@ impl SqliteExecutionStore {
         .fetch_optional(&self.pool)
         .await
         .map_err(database_error)?;
-        let Some((tree_root_session_id, path, parent, generation, title, stale)) = row else {
+        let Some((tree_root_session_id, path, parent, generation, stale)) = row else {
             return Ok(SessionTreeIdentity::Primary);
         };
-        let side = match (generation, title) {
-            (None, None) if !stale => None,
-            (Some(generation), Some(title)) if !stale => Some(talos_types::SideContext {
+        let side = match generation {
+            None if !stale => None,
+            Some(generation) if !stale => Some(talos_types::SideContext {
                 generation: generation as u64,
-                title,
-                progress: String::new(),
             }),
             _ => return Err(TalosError::authorization_denied()),
         };
@@ -146,6 +144,35 @@ impl SqliteExecutionStore {
             parent: decode(&parent)?,
             side,
         })
+    }
+
+    /// Return the current Side branch in descendant-first order.
+    pub async fn side_branch_ids(
+        &self,
+        root: &str,
+        side_id: &str,
+        scope: &AgentSessionContext,
+    ) -> TalosResult<Vec<String>> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT c.session_id FROM child_sessions c
+             JOIN child_sessions side ON side.root_id=c.root_id
+             JOIN sessions root ON root.session_key=side.root_id AND root.retired=0
+             WHERE side.root_id=? AND side.session_id=? AND side.side_generation=root.generation
+               AND side.user_id=? AND side.workspace_id=?
+               AND (c.agent_path=side.agent_path OR instr(c.agent_path, side.agent_path || '/')=1)
+             ORDER BY length(c.agent_path) DESC, c.session_id",
+        )
+        .bind(root)
+        .bind(side_id)
+        .bind(&scope.workspace.user_id)
+        .bind(&scope.workspace.workspace_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(database_error)?;
+        if !rows.iter().any(|id| id == side_id) {
+            return Err(TalosError::authorization_denied());
+        }
+        Ok(rows)
     }
 
     /// Require each caller to choose the child population it may observe.
@@ -179,8 +206,8 @@ impl SqliteExecutionStore {
         // Filter before pagination, including for exact-path agent operations.
         let rows:Vec<Row>=sqlx::query_as("SELECT c.session_id,c.agent_path,c.provider_kind,c.parent_json,c.model_json,c.created_at,c.last_activity,
             s.active_turn_id IS NOT NULL,c.user_id,c.workspace_id,
-            CASE WHEN ? THEN (SELECT CASE WHEN mode IS NOT NULL AND c.side_title IS NOT NULL
-                THEN json_object('title',c.side_title,'effectiveMode',mode) END
+            CASE WHEN ? THEN (SELECT CASE WHEN mode IS NOT NULL AND s.title IS NOT NULL
+                THEN json_object('title',s.title,'effectiveMode',mode) END
                 FROM (SELECT coalesce(json_extract(a.request_json,'$.params.context.permission_mode'),
                                       json_extract(a.request_json,'$.context.permission_mode')) AS mode
                       FROM turn_admissions a WHERE a.session_id=c.session_id AND a.generation=s.generation
@@ -365,11 +392,53 @@ impl SqliteExecutionStore {
         Ok(())
     }
 
-    pub(super) async fn register_tree_admission(
+    pub(super) async fn admit_session_tree(
+        tx: &mut Transaction<'_, Sqlite>,
+        session: &AgentSessionContext,
+        params: &agent_protocol::AgentRunParams,
+        at: i64,
+        generation: u64,
+        ranges: &mut Vec<super::turn::RecordRange>,
+    ) -> TalosResult<()> {
+        Self::register_tree_admission(
+            tx,
+            session,
+            &params.context,
+            at,
+            params.child_start.is_some(),
+        )
+        .await?;
+        if let Some(seed) = params
+            .child_start
+            .as_ref()
+            .and_then(|start| start.inherited.as_ref())
+        {
+            Self::publish_fork_context(tx, params, seed, ranges.remove(0)).await?;
+        }
+        if let (Some(limit), Some(tree_root_session_id)) = (
+            params.subagent_limit,
+            params.context.tree_identity.tree_root_session_id(),
+        ) {
+            let completed:i64=sqlx::query_scalar("SELECT COUNT(*) FROM execution_events WHERE session_id=? AND generation=? AND json_extract(settlement_json,'$.type')='finished'").bind(&session.session_id).bind(generation as i64).fetch_one(&mut **tx).await.map_err(database_error)?;
+            if completed == 0 {
+                let active:i64=sqlx::query_scalar("SELECT COUNT(DISTINCT s.session_key) FROM sessions s JOIN turn_admissions a ON a.session_id=s.session_key AND a.generation=s.generation AND a.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND json_extract(a.request_json,'$.params.context.tree_identity.tree_root_session_id')=?").bind(tree_root_session_id).fetch_one(&mut **tx).await.map_err(database_error)?;
+                if active >= i64::from(limit.get()) {
+                    return Err(TalosError::new(
+                        ErrorCode::SessionBudgetExceeded,
+                        "This Session has reached its active child Turn limit.",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn register_tree_admission(
         tx: &mut Transaction<'_, Sqlite>,
         session: &AgentSessionContext,
         context: &agent_protocol::AgentContext,
         at: i64,
+        creating: bool,
     ) -> TalosResult<()> {
         if session.session_kind == talos_types::SessionKind::Work {
             let root_id = context
@@ -414,14 +483,13 @@ impl SqliteExecutionStore {
             {
                 return Err(TalosError::authorization_denied());
             }
-            Some((side.generation as i64, side.title.as_str()))
+            Some(side.generation as i64)
         } else {
             None
         };
         // Remote admission may arrive through a peer predating tree import.
         // Validate the saved root even when there was no pre-registration.
-        // After cutover only a registered identity can admit. A late attempt
-        // cannot recreate a child already discarded by failed-start cleanup.
+        // Only trusted local creation may add a new delegated path after import.
         let root: Option<String> = sqlx::query_scalar(
             "SELECT binding_json FROM sessions WHERE session_key=? AND binding_json IS NOT NULL AND retired=0
              AND NOT EXISTS (SELECT 1 FROM child_sessions WHERE session_id=?)
@@ -431,8 +499,8 @@ impl SqliteExecutionStore {
         )
         .bind(tree_root_session_id)
         .bind(tree_root_session_id)
-        .bind(side.map(|s|s.0)).bind(side.map(|s|s.0)).bind(&context.project_id)
-        .bind(side.is_some())
+        .bind(side).bind(side).bind(&context.project_id)
+        .bind(side.is_some() || creating)
         .bind(tree_root_session_id)
         .bind(&session.session_id)
         .bind(tree_root_session_id)
@@ -463,6 +531,15 @@ impl SqliteExecutionStore {
             created_at: at.max(0) as u64,
             last_activity: at.max(0) as u64,
         };
+        if creating && side.is_none() {
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE session_key=? AND active_turn_id=? AND retired=0)"
+            ).bind(&parent.session_id).bind(&parent.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
+            if !live {
+                return Err(conflict());
+            }
+            return Self::import_subagents_in(tx, &root, None, vec![child], true).await;
+        }
         register(
             tx,
             session,
@@ -534,7 +611,7 @@ async fn register(
     root: &str,
     child: &ChildSession,
     admission: bool,
-    side: Option<(i64, &str)>,
+    side: Option<i64>,
 ) -> TalosResult<()> {
     let sub = &child.subagent;
     let parent_path = sub.path.parent().ok_or_else(conflict)?;
@@ -563,14 +640,13 @@ async fn register(
     }
     let result = sqlx::query(
         "INSERT INTO child_sessions(session_id,root_id,agent_path,provider_kind,user_id,workspace_id,
-            parent_json,model_json,created_at,last_activity,side_generation,side_title)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
+            parent_json,model_json,created_at,last_activity,side_generation)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET
            last_activity=CASE WHEN ? THEN MAX(last_activity, excluded.last_activity) ELSE last_activity END,
            model_json=CASE WHEN ? THEN excluded.model_json ELSE model_json END
          WHERE root_id=excluded.root_id AND agent_path=excluded.agent_path AND provider_kind=excluded.provider_kind
            AND user_id=excluded.user_id AND workspace_id=excluded.workspace_id
-           AND parent_json=excluded.parent_json AND side_generation IS excluded.side_generation
-           AND side_title IS excluded.side_title",
+           AND parent_json=excluded.parent_json AND side_generation IS excluded.side_generation",
     )
     .bind(&sub.session_id)
     .bind(root)
@@ -582,8 +658,7 @@ async fn register(
     .bind(child.model_selection.as_ref().map(encode).transpose()?)
     .bind(i64::try_from(child.created_at).map_err(|_| conflict())?)
     .bind(i64::try_from(child.last_activity).map_err(|_| conflict())?)
-    .bind(side.map(|s|s.0))
-    .bind(side.map(|s|s.1))
+    .bind(side)
     .bind(admission)
     .bind(admission)
     .execute(&mut **tx)
