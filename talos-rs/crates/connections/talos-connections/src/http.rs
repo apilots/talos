@@ -348,7 +348,11 @@ impl ConnectionsServer {
         &self,
         headers: &HeaderMap,
     ) -> TalosResult<RequestIdentity> {
-        let token = extract_bearer_token(headers)?;
+        self.authenticate_token(extract_bearer_token(headers)?)
+            .await
+    }
+
+    async fn authenticate_token(&self, token: &str) -> TalosResult<RequestIdentity> {
         let fp = self
             .config
             .public_forwarder

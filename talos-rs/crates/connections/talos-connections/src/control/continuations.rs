@@ -167,20 +167,29 @@ async fn serve_desktop_socket(
             .map(str::trim)
             .filter(|t| !t.is_empty())
             .ok_or_else(desktop_denied)?;
-        let actor = actor_from_identity(server.auth.verify_access_token(token).await?);
+        let actor = actor_from_identity(server.authenticate_token(token).await?);
         let (route, admission, attachment) = server.desktop_tickets.consume_admitted(
             &actor,
             &ticket_msg.ticket,
             expected_stream_id.as_deref(),
+            |computer, admission| {
+                let Some(guard) = admission else {
+                    return if server.config.public_forwarder.is_some() {
+                        Err(desktop_denied())
+                    } else {
+                        Ok(())
+                    };
+                };
+                expected_stream_id.as_ref().ok_or_else(desktop_denied)?;
+                guard.verify_exchange(
+                    computer,
+                    uri.path_and_query().ok_or_else(desktop_denied)?.as_str(),
+                    &ticket_msg.ticket,
+                    ticket_msg.device_proof.as_deref().ok_or_else(desktop_denied)?,
+                    &crate::http_routes::proof_fingerprint(token),
+                )
+            },
         )?;
-        if let Some(guard) = &admission {
-            expected_stream_id.as_ref().ok_or_else(desktop_denied)?;
-            guard.verify_exchange(&route.computer_id,
-                uri.path_and_query().ok_or_else(desktop_denied)?.as_str(),
-                &ticket_msg.ticket, ticket_msg.device_proof.as_deref().ok_or_else(desktop_denied)?)?;
-        } else if server.config.public_forwarder.is_some() {
-            return Err(desktop_denied());
-        }
         let attachment = attachment.ok_or_else(desktop_denied)?;
         let mut context = axum::http::Extensions::new();
         context.insert(attachment.clone());

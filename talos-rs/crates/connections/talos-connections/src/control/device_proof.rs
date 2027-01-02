@@ -555,8 +555,9 @@ impl Admission {
         uri: &str,
         ticket: &str,
         proof: &str,
+        fingerprint: &str,
     ) -> TalosResult<()> {
-        if computer != self.computer {
+        if computer != self.computer || self.proof.fingerprint() != fingerprint {
             return Err(denied());
         }
         let binding = computer_request_binding("GET", uri, ticket.as_bytes(), "", "");

@@ -50,7 +50,7 @@ struct DesktopTicketEntry {
 
 #[derive(Clone)]
 pub struct DesktopTicketRouter {
-    entries: Arc<Mutex<HashMap<[u8; 32], DesktopTicketEntry>>>,
+    entries: Arc<Mutex<HashMap<[u8; 32], Arc<DesktopTicketEntry>>>>,
     limits: TicketRouterLimits,
 }
 
@@ -189,7 +189,7 @@ impl DesktopTicketRouter {
                 "Computer desktop ticket quota is exhausted.",
             ));
         }
-        entries.insert(key, entry);
+        entries.insert(key, Arc::new(entry));
         Ok(())
     }
 
@@ -199,7 +199,7 @@ impl DesktopTicketRouter {
         ticket: &str,
         expected_stream_id: Option<&str>,
     ) -> TalosResult<DesktopTicketRoute> {
-        self.consume_admitted(actor, ticket, expected_stream_id)
+        self.consume_admitted(actor, ticket, expected_stream_id, |_, _| Ok(()))
             .map(|(route, _, _)| route)
     }
 
@@ -208,6 +208,7 @@ impl DesktopTicketRouter {
         actor: &Actor,
         ticket: &str,
         expected_stream_id: Option<&str>,
+        verify: impl FnOnce(&str, Option<&Admission>) -> TalosResult<()>,
     ) -> TalosResult<(
         DesktopTicketRoute,
         Option<Admission>,
@@ -223,22 +224,33 @@ impl DesktopTicketRouter {
             return Err(denied());
         }
         let key = sha256(ticket.as_bytes());
-        let mut entries = self
-            .entries
-            .lock()
-            .map_err(|_| TalosError::internal("Desktop ticket state is poisoned."))?;
-        let now = Instant::now();
-        entries.retain(|_, existing| existing.expires_at > now);
+        let lock = || {
+            self.entries
+                .lock()
+                .map_err(|_| TalosError::internal("Desktop ticket state is poisoned."))
+        };
+        let entry = lock()?
+            .get(&key)
+            .filter(|entry| {
+                entry.expires_at > Instant::now()
+                    && entry.owner_user_id == actor.user_id
+                    && expected_stream_id.is_none_or(|stream| stream == entry.stream_id)
+            })
+            .cloned()
+            .ok_or_else(denied)?;
 
-        let matches = entries.get(&key).is_some_and(|entry| {
-            entry.owner_user_id == actor.user_id
-                && expected_stream_id.is_none_or(|stream| stream == entry.stream_id)
-        });
-        if !matches {
+        // Verify outside the shared lock. A failed exchange must not burn another device's ticket.
+        verify(&entry.computer_id, entry.admission.0.as_ref())?;
+        let mut entries = lock()?;
+        if entry.expires_at <= Instant::now()
+            || !entries
+                .get(&key)
+                .is_some_and(|current| Arc::ptr_eq(current, &entry))
+        {
             return Err(denied());
         }
-
-        let entry = entries.remove(&key).ok_or_else(denied)?;
+        entries.remove(&key);
+        drop(entries);
         if entry
             .admission
             .0
@@ -254,11 +266,11 @@ impl DesktopTicketRouter {
         }
         Ok((
             DesktopTicketRoute {
-                computer_id: entry.computer_id,
-                stream_id: entry.stream_id,
+                computer_id: entry.computer_id.clone(),
+                stream_id: entry.stream_id.clone(),
             },
-            entry.admission.0,
-            entry.admission.1,
+            entry.admission.0.clone(),
+            entry.admission.1.clone(),
         ))
     }
 
