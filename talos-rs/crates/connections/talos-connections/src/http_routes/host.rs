@@ -501,6 +501,7 @@ pub(super) async fn redeem_grant_handler(
     let mut response = control
         .authority()
         .redeem_grant(RedeemGrantInput {
+            lease_hash: crate::control::sha256_bytes(auth.token.as_bytes()),
             host_lease: LiveHostLease {
                 computer_id: auth.node_id,
                 owner_user_id,

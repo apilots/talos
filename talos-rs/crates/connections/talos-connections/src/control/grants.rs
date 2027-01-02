@@ -662,7 +662,7 @@ impl GrantAuthority {
                 epoch: &response.binding.authority_epoch,
                 deployment: response.binding.deployment_revision,
                 computer: &response.binding.computer_id,
-                incarnation: &response.binding.host_incarnation,
+                lease_hash: &input.lease_hash,
             };
             let scope = super::device_proof::access_scope(
                 &response.issuer,

@@ -425,6 +425,7 @@ impl IssueGrantInput {
 }
 
 pub struct RedeemGrantInput {
+    pub lease_hash: [u8; 32],
     pub host_lease: LiveHostLease,
     pub current_route: Option<ResolvedRouteBinding>,
     pub request: RedeemRouteGrantRequest,

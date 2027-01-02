@@ -87,6 +87,16 @@ impl ConnectionsDirectory {
         node_id: &str,
         expected_owner: &str,
     ) -> Option<(i64, CancellationToken)> {
+        self.resource_lease(node_id, expected_owner)
+            .await
+            .map(|(expiry, cancel, _)| (expiry, cancel))
+    }
+
+    pub(crate) async fn resource_lease(
+        &self,
+        node_id: &str,
+        expected_owner: &str,
+    ) -> Option<(i64, CancellationToken, [u8; 32])> {
         let now = chrono::Utc::now().timestamp();
         let now_instant = tokio::time::Instant::now();
         let leases = self.leases.read().await;
@@ -99,7 +109,7 @@ impl ConnectionsDirectory {
         }
         live.authorized_until
             .filter(|&exp| exp > now)
-            .map(|exp| (exp, live.cancellation.clone()))
+            .map(|exp| (exp, live.cancellation.clone(), live.lease_token_hash))
     }
 
     /// Read-only owner-filtered node status and health/heartbeat freshness lookup.

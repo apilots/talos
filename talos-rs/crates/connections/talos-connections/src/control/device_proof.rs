@@ -231,7 +231,7 @@ pub(super) struct ResourceAuthority<'a> {
     pub epoch: &'a str,
     pub deployment: u64,
     pub computer: &'a str,
-    pub incarnation: &'a str,
+    pub lease_hash: &'a [u8; 32],
 }
 
 pub(super) fn access_scope(
@@ -246,6 +246,7 @@ pub(super) fn access_scope(
     hash.update(b"talos-resource-scope-v1");
     hash.update(generation.to_be_bytes());
     hash.update(target.deployment.to_be_bytes());
+    hash.update(target.lease_hash);
     for field in [
         issuer,
         account,
@@ -253,7 +254,6 @@ pub(super) fn access_scope(
         proof.fingerprint(),
         target.epoch,
         target.computer,
-        target.incarnation,
     ] {
         hash.update((field.len() as u64).to_be_bytes());
         hash.update(field.as_bytes());
@@ -402,27 +402,22 @@ impl RouteControl {
         if !principal_valid {
             return Err(denied());
         }
-        // LAN publication can change during a transfer. Share the Host resource
-        // scope when available, but bind stream lifetime to the actual WSS and lease.
+        // A LAN publication can change during a transfer. Bind shared resources
+        // to the authenticated lease and active streams to the actual WSS.
         let attachment = native_attachment(server, &actor, computer).await?;
         let lease = server
             .directory()
-            .demand_lease(computer, &actor.user_id)
+            .resource_lease(computer, &actor.user_id)
             .await;
-        let Some((attachment, (_, lease_cancel))) = attachment
+        let Some((attachment, (_, lease_cancel, lease_hash))) = attachment
             .zip(lease)
-            .filter(|(a, (_, cancel))| a.active() && !cancel.is_cancelled())
+            .filter(|(a, (_, cancel, _))| a.active() && !cancel.is_cancelled())
         else {
             return Err(TalosError::new(
                 ErrorCode::ServiceUnavailable,
                 "Personal computer product connection is unavailable.",
             ));
         };
-        let incarnation = self
-            .host_state_snapshot(computer)
-            .map(|host| host.host_incarnation)
-            .filter(|id| !id.trim().is_empty())
-            .unwrap_or_else(|| native_attachment_incarnation(&attachment));
         let admission = Admission {
             control,
             account: actor.user_id.clone(),
@@ -461,7 +456,7 @@ impl RouteControl {
             epoch: &admission.epoch,
             deployment: admission.deployment,
             computer,
-            incarnation: &incarnation,
+            lease_hash: &lease_hash,
         };
         let scope = access_scope(
             self.issuer(),
