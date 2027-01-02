@@ -1,4 +1,8 @@
 import type { HttpRequestOptions, StreamRequestOptions } from "../adapters";
+import type {
+  ComputerRouteCapabilities as GeneratedComputerRouteCapabilities,
+  ServerCapabilities as GeneratedServerCapabilities,
+} from "../generated/app-protocol";
 
 export const COMPUTER_ROUTES_PROTOCOL_V1 = 1;
 export const LAN_DIRECT_PROTOCOL_V1 = 1;
@@ -29,18 +33,9 @@ export type RouteOperation =
   | "sessionEventsSubscribe"
   | "sessionTimelineRecoveryRead";
 
-export interface ComputerRouteCapabilities {
-  versions: number[];
-  lanDirectVersions?: number[];
-  nativeControlVersions?: number[];
-}
+export type ComputerRouteCapabilities = GeneratedComputerRouteCapabilities;
 
-export interface ExtendedServerCapabilities {
-  relay: boolean;
-  sessionArtifacts: boolean;
-  swarm: boolean;
-  computerRoutes?: ComputerRouteCapabilities | null;
-}
+export type ExtendedServerCapabilities = GeneratedServerCapabilities;
 
 export interface ClientNegotiationPolicy {
   supportedVersions: number[];
