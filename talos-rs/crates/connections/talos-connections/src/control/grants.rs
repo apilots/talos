@@ -111,7 +111,7 @@ impl GrantAuthority {
 
     pub fn retired_revision_count(&self) -> usize {
         let s = self.lock_and_prune();
-        s.retired_revisions.len()
+        s.retired_entry_count()
     }
 
     pub(super) fn device_changes(
@@ -367,7 +367,7 @@ impl GrantAuthority {
         let now = (self.clock)();
         let mut s = self.lock_state();
         s.prune_expired(now);
-        let retain_until = s.retired_retain_until(computer_id, route_id, kind, rev, now);
+        let retain_until = s.retired_retain_until(computer_id, Some(route_id), kind, rev, now);
         s.pending_grants.retain(|_, g| {
             !(g.claims.binding.computer_id == computer_id
                 && g.claims.route_id == route_id
@@ -388,6 +388,7 @@ impl GrantAuthority {
             (computer_id.into(), route_id.into(), kind),
             rev,
             retain_until,
+            now,
         );
         let epoch = s.authority_epoch.clone();
         let key = (computer_id.into(), inc.into());

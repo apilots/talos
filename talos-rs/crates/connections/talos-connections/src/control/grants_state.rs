@@ -17,6 +17,7 @@ use super::{
 pub(super) type AccountKey = (String, String);
 pub(super) type DeviceKey = (String, String, String);
 pub(super) type CompIncKey = (String, String);
+pub(super) type CompKindKey = (String, RouteKind);
 pub(super) type RouteBindKey = (String, String, RouteKind);
 
 pub(super) struct DeviceRecord {
@@ -65,6 +66,7 @@ pub(super) struct AuthorityState {
     pub(super) devices: HashMap<DeviceKey, DeviceRecord>,
     pub(super) revoked_proofs: HashMap<String, i64>,
     pub(super) retired_revisions: HashMap<RouteBindKey, RetiredBinding>,
+    pub(super) retired_watermarks: HashMap<CompKindKey, RetiredBinding>,
     pub(super) pending_grants: HashMap<[u8; 32], StoredGrant>,
     pub(super) computers: HashMap<CompIncKey, ComputerState>,
 }
@@ -173,6 +175,9 @@ impl AuthorityState {
         self.retired_revisions.retain(|_, entry| {
             entry.deployment_revision >= current_dep || entry.retain_until > now
         });
+        self.retired_watermarks.retain(|_, entry| {
+            entry.deployment_revision >= current_dep || entry.retain_until > now
+        });
         for comp in self.computers.values_mut() {
             comp.decisions.retain(|_, d| d.max_session_expires_at > now);
             comp.revoked_decisions.retain(|_, (_, until)| *until > now);
@@ -184,7 +189,7 @@ impl AuthorityState {
     pub(super) fn retired_retain_until(
         &self,
         computer_id: &str,
-        route_id: &str,
+        route_id: Option<&str>,
         kind: RouteKind,
         rev: u64,
         now: i64,
@@ -198,7 +203,7 @@ impl AuthorityState {
         for grant in self.pending_grants.values() {
             let c = &grant.claims;
             if c.binding.computer_id == computer_id
-                && c.route_id == route_id
+                && route_id.is_none_or(|rid| c.route_id == rid)
                 && c.route_kind == kind
                 && c.binding.binding_revision <= rev
             {
@@ -209,7 +214,7 @@ impl AuthorityState {
             if cid == computer_id {
                 for dec in comp.decisions.values() {
                     let c = &dec.claims;
-                    if c.route_id == route_id
+                    if route_id.is_none_or(|rid| c.route_id == rid)
                         && c.route_kind == kind
                         && c.binding.binding_revision <= rev
                     {
@@ -237,6 +242,74 @@ impl AuthorityState {
             comp.revoke_decisions_where(K::StaleAuthorityEpoch, limits, |_| true);
         }
         self.retired_revisions.clear();
+        self.retired_watermarks.clear();
+    }
+
+    pub(super) fn retired_entry_count(&self) -> usize {
+        self.retired_revisions.len() + self.retired_watermarks.len()
+    }
+
+    fn per_computer_retired_limit(&self) -> usize {
+        let limit = self.limits.max_retired_revisions.max(1);
+        (limit / 8).clamp(1, 16)
+    }
+
+    fn revoke_under_watermark(&mut self, computer_id: &str, kind: RouteKind, max_rev: u64) {
+        self.pending_grants.retain(|_, g| {
+            !(g.claims.binding.computer_id == computer_id
+                && g.claims.route_kind == kind
+                && g.claims.binding.binding_revision <= max_rev)
+        });
+        let (epoch, limits) = (self.authority_epoch.clone(), self.limits);
+        for (comp_key, comp) in &mut self.computers {
+            if comp_key.0 == computer_id {
+                let revoked = comp.revoke_decisions_where(K::AccessRevoked, limits, |d| {
+                    d.claims.route_kind == kind && d.claims.binding.binding_revision <= max_rev
+                });
+                for decision_id in revoked {
+                    comp.push_update(
+                        comp_key,
+                        &epoch,
+                        ControlUpdatePayload::RevokeDecision { decision_id },
+                        limits,
+                    );
+                }
+            }
+        }
+    }
+
+    // Keep current-deployment tombstones beyond individual grant lifetimes.
+    // At the per-Computer cap, fail closed for this route kind through the
+    // highest retired revision, without invalidating unrelated Computers.
+    fn fold_computer_retired_into_watermark(
+        &mut self,
+        comp_kind: &CompKindKey,
+        rev: u64,
+        retain_until: i64,
+        now: i64,
+    ) {
+        let mut max_rev = rev;
+        let mut max_retain = retain_until;
+        self.retired_revisions.retain(|(cid, _, kind), entry| {
+            if cid == &comp_kind.0 && *kind == comp_kind.1 {
+                max_rev = max_rev.max(entry.revision);
+                max_retain = max_retain.max(entry.retain_until);
+                false
+            } else {
+                true
+            }
+        });
+        let floor_retain = self.retired_retain_until(&comp_kind.0, None, comp_kind.1, max_rev, now);
+        max_retain = max_retain.max(floor_retain);
+        self.retired_watermarks.insert(
+            comp_kind.clone(),
+            RetiredBinding {
+                revision: max_rev,
+                deployment_revision: self.deployment_revision,
+                retain_until: max_retain,
+            },
+        );
+        self.revoke_under_watermark(&comp_kind.0, comp_kind.1, max_rev);
     }
 
     pub(super) fn record_retired_binding(
@@ -244,20 +317,60 @@ impl AuthorityState {
         key: RouteBindKey,
         rev: u64,
         retain_until: i64,
+        now: i64,
     ) {
+        let comp_kind = (key.0.clone(), key.2);
+        if let Some(existing) = self.retired_watermarks.get(&comp_kind).copied() {
+            let next_rev = existing.revision.max(rev);
+            let raised = next_rev > existing.revision;
+            let floor_retain = if raised {
+                self.retired_retain_until(&comp_kind.0, None, comp_kind.1, next_rev, now)
+            } else {
+                retain_until
+            };
+            let next_retain = existing.retain_until.max(retain_until).max(floor_retain);
+            self.retired_watermarks.insert(
+                comp_kind.clone(),
+                RetiredBinding {
+                    revision: next_rev,
+                    deployment_revision: self.deployment_revision,
+                    retain_until: next_retain,
+                },
+            );
+            if raised {
+                self.revoke_under_watermark(&comp_kind.0, comp_kind.1, next_rev);
+            }
+            return;
+        }
         if let Some(entry) = self.retired_revisions.get_mut(&key) {
             entry.revision = entry.revision.max(rev);
             entry.deployment_revision = self.deployment_revision;
             entry.retain_until = entry.retain_until.max(retain_until);
             return;
         }
+        let current_dep = self.deployment_revision;
+        let per_computer_limit = self.per_computer_retired_limit();
+        let comp_count = self
+            .retired_revisions
+            .iter()
+            .filter(|((cid, _, kind), entry)| {
+                cid == &comp_kind.0
+                    && *kind == comp_kind.1
+                    && entry.deployment_revision >= current_dep
+            })
+            .count();
+        if comp_count >= per_computer_limit {
+            self.fold_computer_retired_into_watermark(&comp_kind, rev, retain_until, now);
+            return;
+        }
         let limit = self.limits.max_retired_revisions.max(1);
-        if self.retired_revisions.len() >= limit {
-            let current_dep = self.deployment_revision;
+        if self.retired_entry_count() >= limit {
             self.retired_revisions
                 .retain(|_, entry| entry.deployment_revision >= current_dep);
+            self.retired_watermarks
+                .retain(|_, entry| entry.deployment_revision >= current_dep);
         }
-        if self.retired_revisions.len() >= limit {
+        if self.retired_entry_count() >= limit {
             self.supersede_deployment_revision();
         }
         self.retired_revisions.insert(
@@ -391,9 +504,13 @@ impl AuthorityState {
         kind: RouteKind,
         rev: u64,
     ) -> bool {
-        self.retired_revisions
-            .get(&(computer_id.into(), route_id.into(), kind))
+        self.retired_watermarks
+            .get(&(computer_id.into(), kind))
             .is_some_and(|entry| rev <= entry.revision)
+            || self
+                .retired_revisions
+                .get(&(computer_id.into(), route_id.into(), kind))
+                .is_some_and(|entry| rev <= entry.revision)
     }
 }
 
